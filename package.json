@@ -94,6 +94,9 @@
     "vitest": "4.1.9",
     "wrangler": "4.135.0"
   },
+  "overrides": {
+    "cross-spawn": "7.1.0"
+  },
   "engines": {
     "node": ">=24"
   }
