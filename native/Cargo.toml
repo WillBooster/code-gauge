@@ -26,7 +26,7 @@ tree-sitter = { package = "willbooster-tree-sitter", version = "23.1.1" }
 tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=45.0.3" }
 tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=23.0.1" }
 tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=44.0.2" }
-tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=14.0.0" }
+tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=14.0.1" }
 tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=36.0.0" }
 tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=28.0.0" }
 tree-sitter-kotlin = { package = "willbooster-tree-sitter-kotlin", version = "=23.0.0" }
