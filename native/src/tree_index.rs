@@ -28,9 +28,9 @@ thread_local! {
     /// Parallel to CHILD_NODES: each child's field id, or 0 when unnamed.
     static CHILD_FIELDS: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
     /// Node kind names of the indexed tree's language, indexed by kind id.
-    static KIND_NAMES: Cell<&'static [String]> = const { Cell::new(&[]) };
+    static KIND_NAMES: Cell<&'static [&'static str]> = const { Cell::new(&[]) };
     /// Field names of the indexed tree's language, indexed by field id.
-    static FIELD_NAMES: Cell<&'static [String]> = const { Cell::new(&[]) };
+    static FIELD_NAMES: Cell<&'static [&'static str]> = const { Cell::new(&[]) };
     /// Name of the indexed tree's language.
     static LANGUAGE_NAME: Cell<&'static str> = const { Cell::new("") };
     /// LanguageDefinition::grammar_index of the indexed tree's language.
@@ -58,8 +58,9 @@ impl<'t> TreeIndex<'t> {
     pub fn new(tree: &'t Tree, language: &LanguageDefinition) -> Result<TreeIndex<'t>, String> {
         // Constructed first so that the depth error below also clears the partial index on drop.
         let index = TreeIndex { tree: PhantomData };
-        KIND_NAMES.set(language.kind_names());
-        FIELD_NAMES.set(language.field_names());
+        let names = language.names();
+        KIND_NAMES.set(&names.kinds);
+        FIELD_NAMES.set(&names.fields);
         LANGUAGE_NAME.set(language.name);
         GRAMMAR_INDEX.set(Some(language.grammar_index()));
         let node_count = tree.root_node().descendant_count();
@@ -78,8 +79,6 @@ impl<'t> TreeIndex<'t> {
     }
 }
 
-/// One cursor pass: each node's children are gathered on `pending` while its subtree is walked
-/// and moved to `child_nodes`/`child_fields` in one piece when the walk leaves it.
 fn index_tree(
     tree: &Tree,
     nodes: &mut FxHashMap<usize, IndexedNode>,
@@ -89,74 +88,43 @@ fn index_tree(
     let mut cursor = tree.walk();
     child_nodes.push(erase_lifetime(cursor.node()));
     child_fields.push(0);
-    // The entered ancestors, each with the length `pending` had when its first child was reached.
-    let mut stack: Vec<(usize, usize)> = Vec::new();
-    let mut pending: Vec<(Node<'static>, u16)> = Vec::new();
-    loop {
-        let node = erase_lifetime(cursor.node());
+    let mut pending = vec![(0, NO_PARENT, 0)];
+    while let Some((slot, parent, depth)) = pending.pop() {
+        if depth == MAX_TREE_DEPTH {
+            return Err(format!("tree depth exceeds {MAX_TREE_DEPTH}"));
+        }
+        let node = child_nodes[slot as usize];
+        let first_child = child_nodes.len() as u32;
+        cursor.reset(node);
+        let mut has_child = cursor.goto_first_child();
+        while has_child {
+            let child = erase_lifetime(cursor.node());
+            if child.child_count() == 0 {
+                nodes.insert(
+                    child.id(),
+                    IndexedNode {
+                        parent: slot,
+                        first_child: 0,
+                        child_count: 0,
+                    },
+                );
+            } else {
+                pending.push((child_nodes.len() as u32, slot, depth + 1));
+            }
+            child_nodes.push(child);
+            child_fields.push(cursor.field_id().map_or(0, NonZeroU16::get));
+            has_child = cursor.goto_next_sibling();
+        }
         nodes.insert(
             node.id(),
             IndexedNode {
-                parent: NO_PARENT,
-                first_child: 0,
-                child_count: 0,
+                parent,
+                first_child,
+                child_count: child_nodes.len() as u32 - first_child,
             },
         );
-        if !stack.is_empty() {
-            pending.push((node, cursor.field_id().map_or(0, NonZeroU16::get)));
-        }
-        if cursor.goto_first_child() {
-            stack.push((node.id(), pending.len()));
-            if stack.len() > MAX_TREE_DEPTH {
-                return Err(format!("tree depth exceeds {MAX_TREE_DEPTH}"));
-            }
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                assign_parents(nodes, child_nodes);
-                return Ok(());
-            }
-            let (closed_id, first_pending) = stack.pop().expect("a child's parent was entered");
-            flush_pending_children(
-                nodes,
-                child_nodes,
-                child_fields,
-                &mut pending,
-                (closed_id, first_pending),
-            );
-        }
     }
-}
-
-fn flush_pending_children(
-    nodes: &mut FxHashMap<usize, IndexedNode>,
-    child_nodes: &mut Vec<Node<'static>>,
-    child_fields: &mut Vec<u16>,
-    pending: &mut Vec<(Node<'static>, u16)>,
-    (closed_id, first_pending): (usize, usize),
-) {
-    let entry = nodes
-        .get_mut(&closed_id)
-        .expect("every entered node is indexed");
-    entry.first_child = child_nodes.len() as u32;
-    entry.child_count = (pending.len() - first_pending) as u32;
-    for (child, field_id) in pending.drain(first_pending..) {
-        child_nodes.push(child);
-        child_fields.push(field_id);
-    }
-}
-
-fn assign_parents(nodes: &mut FxHashMap<usize, IndexedNode>, child_nodes: &[Node<'static>]) {
-    for (parent_index, parent_node) in child_nodes.iter().enumerate() {
-        let entry = &nodes[&parent_node.id()];
-        let (first, count) = (entry.first_child as usize, entry.child_count as usize);
-        for child_node in &child_nodes[first..first + count] {
-            if let Some(child_entry) = nodes.get_mut(&child_node.id()) {
-                child_entry.parent = parent_index as u32;
-            }
-        }
-    }
+    Ok(())
 }
 
 fn erase_lifetime(node: Node<'_>) -> Node<'static> {
@@ -208,6 +176,17 @@ pub fn with_indexed_children<'t, R>(
         .with_borrow(|children| Some(visit(&children[first_child..first_child + child_count])))
 }
 
+pub fn visit_named_nodes<'t>(root: Node<'t>, mut visit: impl FnMut(Node<'t>)) {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        visit(node);
+        with_indexed_children(node, |children| {
+            pending.extend(children.iter().rev().copied().filter(Node::is_named));
+        })
+        .expect("every visited node belongs to the indexed tree");
+    }
+}
+
 /// The contiguous slot range of `node`'s children in `CHILD_NODES`, when `node` is indexed.
 pub fn indexed_child_slots(node: Node<'_>) -> Option<std::ops::Range<u32>> {
     NODES.with_borrow(|nodes| {
@@ -231,12 +210,7 @@ pub fn indexed_slot<'t>(root: Node<'t>, slot: u32) -> (Node<'t>, Option<&'t str>
     });
     let field_id = CHILD_FIELDS.with_borrow(|fields| fields[index]);
     let field_name = (field_id != 0)
-        .then(|| {
-            FIELD_NAMES
-                .get()
-                .get(usize::from(field_id))
-                .map(String::as_str)
-        })
+        .then(|| FIELD_NAMES.get().get(usize::from(field_id)).copied())
         .flatten();
     (node, field_name)
 }
@@ -272,7 +246,7 @@ impl<'t> NodeExt<'t> for Node<'t> {
         KIND_NAMES
             .get()
             .get(usize::from(self.kind_id()))
-            .map(String::as_str)
+            .copied()
             .unwrap_or_else(|| self.kind())
     }
 }

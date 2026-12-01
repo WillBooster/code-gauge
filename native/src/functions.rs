@@ -196,23 +196,6 @@ fn find_parameters_node(node: Node<'_>) -> Option<Node<'_>> {
     })
 }
 
-pub fn collect_nodes<'t>(root: Node<'t>, matches: impl Fn(Node<'t>) -> bool) -> Vec<Node<'t>> {
-    let mut nodes = Vec::new();
-
-    fn visit<'t>(node: Node<'t>, matches: &impl Fn(Node<'t>) -> bool, nodes: &mut Vec<Node<'t>>) {
-        if matches(node) {
-            nodes.push(node);
-        }
-
-        for child in named_children(node) {
-            visit(child, matches, nodes);
-        }
-    }
-
-    visit(root, &matches, &mut nodes);
-    nodes
-}
-
 /// The value a transparent wrapper wraps, if this node is one. Grouping parentheses and type-only
 /// wrappers do not change what a value is bound to, so naming looks through them. TypeScript's
 /// angle-bracket assertion puts the type first (`<Fn>(f)`), so its value is its last child, as does
