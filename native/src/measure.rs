@@ -8,11 +8,9 @@ use crate::duplication::{
     collect_cross_file_file_data, hash_text, measure_duplication, tokenize, DuplicationSettings,
     TokenizedSource,
 };
-use crate::functions::{
-    collect_nodes, count_parameters, find_function_name, is_implemented_function,
-};
+use crate::functions::{count_parameters, find_function_name, is_implemented_function};
 use crate::languages::LanguageDefinition;
-use crate::tree_index::{KindSet, NodeExt, TreeIndex};
+use crate::tree_index::{visit_named_nodes, KindSet, NodeExt, TreeIndex};
 use crate::types::{
     CrossFileFileData, FunctionMetrics, HalsteadCounts, LineMetrics, NativeMetrics,
 };
@@ -34,9 +32,11 @@ pub fn measure(
     let code = &source;
     let sets = LanguageSets::of(language);
 
-    // One walk collects both function and initializer-block candidates (Ruby's `block` is both).
-    let candidates = collect_nodes(root, |node| {
-        sets.function_nodes.contains(node) || INITIALIZER_KINDS.contains(node)
+    let mut candidates = Vec::new();
+    let (lines, code_line_numbers) = visit_nodes_and_classify_lines(code, root, |node| {
+        if sets.function_nodes.contains(node) || INITIALIZER_KINDS.contains(node) {
+            candidates.push(node);
+        }
     });
     let initializer_block_count = count_initializer_blocks(&candidates);
     let functions: Vec<Node<'_>> = candidates
@@ -97,7 +97,6 @@ pub fn measure(
         })
         .collect();
 
-    let (lines, code_line_numbers) = classify_lines(code, root);
     let tokenized = tokenize(root, code);
 
     Ok(NativeMetrics {
@@ -221,7 +220,7 @@ pub fn collect_cross_file_data(
     let tree = parse_source(&source, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
-    let (_, code_line_numbers) = classify_lines(&source, root);
+    let (_, code_line_numbers) = visit_nodes_and_classify_lines(&source, root, |_| {});
     Ok(to_cross_file_data(
         &tokenize(root, &source),
         &code_line_numbers,
@@ -271,18 +270,19 @@ pub fn collect_function_token_sequences(
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
     let sets = LanguageSets::of(language);
-    Ok(
-        collect_nodes(root, |node| sets.function_nodes.contains(node))
-            .into_iter()
-            .filter(|node| !is_lambda_body_block(*node) && is_implemented_function(*node))
-            .map(|node| {
-                let mut symbols = Vec::new();
-                let mut id_index_by_name: FxHashMap<String, usize> = FxHashMap::default();
-                collect_token_symbols(node, &source, &mut symbols, &mut id_index_by_name);
-                symbols
-            })
-            .collect(),
-    )
+    let mut sequences = Vec::new();
+    visit_named_nodes(root, |node| {
+        if sets.function_nodes.contains(node)
+            && !is_lambda_body_block(node)
+            && is_implemented_function(node)
+        {
+            let mut symbols = Vec::new();
+            let mut id_index_by_name = FxHashMap::default();
+            collect_token_symbols(node, &source, &mut symbols, &mut id_index_by_name);
+            sequences.push(symbols);
+        }
+    });
+    Ok(sequences)
 }
 
 fn collect_token_symbols(
@@ -367,7 +367,6 @@ fn parse_source(
 }
 
 struct CommentSpan {
-    line: usize,
     start_column: usize,
     end_column: usize,
 }
@@ -375,16 +374,17 @@ struct CommentSpan {
 /// Line metrics plus the 1-based numbers of lines that are neither blank nor comment-only, shared
 /// by the line counts and duplication line coverage so the coverage and its code-line denominator
 /// agree.
-fn classify_lines(code: &Source<'_>, root: Node<'_>) -> (LineMetrics, FxHashSet<usize>) {
+fn visit_nodes_and_classify_lines<'t>(
+    code: &Source<'_>,
+    root: Node<'t>,
+    mut visit: impl FnMut(Node<'t>),
+) -> (LineMetrics, FxHashSet<usize>) {
+    let mut comment_spans_by_line = FxHashMap::default();
+    visit_named_nodes(root, |node| {
+        visit(node);
+        record_comment_spans(node, &mut comment_spans_by_line);
+    });
     let source_lines = split_lines(code.code);
-    // Spans are bucketed by line so classification stays linear.
-    let mut comment_spans_by_line: FxHashMap<usize, Vec<CommentSpan>> = FxHashMap::default();
-    for span in collect_comment_spans(root) {
-        comment_spans_by_line
-            .entry(span.line)
-            .or_default()
-            .push(span);
-    }
     let mut blank = 0;
     let mut comment = 0;
     let mut code_line_numbers = FxHashSet::default();
@@ -394,8 +394,10 @@ fn classify_lines(code: &Source<'_>, root: Node<'_>) -> (LineMetrics, FxHashSet<
             blank += 1;
             continue;
         }
-        let empty_spans = Vec::new();
-        let relevant_spans = comment_spans_by_line.get(&index).unwrap_or(&empty_spans);
+        let relevant_spans = comment_spans_by_line
+            .get(&index)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         if is_comment_only_line(line, relevant_spans) {
             comment += 1;
         } else {
@@ -414,23 +416,17 @@ fn classify_lines(code: &Source<'_>, root: Node<'_>) -> (LineMetrics, FxHashSet<
     )
 }
 
-fn collect_comment_spans(root: Node<'_>) -> Vec<CommentSpan> {
-    let mut spans = Vec::new();
-    collect_comment_spans_into(root, &mut spans);
-    spans
-}
-
-fn collect_comment_spans_into(node: Node<'_>, spans: &mut Vec<CommentSpan>) {
+fn record_comment_spans(node: Node<'_>, by_line: &mut FxHashMap<usize, Vec<CommentSpan>>) {
     if matches!(
         node.kind_name(),
         "comment" | "line_comment" | "block_comment"
     ) {
         for row in node.start_position().row..=node.end_position().row {
-            spans.push(comment_span_for_row(node, row));
+            by_line
+                .entry(row)
+                .or_default()
+                .push(comment_span_for_row(node, row));
         }
-    }
-    for child in named_children(node) {
-        collect_comment_spans_into(child, spans);
     }
 }
 
@@ -438,7 +434,6 @@ fn comment_span_for_row(node: Node<'_>, row: usize) -> CommentSpan {
     // Node columns are UTF-16 code units x 2 (the tree is parsed from UTF-16);
     // halving matches the code-unit columns the line scan below counts.
     CommentSpan {
-        line: row,
         start_column: if row == node.start_position().row {
             node.start_position().column / 2
         } else {

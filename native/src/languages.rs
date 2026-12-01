@@ -38,6 +38,11 @@ enum GrammarId {
 
 pub const GRAMMAR_COUNT: usize = GrammarId::Tsx as usize + 1;
 
+pub struct GrammarNames {
+    pub kinds: Vec<&'static str>,
+    pub fields: Vec<&'static str>,
+}
+
 impl LanguageDefinition {
     pub fn grammar(&self) -> Language {
         match self.grammar_id {
@@ -61,25 +66,20 @@ impl LanguageDefinition {
         self.grammar_id as usize
     }
 
-    /// The grammar's node kind names, indexed by kind id.
-    pub fn kind_names(&self) -> &'static [String] {
-        static KIND_NAMES: [OnceLock<Vec<String>>; GRAMMAR_COUNT] =
+    pub fn names(&self) -> &'static GrammarNames {
+        static NAMES: [OnceLock<GrammarNames>; GRAMMAR_COUNT] =
             [const { OnceLock::new() }; GRAMMAR_COUNT];
-        KIND_NAMES[self.grammar_id as usize].get_or_init(|| {
-            let grammar = self.grammar();
-            resolve_grammar_names(grammar.node_kind_count(), |id| grammar.node_kind_for_id(id))
-        })
-    }
-
-    /// The grammar's field names, indexed by field id (0 is unused).
-    pub fn field_names(&self) -> &'static [String] {
-        static FIELD_NAMES: [OnceLock<Vec<String>>; GRAMMAR_COUNT] =
-            [const { OnceLock::new() }; GRAMMAR_COUNT];
-        FIELD_NAMES[self.grammar_id as usize].get_or_init(|| {
-            let grammar = self.grammar();
-            resolve_grammar_names(grammar.field_count() + 1, |id| {
-                grammar.field_name_for_id(id)
-            })
+        NAMES[self.grammar_index()].get_or_init(|| {
+            // Keep one handle per built-in grammar alive for the borrowed names in this static table.
+            let grammar: &'static Language = Box::leak(Box::new(self.grammar()));
+            GrammarNames {
+                kinds: resolve_grammar_names(grammar.node_kind_count(), |id| {
+                    grammar.node_kind_for_id(id)
+                }),
+                fields: resolve_grammar_names(grammar.field_count() + 1, |id| {
+                    grammar.field_name_for_id(id)
+                }),
+            }
         })
     }
 }
@@ -87,14 +87,13 @@ impl LanguageDefinition {
 fn resolve_grammar_names<'a>(
     count: usize,
     mut lookup: impl FnMut(u16) -> Option<&'a str>,
-) -> Vec<String> {
+) -> Vec<&'a str> {
     (0..count)
         .map(|id| {
             u16::try_from(id)
                 .ok()
                 .and_then(&mut lookup)
                 .unwrap_or_default()
-                .to_string()
         })
         .collect()
 }
