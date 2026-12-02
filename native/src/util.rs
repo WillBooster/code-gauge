@@ -23,28 +23,16 @@ impl SplicedCText {
         let code = source.code;
         let mut matches = LINE_SPLICE.find_iter(code).peekable();
         matches.peek()?;
-        let mut raw_contents = Vec::new();
-        if code.contains('R') && code.contains('"') {
-            crate::tree_index::visit_named_nodes(root, |node| {
-                if node.kind_name() == "raw_string_literal" {
-                    let start = source.utf8_offset(node.start_byte());
-                    let end = source.utf8_offset(node.end_byte());
-                    if let Some(quote) = code[start..end].find('"') {
-                        raw_contents.push(start + quote..end);
-                    }
-                }
-            });
-        }
-        let mut raw_contents = raw_contents.into_iter().peekable();
+        let mut protected = source.raw_string_ranges(root).into_iter().peekable();
         let mut joined = String::with_capacity(code.len());
         let mut offsets = Vec::new();
         let mut previous_end = 0;
         for splice in matches {
-            while raw_contents
+            while protected
                 .next_if(|range| range.end <= splice.start())
                 .is_some()
             {}
-            if raw_contents
+            if protected
                 .peek()
                 .is_some_and(|range| range.contains(&splice.start()))
             {
@@ -93,6 +81,31 @@ impl<'a> Source<'a> {
         };
         source.spliced = SplicedCText::new(&source, language, root);
         source
+    }
+
+    fn raw_string_ranges(&self, root: Node<'_>) -> Vec<std::ops::Range<usize>> {
+        let mut ranges = Vec::new();
+        if !self.code.contains('R') || !self.code.contains('"') {
+            return ranges;
+        }
+        crate::tree_index::visit_named_nodes(root, |node| {
+            let kind = node.kind_name();
+            if !matches!(kind, "raw_string_literal" | "preproc_arg") {
+                return;
+            }
+            let start = self.utf8_offset(node.start_byte());
+            let end = self.utf8_offset(node.end_byte());
+            let text = &self.code[start..end];
+            if let Some(quote) = text.find('"') {
+                if kind == "raw_string_literal" {
+                    ranges.push(start + quote..end);
+                } else if text.contains('R') {
+                    // The grammar leaves macro replacements opaque, including any raw literals.
+                    ranges.push(start..end);
+                }
+            }
+        });
+        ranges
     }
 
     fn utf8_offset(&self, node_byte: usize) -> usize {
