@@ -163,9 +163,7 @@ fn is_declaration_wrapper(node: Node<'_>, countable: &KindSet) -> bool {
     }
     node.child_by_field_name("declaration")
         .is_some_and(|declaration| {
-            countable.contains(declaration)
-                || declaration.kind_name() == "internal_module"
-                || declaration.kind_name() == "ambient_declaration"
+            countable.contains(declaration) || declaration.kind_name() == "ambient_declaration"
         })
 }
 
@@ -220,11 +218,6 @@ fn counts_contextually(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
     {
         return true;
     }
-    // An ambient `declare namespace M { ... }` is a bare `internal_module`; the non-ambient
-    // `namespace N { ... }` is wrapped in an `expression_statement`, which already counts.
-    if node.kind_name() == "internal_module" && parent_kind != Some("expression_statement") {
-        return true;
-    }
     // A Ruby endless method (`def f(x) = expr`) stores its single-statement body directly in the
     // `body` field instead of a positional `body_statement` container.
     if (parent_kind == Some("method") || parent_kind == Some("singleton_method"))
@@ -233,42 +226,28 @@ fn counts_contextually(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
     {
         return true;
     }
-    // C++ `friend class X;` declares on its own; `friend void g() { ... }` merely wraps a counted
-    // definition.
-    if node.kind_name() == "friend_declaration" {
-        return !crate::util::named_children(node).iter().any(|child| {
-            child.kind_name() == "declaration" || child.kind_name() == "function_definition"
-        });
+    match node.kind_name() {
+        "friend_declaration" => !crate::util::named_children(node)
+            .iter()
+            .any(|child| matches!(child.kind_name(), "declaration" | "function_definition")),
+        "macro_invocation" => {
+            let item_parent = match parent {
+                Some(wrapper) if wrapper.kind_name() == "attributed_declaration" => {
+                    wrapper.parent_node()
+                }
+                _ => parent,
+            };
+            item_parent
+                .is_some_and(|item| matches!(item.kind_name(), "source_file" | "declaration_list"))
+        }
+        "field_declaration" => {
+            is_go_declared_type_body(parent.and_then(|p| p.parent_node()), "struct_type")
+        }
+        "method_elem" | "method_spec" | "type_elem" => {
+            is_go_declared_type_body(parent, "interface_type")
+        }
+        _ => false,
     }
-    // A Rust item-position macro invocation (`foo! {}` at module level, possibly attributed) has no
-    // expression_statement wrapper; the semicolon form does and already counts through it.
-    if node.kind_name() == "macro_invocation" {
-        let item_parent = match parent {
-            Some(wrapper) if wrapper.kind_name() == "attributed_declaration" => {
-                wrapper.parent_node()
-            }
-            _ => parent,
-        };
-        return item_parent.is_some_and(|item_parent| {
-            matches!(item_parent.kind_name(), "source_file" | "declaration_list")
-        });
-    }
-    // Go struct fields and interface members count like other languages' member declarations, but
-    // only inside a named type declaration; inline anonymous types (`var x struct{ ... }`,
-    // `func f(h interface{ ... })`) are part of one declaration.
-    if node.kind_name() == "field_declaration" && parent_kind == Some("field_declaration_list") {
-        return is_go_declared_type_body(
-            parent.and_then(|parent| parent.parent_node()),
-            "struct_type",
-        );
-    }
-    if node.kind_name() == "method_elem"
-        || node.kind_name() == "method_spec"
-        || node.kind_name() == "type_elem"
-    {
-        return is_go_declared_type_body(parent, "interface_type");
-    }
-    false
 }
 
 fn is_typescript_member_signature(node: Node<'_>, parent_kind: Option<&str>) -> bool {
