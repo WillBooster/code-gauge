@@ -622,10 +622,10 @@ describe('parameter counts', () => {
 });
 
 describe('function names from binding sites', () => {
-  it('reports the logical name and physical lines of a line-spliced C function', () => {
-    expect(functionsOf('c', 'int re\\\r\nad_\\\nvalue(void) { return 1; }')).toMatchObject([
-      { name: 'read_value', startLine: 1, endLine: 3 },
-    ]);
+  it('measures line-spliced C identifiers under their logical names at their physical lines', () => {
+    const metrics = measureCode('int re\\\r\nad(int va\\\nlue) { return value; }', { language: 'c' });
+    expect(metrics.functions).toMatchObject([{ name: 'read', startLine: 1, endLine: 3, depDegree: 1 }]);
+    expect(metrics.halstead.distinctOperands).toBe(3);
   });
 
   it('names object-literal properties and assignment targets, leaving computed keys and subscripts anonymous', () => {

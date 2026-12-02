@@ -16,6 +16,7 @@ use crate::types::{
 };
 use crate::util::{
     all_children, is_js_whitespace, is_token, named_children, node_text, split_lines, Source,
+    SplicedCText,
 };
 
 pub fn measure(
@@ -25,11 +26,11 @@ pub fn measure(
     include_cross_file_data: bool,
     duplication_settings: &DuplicationSettings,
 ) -> Result<NativeMetrics, String> {
-    let source = Source::new(code);
-    let tree = parse_source(&source, language)?;
+    let spliced = SplicedCText::new(code, language.name);
+    let code = &Source::new(code, spliced.as_ref());
+    let tree = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
-    let code = &source;
     let sets = LanguageSets::of(language);
 
     let mut candidates = Vec::new();
@@ -216,16 +217,14 @@ pub fn collect_cross_file_data(
     language: &LanguageDefinition,
     min_tokens: usize,
 ) -> Result<CrossFileFileData, String> {
-    let source = Source::new(code);
+    let spliced = SplicedCText::new(code, language.name);
+    let source = Source::new(code, spliced.as_ref());
     let tree = parse_source(&source, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
     let (_, code_line_numbers) = visit_nodes_and_classify_lines(&source, root, |_| {});
-    Ok(to_cross_file_data(
-        &tokenize(root, &source),
-        &code_line_numbers,
-        min_tokens,
-    ))
+    let tokens = tokenize(root, &source);
+    Ok(to_cross_file_data(&tokens, &code_line_numbers, min_tokens))
 }
 
 fn to_cross_file_data(
@@ -265,7 +264,8 @@ pub fn collect_function_token_sequences(
     code: &str,
     language: &LanguageDefinition,
 ) -> Result<Vec<Vec<i32>>, String> {
-    let source = Source::new(code);
+    let spliced = SplicedCText::new(code, language.name);
+    let source = Source::new(code, spliced.as_ref());
     let tree = parse_source(&source, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();

@@ -1325,15 +1325,7 @@ fn unwrap_declarator_name(declarator: Option<Node<'_>>, code: &Source<'_>) -> Op
         match node.kind_name() {
             "identifier" | "field_identifier" | "type_identifier" | "destructor_name"
             | "operator_name" => {
-                let name = node_text(node, code);
-                if node.kind_name() == "identifier" && name.contains('\\') {
-                    static LINE_SPLICE: std::sync::LazyLock<regex::Regex> =
-                        std::sync::LazyLock::new(|| {
-                            regex::Regex::new(r"\\(?:\r\n?|\n\r?)").unwrap()
-                        });
-                    return Some(LINE_SPLICE.replace_all(name, "").into_owned());
-                }
-                return Some(name.to_string());
+                return Some(node_text(node, code).to_string());
             }
             // A C++ conversion operator (`operator int()`) is its own declarator node.
             "operator_cast" => {
