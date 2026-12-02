@@ -622,6 +622,12 @@ describe('parameter counts', () => {
 });
 
 describe('function names from binding sites', () => {
+  it('reports the logical name and physical lines of a line-spliced C function', () => {
+    expect(functionsOf('c', 'int re\\\r\nad_\\\nvalue(void) { return 1; }')).toMatchObject([
+      { name: 'read_value', startLine: 1, endLine: 3 },
+    ]);
+  });
+
   it('names object-literal properties and assignment targets, leaving computed keys and subscripts anonymous', () => {
     expect(
       functionsOf(
