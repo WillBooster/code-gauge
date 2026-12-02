@@ -103,7 +103,12 @@ pub fn node_text<'a>(node: Node<'_>, code: &Source<'a>) -> &'a str {
             && (node.kind_name().ends_with("identifier")
                 || matches!(
                     node.kind_name(),
-                    "primitive_type" | "number_literal" | "destructor_name" | "operator_name"
+                    "primitive_type"
+                        | "sized_type_specifier"
+                        | "placeholder_type_specifier"
+                        | "number_literal"
+                        | "destructor_name"
+                        | "operator_name"
                 )
                 || !node.is_named())
         {
