@@ -2,7 +2,7 @@ use tree_sitter::Node;
 
 use crate::tree_index::{with_indexed_children, NodeExt};
 
-pub struct SplicedCText {
+struct SplicedCText {
     joined: String,
     offsets: Vec<Splice>,
 }
@@ -14,18 +14,42 @@ struct Splice {
 }
 
 impl SplicedCText {
-    pub fn new(code: &str, language: &str) -> Option<Self> {
+    fn new(source: &Source<'_>, language: &str, root: Node<'_>) -> Option<Self> {
         if !matches!(language, "c" | "cpp") {
             return None;
         }
         static LINE_SPLICE: std::sync::LazyLock<regex::Regex> =
             std::sync::LazyLock::new(|| regex::Regex::new(r"\\(?:\r\n?|\n\r?)").unwrap());
+        let code = source.code;
         let mut matches = LINE_SPLICE.find_iter(code).peekable();
         matches.peek()?;
+        let mut raw_contents = Vec::new();
+        if code.contains('R') && code.contains('"') {
+            crate::tree_index::visit_named_nodes(root, |node| {
+                if node.kind_name() == "raw_string_literal" {
+                    let start = source.utf8_offset(node.start_byte());
+                    let end = source.utf8_offset(node.end_byte());
+                    if let Some(quote) = code[start..end].find('"') {
+                        raw_contents.push(start + quote..end);
+                    }
+                }
+            });
+        }
+        let mut raw_contents = raw_contents.into_iter().peekable();
         let mut joined = String::with_capacity(code.len());
         let mut offsets = Vec::new();
         let mut previous_end = 0;
         for splice in matches {
+            while raw_contents
+                .next_if(|range| range.end <= splice.start())
+                .is_some()
+            {}
+            if raw_contents
+                .peek()
+                .is_some_and(|range| range.contains(&splice.start()))
+            {
+                continue;
+            }
             joined.push_str(&code[previous_end..splice.start()]);
             previous_end = splice.end();
             offsets.push(Splice {
@@ -54,36 +78,21 @@ impl SplicedCText {
 /// of the original string without allocating per node.
 pub struct Source<'a> {
     pub code: &'a str,
-    spliced: Option<&'a SplicedCText>,
+    spliced: Option<SplicedCText>,
     /// UTF-16 unit -> UTF-8 byte offset. None for pure-ASCII sources, where the two coincide, so
     /// the table's 4-bytes-per-unit cost is only paid for sources that actually need mapping.
     utf8_offset_by_unit: Option<Vec<u32>>,
 }
 
 impl<'a> Source<'a> {
-    pub fn new(code: &'a str, spliced: Option<&'a SplicedCText>) -> Source<'a> {
-        if code.is_ascii() {
-            return Source {
-                code,
-                spliced,
-                utf8_offset_by_unit: None,
-            };
-        }
-        let mut utf8_offset_by_unit = Vec::with_capacity(code.len() + 1);
-        for (offset, character) in code.char_indices() {
-            utf8_offset_by_unit.push(offset as u32);
-            // Both halves of a surrogate pair map to the character start; tree-sitter node
-            // boundaries always align to whole code points, so the halves are never split.
-            if character.len_utf16() == 2 {
-                utf8_offset_by_unit.push(offset as u32);
-            }
-        }
-        utf8_offset_by_unit.push(code.len() as u32);
-        Source {
+    pub fn new(code: &'a str, language: &str, root: Node<'_>) -> Self {
+        let mut source = Self {
             code,
-            spliced,
-            utf8_offset_by_unit: Some(utf8_offset_by_unit),
-        }
+            utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
+            spliced: None,
+        };
+        source.spliced = SplicedCText::new(&source, language, root);
+        source
     }
 
     fn utf8_offset(&self, node_byte: usize) -> usize {
@@ -94,24 +103,21 @@ impl<'a> Source<'a> {
     }
 }
 
-pub fn node_text<'a>(node: Node<'_>, code: &Source<'a>) -> &'a str {
+fn utf8_offsets(code: &str) -> Vec<u32> {
+    let mut offsets = Vec::with_capacity(code.len() + 1);
+    for (offset, character) in code.char_indices() {
+        offsets.extend(std::iter::repeat_n(offset as u32, character.len_utf16()));
+    }
+    offsets.push(code.len() as u32);
+    offsets
+}
+
+pub fn node_text<'a>(node: Node<'_>, code: &'a Source<'_>) -> &'a str {
     let start = code.utf8_offset(node.start_byte());
     let end = code.utf8_offset(node.end_byte());
     let text = &code.code[start..end];
-    if let Some(spliced) = code.spliced {
-        if text.contains('\\')
-            && (node.kind_name().ends_with("identifier")
-                || matches!(
-                    node.kind_name(),
-                    "primitive_type"
-                        | "sized_type_specifier"
-                        | "placeholder_type_specifier"
-                        | "number_literal"
-                        | "destructor_name"
-                        | "operator_name"
-                )
-                || !node.is_named())
-        {
+    if let Some(spliced) = &code.spliced {
+        if text.contains('\\') {
             return &spliced.joined[spliced.offset(start)..spliced.offset(end)];
         }
     }

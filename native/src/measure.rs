@@ -16,7 +16,6 @@ use crate::types::{
 };
 use crate::util::{
     all_children, is_js_whitespace, is_token, named_children, node_text, split_lines, Source,
-    SplicedCText,
 };
 
 pub fn measure(
@@ -26,11 +25,10 @@ pub fn measure(
     include_cross_file_data: bool,
     duplication_settings: &DuplicationSettings,
 ) -> Result<NativeMetrics, String> {
-    let spliced = SplicedCText::new(code, language.name);
-    let code = &Source::new(code, spliced.as_ref());
     let tree = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
+    let code = &Source::new(code, language.name, root);
     let sets = LanguageSets::of(language);
 
     let mut candidates = Vec::new();
@@ -217,11 +215,10 @@ pub fn collect_cross_file_data(
     language: &LanguageDefinition,
     min_tokens: usize,
 ) -> Result<CrossFileFileData, String> {
-    let spliced = SplicedCText::new(code, language.name);
-    let source = Source::new(code, spliced.as_ref());
-    let tree = parse_source(&source, language)?;
+    let tree = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
+    let source = Source::new(code, language.name, root);
     let (_, code_line_numbers) = visit_nodes_and_classify_lines(&source, root, |_| {});
     let tokens = tokenize(root, &source);
     Ok(to_cross_file_data(&tokens, &code_line_numbers, min_tokens))
@@ -264,11 +261,10 @@ pub fn collect_function_token_sequences(
     code: &str,
     language: &LanguageDefinition,
 ) -> Result<Vec<Vec<i32>>, String> {
-    let spliced = SplicedCText::new(code, language.name);
-    let source = Source::new(code, spliced.as_ref());
-    let tree = parse_source(&source, language)?;
+    let tree = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
+    let source = Source::new(code, language.name, root);
     let sets = LanguageSets::of(language);
     let mut sequences = Vec::new();
     visit_named_nodes(root, |node| {
@@ -330,10 +326,7 @@ fn collect_token_symbols(
 
 /// Parses the source from UTF-16, matching node-tree-sitter's JavaScript string semantics:
 /// tree-sitter's error recovery differs between input encodings for malformed non-ASCII source.
-fn parse_source(
-    source: &Source<'_>,
-    language: &LanguageDefinition,
-) -> Result<tree_sitter::Tree, String> {
+fn parse_source(code: &str, language: &LanguageDefinition) -> Result<tree_sitter::Tree, String> {
     const MAX_RETAINED_UTF16: usize = 4 * 1024 * 1024;
     thread_local! {
         static PARSER: std::cell::RefCell<(tree_sitter::Parser, Option<usize>)> =
@@ -342,8 +335,8 @@ fn parse_source(
     }
     UTF16.with_borrow_mut(|utf16| {
         utf16.clear();
-        utf16.reserve(source.code.len());
-        utf16.extend(source.code.encode_utf16());
+        utf16.reserve(code.len());
+        utf16.extend(code.encode_utf16());
         let result = PARSER.with_borrow_mut(|(parser, grammar_index)| {
             if *grammar_index != Some(language.grammar_index()) {
                 *grammar_index = None;
@@ -696,7 +689,7 @@ impl<'a> HalsteadTally<'a> {
 fn measure_halstead<'a>(
     root: Node<'a>,
     functions: &[Node<'a>],
-    code: &Source<'a>,
+    code: &'a Source<'_>,
 ) -> (HalsteadCounts, FxHashMap<usize, HalsteadCounts>) {
     let (counts, mut by_function) =
         count_halstead(root, &functions.iter().map(Node::id).collect(), code);
@@ -716,10 +709,10 @@ fn measure_halstead<'a>(
 fn count_halstead<'a>(
     root: Node<'a>,
     function_ids: &FxHashSet<usize>,
-    code: &Source<'a>,
+    code: &'a Source<'_>,
 ) -> (HalsteadCounts, FxHashMap<usize, HalsteadCounts>) {
     struct Walk<'a, 'w> {
-        code: &'w Source<'a>,
+        code: &'a Source<'a>,
         function_ids: &'w FxHashSet<usize>,
         /// The tally of the walked subtree, then that of each function being walked.
         tallies: Vec<HalsteadTally<'a>>,
@@ -764,7 +757,7 @@ fn count_halstead<'a>(
 /// children are to be counted instead.
 fn count_halstead_token<'a>(
     node: Node<'a>,
-    code: &Source<'a>,
+    code: &'a Source<'_>,
     tally: &mut HalsteadTally<'a>,
 ) -> bool {
     if matches!(

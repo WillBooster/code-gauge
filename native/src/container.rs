@@ -58,7 +58,7 @@ const CPP_SCOPE_NODE_TYPES: &[&str] = &[
 fn enclosing_cpp_scopes<'s>(
     node: Node<'_>,
     function_nodes: &KindSet,
-    code: &Source<'s>,
+    code: &'s Source<'_>,
     namespaces_only: bool,
 ) -> Vec<&'s str> {
     let mut scopes = Vec::new();
@@ -338,7 +338,7 @@ pub type InlineNamespaces<'s> = Vec<(Vec<&'s str>, &'s str)>;
 
 /// Collected once per file, as every owner in it is checked against them. Namespaces nest only in
 /// one another and in the wrappers below, so the search descends through those alone.
-pub fn find_inline_namespaces<'s>(root: Node<'_>, code: &Source<'s>) -> InlineNamespaces<'s> {
+pub fn find_inline_namespaces<'s>(root: Node<'_>, code: &'s Source<'_>) -> InlineNamespaces<'s> {
     let mut found = Vec::new();
     let mut pending = vec![(root, Vec::new())];
     while let Some((scope, path)) = pending.pop() {
@@ -375,7 +375,7 @@ fn enter_namespace<'s>(
     namespace: Node<'_>,
     path: &[&'s str],
     found: &mut InlineNamespaces<'s>,
-    code: &Source<'s>,
+    code: &'s Source<'_>,
 ) -> Vec<&'s str> {
     let mut inner_path = path.to_vec();
     let Some(name) = namespace.child_by_field_name("name") else {
@@ -393,7 +393,11 @@ fn enter_namespace<'s>(
 
 /// The parts of a namespace's name, each with whether it is inline: the namespace itself when
 /// declared `inline namespace v2`, or a part of C++20's `namespace a::inline v2`.
-fn namespace_parts<'s>(name: Node<'_>, is_inline: bool, code: &Source<'s>) -> Vec<(&'s str, bool)> {
+fn namespace_parts<'s>(
+    name: Node<'_>,
+    is_inline: bool,
+    code: &'s Source<'_>,
+) -> Vec<(&'s str, bool)> {
     if name.kind_name() != "nested_namespace_specifier" {
         return vec![(node_text(name, code), is_inline)];
     }
@@ -519,7 +523,7 @@ fn is_transparent_namespace(node: Node<'_>) -> bool {
 
 /// The identifiers a name consists of: one, or those of a C++ `a::b`, whose separators, spacing,
 /// and comments are no part of it.
-fn scope_names<'s>(name: Node<'_>, code: &Source<'s>) -> Vec<&'s str> {
+fn scope_names<'s>(name: Node<'_>, code: &'s Source<'_>) -> Vec<&'s str> {
     // A specialization `class Box<int>` is named by its template, as `Box<int>::get` is spelled.
     if name.kind_name() == "template_type" {
         if let Some(template) = name.child_by_field_name("name") {
