@@ -330,7 +330,7 @@ thread_local! {
     static TOKEN_BUFFERS: RefCell<TokenBuffers> = RefCell::new(TokenBuffers::default());
 }
 
-pub fn tokenize<'a>(root: Node<'_>, code: &Source<'a>) -> TokenizedSource<'a> {
+pub fn tokenize<'a>(root: Node<'_>, code: &'a Source<'_>) -> TokenizedSource<'a> {
     let (mut tokens, block_ranges, mut literal_count_prefix) =
         TOKEN_BUFFERS.with_borrow_mut(|buffers| {
             (
@@ -393,7 +393,7 @@ fn recycle_empty_tokens(used: &mut Vec<Token<'_>>, retained: &mut Vec<Token<'sta
 // code-gauge-allow functionNcss -- same walk; splitting it would thread the three outputs through every helper
 fn collect_tokens<'a>(
     root: Node<'_>,
-    code: &Source<'a>,
+    code: &'a Source<'_>,
     tokens: &mut Vec<Token<'a>>,
     structure: &mut SourceStructure,
 ) {
@@ -402,7 +402,7 @@ fn collect_tokens<'a>(
     /// enclosing container.
     fn visit<'a>(
         node: Node<'_>,
-        code: &Source<'a>,
+        code: &'a Source<'_>,
         tokens: &mut Vec<Token<'a>>,
         structure: &mut SourceStructure,
         statement_list_statements: &mut Vec<TokenRange>,
@@ -675,7 +675,7 @@ fn atomic_literal_kind(node: Node<'_>) -> Option<&'static str> {
         .then_some(kind)
 }
 
-fn append_leaf_token<'a>(node: Node<'_>, code: &Source<'a>, tokens: &mut Vec<Token<'a>>) {
+fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<Token<'a>>) {
     if COMMENT_TYPES.contains(&node.kind_name()) {
         return;
     }
@@ -781,7 +781,7 @@ fn make_text_token<'a>(
 
 /// The value of a literal as folded into literal-dense fingerprints, independent of its delimiter
 /// spelling (quote style, C# verbatim prefix) so equal values in differently quoted copies match.
-fn literal_value_text<'a>(node: Node<'_>, kind: &str, code: &Source<'a>) -> Cow<'a, str> {
+fn literal_value_text<'a>(node: Node<'_>, kind: &str, code: &'a Source<'_>) -> Cow<'a, str> {
     if kind != "#str" && kind != "#char" {
         return Cow::Borrowed(node_text(node, code));
     }

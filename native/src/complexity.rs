@@ -645,7 +645,7 @@ fn normalize_boolean_operator(text: &str) -> &str {
     }
 }
 
-fn find_boolean_operator_text<'a>(binary_node: Node<'_>, code: &Source<'a>) -> Option<&'a str> {
+fn find_boolean_operator_text<'a>(binary_node: Node<'_>, code: &'a Source<'_>) -> Option<&'a str> {
     if let Some(operator) = binary_node.child_by_field_name("operator") {
         return Some(node_text(operator, code));
     }

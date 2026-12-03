@@ -395,7 +395,10 @@ fn is_member_pointer_name(node: Node<'_>) -> bool {
 /// Names a C# accessor body can read without declaring them in its own subtree: the owning
 /// indexer's parameters (including a `params` array, which the grammar names directly on the
 /// parameter list) and, in a setter, initializer, or event accessor, the implicit `value`.
-fn implicit_accessor_definitions<'a>(function_node: Node<'_>, code: &Source<'a>) -> Vec<&'a str> {
+fn implicit_accessor_definitions<'a>(
+    function_node: Node<'_>,
+    code: &'a Source<'_>,
+) -> Vec<&'a str> {
     if function_node.kind_name() != "accessor_declaration" {
         return Vec::new();
     }

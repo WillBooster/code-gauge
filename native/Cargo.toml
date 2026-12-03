@@ -15,25 +15,19 @@ indexmap = "2"
 regex = "1"
 rustc-hash = "2"
 
-# Grammar crates are pinned exactly: every metric (and the golden-based test suite) is calibrated
-# against these grammar versions, so upgrades are deliberate, test-verified changes. A release that
-# only regenerates a grammar's parse tables can still change how sources with syntax errors are
-# recovered, and with that their metrics, so an upgrade is compared on malformed input as well. The
-# `willbooster-*` crates are WillBooster's forks of the runtime and grammars. Every grammar crate
-# depends only on `tree-sitter-language`, never on upstream's `tree-sitter` crate, whose
-# `links = "tree-sitter"` would conflict with the forked runtime's.
-tree-sitter = { package = "willbooster-tree-sitter", version = "23.1.1" }
-tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=45.0.3" }
-tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=23.0.1" }
+# Pin grammars exactly because parse-table changes can alter metrics even on malformed input.
+tree-sitter = { package = "willbooster-tree-sitter", version = "24.1.1" }
+tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=50.0.0" }
+tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=27.0.0" }
 tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=44.0.2" }
-tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=14.0.1" }
-tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=36.0.0" }
-tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=28.0.0" }
-tree-sitter-kotlin = { package = "willbooster-tree-sitter-kotlin", version = "=23.0.0" }
-tree-sitter-python = { package = "willbooster-tree-sitter-python", version = "=22.0.0" }
+tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=17.0.0" }
+tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=37.0.0" }
+tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=30.0.1" }
+tree-sitter-kotlin = { package = "willbooster-tree-sitter-kotlin", version = "=24.0.1" }
+tree-sitter-python = { package = "willbooster-tree-sitter-python", version = "=25.0.0" }
 tree-sitter-ruby = { package = "willbooster-tree-sitter-ruby", version = "=21.0.1" }
-tree-sitter-rust = { package = "willbooster-tree-sitter-rust", version = "=23.0.1" }
-tree-sitter-typescript = { package = "willbooster-tree-sitter-typescript", version = "=35.0.0" }
+tree-sitter-rust = { package = "willbooster-tree-sitter-rust", version = "=24.0.0" }
+tree-sitter-typescript = { package = "willbooster-tree-sitter-typescript", version = "=41.0.0" }
 
 # The WebAssembly build (src/wasm.rs) exports a plain C ABI instead of N-API.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

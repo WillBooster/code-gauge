@@ -2,39 +2,110 @@ use tree_sitter::Node;
 
 use crate::tree_index::{with_indexed_children, NodeExt};
 
+struct SplicedCText {
+    joined: String,
+    offsets: Vec<Splice>,
+}
+
+struct Splice {
+    start: usize,
+    end: usize,
+    joined_offset: usize,
+}
+
+impl SplicedCText {
+    fn new(source: &Source<'_>, language: &str, root: Node<'_>) -> Option<Self> {
+        if !matches!(language, "c" | "cpp") {
+            return None;
+        }
+        static LINE_SPLICE: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"\\(?:\r\n?|\n\r?)").unwrap());
+        let code = source.code;
+        let mut matches = LINE_SPLICE.find_iter(code).peekable();
+        matches.peek()?;
+        let mut protected = source.raw_string_ranges(root).into_iter().peekable();
+        let mut joined = String::with_capacity(code.len());
+        let mut offsets = Vec::new();
+        let mut previous_end = 0;
+        for splice in matches {
+            while protected
+                .next_if(|range| range.end <= splice.start())
+                .is_some()
+            {}
+            if protected
+                .peek()
+                .is_some_and(|range| range.contains(&splice.start()))
+            {
+                continue;
+            }
+            joined.push_str(&code[previous_end..splice.start()]);
+            previous_end = splice.end();
+            offsets.push(Splice {
+                start: splice.start(),
+                end: previous_end,
+                joined_offset: joined.len(),
+            });
+        }
+        joined.push_str(&code[previous_end..]);
+        Some(Self { joined, offsets })
+    }
+
+    fn offset(&self, physical: usize) -> usize {
+        let count = self
+            .offsets
+            .partition_point(|splice| splice.start <= physical);
+        self.offsets[..count].last().map_or(physical, |splice| {
+            splice.joined_offset + physical.saturating_sub(splice.end)
+        })
+    }
+}
+
 /// The measured source. Trees are parsed from UTF-16 (matching node-tree-sitter, which parses
 /// JavaScript strings as UTF-16 — tree-sitter's error recovery can differ between encodings), so
 /// node "byte" offsets and columns are UTF-16 code units x 2; this maps them back to UTF-8 slices
 /// of the original string without allocating per node.
 pub struct Source<'a> {
     pub code: &'a str,
+    spliced: Option<SplicedCText>,
     /// UTF-16 unit -> UTF-8 byte offset. None for pure-ASCII sources, where the two coincide, so
     /// the table's 4-bytes-per-unit cost is only paid for sources that actually need mapping.
     utf8_offset_by_unit: Option<Vec<u32>>,
 }
 
 impl<'a> Source<'a> {
-    pub fn new(code: &'a str) -> Source<'a> {
-        if code.is_ascii() {
-            return Source {
-                code,
-                utf8_offset_by_unit: None,
-            };
-        }
-        let mut utf8_offset_by_unit = Vec::with_capacity(code.len() + 1);
-        for (offset, character) in code.char_indices() {
-            utf8_offset_by_unit.push(offset as u32);
-            // Both halves of a surrogate pair map to the character start; tree-sitter node
-            // boundaries always align to whole code points, so the halves are never split.
-            if character.len_utf16() == 2 {
-                utf8_offset_by_unit.push(offset as u32);
-            }
-        }
-        utf8_offset_by_unit.push(code.len() as u32);
-        Source {
+    pub fn new(code: &'a str, language: &str, root: Node<'_>) -> Self {
+        let mut source = Self {
             code,
-            utf8_offset_by_unit: Some(utf8_offset_by_unit),
+            utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
+            spliced: None,
+        };
+        source.spliced = SplicedCText::new(&source, language, root);
+        source
+    }
+
+    fn raw_string_ranges(&self, root: Node<'_>) -> Vec<std::ops::Range<usize>> {
+        let mut ranges = Vec::new();
+        if !self.code.contains('R') || !self.code.contains('"') {
+            return ranges;
         }
+        crate::tree_index::visit_named_nodes(root, |node| {
+            let kind = node.kind_name();
+            if !matches!(kind, "raw_string_literal" | "preproc_arg") {
+                return;
+            }
+            let start = self.utf8_offset(node.start_byte());
+            let end = self.utf8_offset(node.end_byte());
+            let text = &self.code[start..end];
+            if let Some(quote) = text.find('"') {
+                if kind == "raw_string_literal" {
+                    ranges.push(start + quote..end);
+                } else if text.contains('R') {
+                    // The grammar leaves macro replacements opaque, including any raw literals.
+                    ranges.push(start..end);
+                }
+            }
+        });
+        ranges
     }
 
     fn utf8_offset(&self, node_byte: usize) -> usize {
@@ -45,8 +116,25 @@ impl<'a> Source<'a> {
     }
 }
 
-pub fn node_text<'a>(node: Node<'_>, code: &Source<'a>) -> &'a str {
-    &code.code[code.utf8_offset(node.start_byte())..code.utf8_offset(node.end_byte())]
+fn utf8_offsets(code: &str) -> Vec<u32> {
+    let mut offsets = Vec::with_capacity(code.len() + 1);
+    for (offset, character) in code.char_indices() {
+        offsets.extend(std::iter::repeat_n(offset as u32, character.len_utf16()));
+    }
+    offsets.push(code.len() as u32);
+    offsets
+}
+
+pub fn node_text<'a>(node: Node<'_>, code: &'a Source<'_>) -> &'a str {
+    let start = code.utf8_offset(node.start_byte());
+    let end = code.utf8_offset(node.end_byte());
+    let text = &code.code[start..end];
+    if let Some(spliced) = &code.spliced {
+        if text.contains('\\') {
+            return &spliced.joined[spliced.offset(start)..spliced.offset(end)];
+        }
+    }
+    text
 }
 
 /// Kotlin spells `true`, `false`, and `null` as plain identifiers, which the other grammars give
@@ -57,11 +145,13 @@ pub fn is_kotlin_keyword_literal(node: Node<'_>, code: &Source<'_>) -> bool {
         && matches!(node_text(node, code), "true" | "false" | "null")
 }
 
-/// Whether the node stands for one source token. C# spells a contextual keyword used as a name
-/// (`type`, `field`, `alias`) as an `identifier` or `implicit_parameter` wrapping the keyword token,
-/// which still names a variable like any other identifier.
+/// A contextual keyword used as a name can wrap the keyword token in C# and JavaScript.
 pub fn is_token(node: Node<'_>) -> bool {
-    node.child_count() == 0 || matches!(node.kind_name(), "identifier" | "implicit_parameter")
+    node.child_count() == 0
+        || matches!(
+            node.kind_name(),
+            "identifier" | "implicit_parameter" | "property_identifier"
+        )
 }
 
 pub fn named_children<'t>(node: Node<'t>) -> Vec<Node<'t>> {

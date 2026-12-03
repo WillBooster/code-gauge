@@ -335,6 +335,7 @@ const JS_NCSS_NODES: &[&str] = &[
     "class_declaration",
     "abstract_class_declaration",
     "module",
+    "internal_module",
     "method_definition",
     "abstract_method_signature",
     "class_static_block",
