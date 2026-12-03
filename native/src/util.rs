@@ -145,11 +145,13 @@ pub fn is_kotlin_keyword_literal(node: Node<'_>, code: &Source<'_>) -> bool {
         && matches!(node_text(node, code), "true" | "false" | "null")
 }
 
-/// Whether the node stands for one source token. C# spells a contextual keyword used as a name
-/// (`type`, `field`, `alias`) as an `identifier` or `implicit_parameter` wrapping the keyword token,
-/// which still names a variable like any other identifier.
+/// A contextual keyword used as a name can wrap the keyword token in C# and JavaScript.
 pub fn is_token(node: Node<'_>) -> bool {
-    node.child_count() == 0 || matches!(node.kind_name(), "identifier" | "implicit_parameter")
+    node.child_count() == 0
+        || matches!(
+            node.kind_name(),
+            "identifier" | "implicit_parameter" | "property_identifier"
+        )
 }
 
 pub fn named_children<'t>(node: Node<'t>) -> Vec<Node<'t>> {
