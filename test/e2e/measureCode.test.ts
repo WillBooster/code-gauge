@@ -298,7 +298,6 @@ describe('measureCode: NCSS (non-commenting source statements)', () => {
     });
     // export const (1) + function declaration (1) + return (1); the export wrappers add nothing.
     expect(metrics.ncssCount).toBe(3);
-    // Contextually counted (internal_module) and ambient-wrapped declarations behave the same.
     expect(measureCode('export namespace N {}', { language: 'typescript' }).ncssCount).toBe(1);
     expect(measureCode('export declare function f(): void;', { language: 'typescript' }).ncssCount).toBe(1);
   });
