@@ -285,10 +285,7 @@ fn collect_token_symbols(
     symbols: &mut Vec<i32>,
     id_index_by_name: &mut FxHashMap<String, usize>,
 ) {
-    if matches!(
-        node.kind_name(),
-        "comment" | "line_comment" | "block_comment"
-    ) {
+    if crate::tokenize::is_ignored_token(node) {
         return;
     }
     if is_atomic_operand(node) {

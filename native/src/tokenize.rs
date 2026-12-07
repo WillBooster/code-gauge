@@ -601,7 +601,7 @@ fn is_tokenless(node: Node<'_>, code: &Source<'_>) -> bool {
     is_ignored_token(node) || is_dependency_declaration(node, code)
 }
 
-fn is_ignored_token(node: Node<'_>) -> bool {
+pub(crate) fn is_ignored_token(node: Node<'_>) -> bool {
     node.kind_name() == "preproc_inactive" || COMMENT_TYPES.contains(&node.kind_name())
 }
 
