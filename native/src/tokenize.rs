@@ -598,7 +598,11 @@ fn widen_token_span(span: Option<SourceSpan>, child: &TokenRange) -> Option<Sour
 /// Comments and dependency declarations contribute no tokens, so no clone consists of them; the
 /// tokens around them stay adjacent, so a clone may still extend across one.
 fn is_tokenless(node: Node<'_>, code: &Source<'_>) -> bool {
-    COMMENT_TYPES.contains(&node.kind_name()) || is_dependency_declaration(node, code)
+    is_ignored_token(node) || is_dependency_declaration(node, code)
+}
+
+fn is_ignored_token(node: Node<'_>) -> bool {
+    node.kind_name() == "preproc_inactive" || COMMENT_TYPES.contains(&node.kind_name())
 }
 
 /// Every module must spell out its own dependencies, so a clone made of them has no refactoring
@@ -693,7 +697,7 @@ fn atomic_literal_kind(node: Node<'_>) -> Option<&'static str> {
 }
 
 fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<Token<'a>>) {
-    if COMMENT_TYPES.contains(&node.kind_name()) {
+    if is_ignored_token(node) {
         return;
     }
 
