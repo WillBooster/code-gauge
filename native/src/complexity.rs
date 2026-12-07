@@ -640,13 +640,18 @@ fn starts_boolean_operator_sequence(
 }
 
 fn preceding_guard_operand(mut guard: Node<'_>) -> Option<Node<'_>> {
-    if let Some(parent) = guard.parent_node() {
-        if parent.child_by_field_name("alternative") == Some(guard) {
-            return Some(parent);
-        }
+    while let Some(parent) = guard.parent_node() {
         if parent.is_error() {
             guard = parent;
+            continue;
         }
+        if !parent.kind_name().starts_with("preproc_") {
+            break;
+        }
+        if parent.child_by_field_name("operator").is_some() {
+            return Some(parent);
+        }
+        guard = parent;
     }
     let mut operand = guard.prev_named_sibling()?;
     while operand.kind_name() == "comment" {
