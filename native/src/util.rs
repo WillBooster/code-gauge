@@ -118,16 +118,27 @@ impl<'a> Source<'a> {
         }
         let start = self.utf8_offset(node.start_byte());
         let close = self.utf8_offset(endif.start_byte())..self.utf8_offset(endif.end_byte());
-        let (header, body) = self.code[start..close.start].split_once('\n')?;
-        let tail = body
-            .trim_start()
-            .strip_prefix('}')?
-            .trim_start()
-            .strip_prefix("else")?;
+        let header = &self.code[start..close.start];
+        let newline = header
+            .match_indices('\n')
+            .find(|(i, _)| !header[..*i].trim_end_matches('\r').ends_with('\\'))?
+            .0;
+        let body_start = start + newline + 1;
+        let body = self.logical_text(body_start, close.start);
+        let tail =
+            skip_cpp_trivia(skip_cpp_trivia(body)?.strip_prefix('}')?)?.strip_prefix("else")?;
         if tail.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
             return None;
         }
-        Some([start..start + header.len() + 1, close])
+        Some([start..body_start, close])
+    }
+
+    fn logical_text(&self, start: usize, end: usize) -> &str {
+        if let Some(spliced) = &self.spliced {
+            &spliced.joined[spliced.offset(start)..spliced.offset(end)]
+        } else {
+            &self.code[start..end]
+        }
     }
 
     fn raw_string_ranges(&self, root: Node<'_>) -> Vec<std::ops::Range<usize>> {
@@ -170,6 +181,19 @@ fn utf8_offsets(code: &str) -> Vec<u32> {
     }
     offsets.push(code.len() as u32);
     offsets
+}
+
+fn skip_cpp_trivia(mut text: &str) -> Option<&str> {
+    loop {
+        text = text.trim_start();
+        if let Some(comment) = text.strip_prefix("//") {
+            text = comment.split_once('\n')?.1;
+        } else if let Some(comment) = text.strip_prefix("/*") {
+            text = comment.split_once("*/")?.1;
+        } else {
+            return Some(text);
+        }
+    }
 }
 
 fn included_ranges(code: &str, mut gaps: Vec<std::ops::Range<usize>>) -> Vec<tree_sitter::Range> {
