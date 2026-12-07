@@ -1,2 +1,6 @@
 [registry]
 global-min-publish-age = "7 days"
+
+[env]
+# The TypeScript scanner uses GNU-style attributes. clang-cl accepts them and targets the MSVC ABI.
+CC_x86_64_pc_windows_msvc = "clang-cl"
