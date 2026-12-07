@@ -356,7 +356,11 @@ fn parse_metric_input<'a>(
     };
     let tree = parse(parser)?;
     let root = tree.root_node();
-    let csharp_branches = language.name == "csharp" && code.contains('#');
+    let csharp_branches = language.name == "csharp"
+        && code.contains('#')
+        && code
+            .lines()
+            .any(|line| matches!(crate::util::csharp_conditional(line), Some("elif" | "else")));
     let c_adjustments = matches!(language.name, "c" | "cpp")
         && (code.contains("\\\n")
             || code.contains("\\\r")
