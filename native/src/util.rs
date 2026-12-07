@@ -87,6 +87,43 @@ impl<'a> Source<'a> {
         source
     }
 
+    pub fn csharp_branch_ranges(&self, root: Node<'_>) -> Vec<tree_sitter::Range> {
+        let mut directives = Vec::new();
+        let mut has_alternatives = false;
+        crate::tree_index::visit_named_nodes(root, |node| {
+            let kind = node.kind_name();
+            if !matches!(kind, "preproc_if" | "preproc_endif" | "preproc_inactive") {
+                return;
+            }
+            let start = self.utf8_offset(node.start_byte());
+            let end = self.utf8_offset(node.end_byte());
+            if kind != "preproc_inactive" {
+                directives.push(start..end);
+                return;
+            }
+            has_alternatives = true;
+            let mut offset = start;
+            for line in self.code[start..end].split_inclusive('\n') {
+                let next = offset + line.len();
+                if let Some(directive) = line.trim_start().strip_prefix('#') {
+                    let word = directive
+                        .trim_start()
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .next();
+                    if matches!(word, Some("if" | "elif" | "else" | "endif")) {
+                        directives.push(offset..next);
+                    }
+                }
+                offset = next;
+            }
+        });
+        if has_alternatives {
+            included_ranges(self.code, directives)
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn parsing_ranges(&self, language: &str, root: Node<'_>) -> Vec<tree_sitter::Range> {
         let mut gaps = Vec::new();
         if let Some(text) = &self.spliced {

@@ -367,16 +367,21 @@ fn parse_metric_input<'a>(
     };
     let tree = parse(parser)?;
     let root = tree.root_node();
-    if !matches!(language.name, "c" | "cpp")
-        || !(code.contains("\\\n")
+    let csharp_branches = language.name == "csharp" && code.contains('#');
+    let c_adjustments = matches!(language.name, "c" | "cpp")
+        && (code.contains("\\\n")
             || code.contains("\\\r")
-            || (root.has_error() && code.contains('#')))
-    {
+            || (root.has_error() && code.contains('#')));
+    if !c_adjustments && !csharp_branches {
         return Ok((tree, Source::plain(code)));
     }
     let index = TreeIndex::new(&tree, language)?;
     let source = Source::new(code, language.name, root);
-    let ranges = source.parsing_ranges(language.name, root);
+    let ranges = if csharp_branches {
+        source.csharp_branch_ranges(root)
+    } else {
+        source.parsing_ranges(language.name, root)
+    };
     drop(index);
     if ranges.is_empty() {
         return Ok((tree, source));
@@ -388,7 +393,11 @@ fn parse_metric_input<'a>(
     parser
         .set_included_ranges(&[])
         .expect("empty included ranges cover the whole input");
-    result.map(|tree| (tree, source))
+    let combined = result?;
+    if csharp_branches && combined.root_node().has_error() {
+        return Ok((tree, source));
+    }
+    Ok((combined, source))
 }
 
 struct CommentSpan {

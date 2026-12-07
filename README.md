@@ -566,7 +566,7 @@ supporting arbitrary grammars would mean shipping incomplete metrics for them.
 
 ## Native (Rust) engine
 
-For C# conditional compilation, metrics cover declarations in the branch selected by the grammar. Other branches remain opaque. Code Gauge accepts source text without project build symbols.
+For C# conditional compilation, Code Gauge measures the written branches together when they form a complete parse without their conditional directives. When alternative fragments cannot be joined, metrics follow the branch selected by the grammar. The input is source text without project build symbols.
 
 Parsing and every metric pass run in a Rust addon (tree-sitter); the thin TypeScript layer handles
 the CLI, cross-file matching, and the Halstead float derivations. Releases include prebuilt addons
