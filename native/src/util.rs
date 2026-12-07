@@ -99,16 +99,16 @@ impl<'a> Source<'a> {
     }
 
     pub fn csharp_groups(&self, root: Node<'_>) -> Vec<Vec<std::ops::Range<usize>>> {
-        let mut open: Vec<Vec<std::ops::Range<usize>>> = Vec::new();
+        let mut open = Vec::new();
         let mut groups = Vec::new();
-        for (word, span) in self.csharp_directives(root) {
+        for (word, span, parent) in self.csharp_directives(root) {
             if word == "if" {
-                open.push(vec![span]);
-            } else if let Some(group) = open.last_mut() {
+                open.push((parent, vec![span]));
+            } else if let Some((_, group)) = open.last_mut() {
                 group.push(span);
                 if word == "endif" {
-                    let group = open.pop().unwrap();
-                    if group.len() > 2 {
+                    let (first, group) = open.pop().unwrap();
+                    if group.len() > 2 && compatible_csharp_context(first, parent) {
                         groups.push(group);
                     }
                 }
@@ -117,7 +117,10 @@ impl<'a> Source<'a> {
         groups
     }
 
-    fn csharp_directives(&self, root: Node<'_>) -> Vec<(&str, std::ops::Range<usize>)> {
+    fn csharp_directives<'t>(
+        &self,
+        root: Node<'t>,
+    ) -> Vec<(&str, std::ops::Range<usize>, Node<'t>)> {
         let mut directives = Vec::new();
         crate::tree_index::visit_named_nodes(root, |node| {
             if !matches!(
@@ -132,7 +135,7 @@ impl<'a> Source<'a> {
             for line in self.code[start..end].split_inclusive('\n') {
                 let next = offset + line.len();
                 if let Some(word) = csharp_conditional(line) {
-                    directives.push((word, offset..next));
+                    directives.push((word, offset..next, node.parent_node().unwrap_or(root)));
                 }
                 offset = next;
             }
@@ -192,6 +195,24 @@ impl<'a> Source<'a> {
             Some(map) => map[node_byte / 2] as usize,
         }
     }
+}
+
+fn compatible_csharp_context(first: Node<'_>, last: Node<'_>) -> bool {
+    // An else-if chain can attach its opening marker to the preceding if instead of the block.
+    if first.kind_name() == "if_statement" {
+        return true;
+    }
+    first == last
+        && matches!(
+            first.kind_name(),
+            "compilation_unit"
+                | "declaration_list"
+                | "block"
+                | "switch_body"
+                | "switch_section"
+                | "enum_member_declaration_list"
+                | "accessor_list"
+        )
 }
 
 pub fn csharp_conditional(line: &str) -> Option<&str> {
