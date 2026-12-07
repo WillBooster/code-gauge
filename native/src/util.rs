@@ -146,18 +146,19 @@ impl<'a> Source<'a> {
             gaps.extend(text.offsets.iter().map(|s| s.start..s.end));
         }
         if language == "cpp" && root.has_error() {
-            let mut comments = Vec::new();
             crate::tree_index::visit_named_nodes(root, |node| {
                 if let Some(specifier) = self.cpp_if_macro(node) {
                     gaps.push(specifier);
                 }
-                if let Some(guards) = self.split_else_guards(node, &mut comments) {
-                    gaps.extend(guards);
-                }
             });
-            comments.sort_unstable_by_key(|span| span.start);
-            comments.dedup();
-            self.header_comments = comments;
+            let text = self.spliced.as_ref().map_or(self.code, |text| &text.joined);
+            let adjustments = crate::cpp::adjustments(text);
+            let physical = |range: std::ops::Range<usize>| match &self.spliced {
+                Some(text) => text.physical_offset(range.start)..text.physical_offset(range.end),
+                None => range,
+            };
+            gaps.extend(adjustments.gaps.into_iter().map(physical));
+            self.header_comments = adjustments.comments.into_iter().map(physical).collect();
         }
         if gaps.is_empty() {
             return Vec::new();
@@ -174,64 +175,6 @@ impl<'a> Source<'a> {
         let name = call.child_by_field_name("function")?;
         (statement.kind_name() == "expression_statement" && name.kind_name() == "identifier")
             .then(|| self.utf8_offset(name.start_byte())..self.utf8_offset(name.end_byte()))
-    }
-
-    fn split_else_guards(
-        &self,
-        node: Node<'_>,
-        comments: &mut Vec<std::ops::Range<usize>>,
-    ) -> Option<Vec<std::ops::Range<usize>>> {
-        if !node.has_error() || !matches!(node.kind_name(), "preproc_if" | "preproc_ifdef") {
-            return None;
-        }
-        let endif = node.child(node.child_count().checked_sub(1)?)?;
-        if endif.kind_name() != "#endif" || endif.is_missing() {
-            return None;
-        }
-        let close = self.utf8_offset(endif.start_byte())..self.utf8_offset(endif.end_byte());
-        let mut guards = Vec::new();
-        let mut arm = Some(node);
-        while let Some(branch) = arm {
-            arm = branch.child_by_field_name("alternative");
-            let start = self.utf8_offset(branch.start_byte());
-            let end = arm.map_or(close.start, |next| self.utf8_offset(next.start_byte()));
-            guards.push(self.seam_header(start, end, comments)?);
-        }
-        guards.push(close);
-        Some(guards)
-    }
-
-    fn seam_header(
-        &self,
-        start: usize,
-        end: usize,
-        comments: &mut Vec<std::ops::Range<usize>>,
-    ) -> Option<std::ops::Range<usize>> {
-        let header = self.logical_text(start, end);
-        let physical = |offset| {
-            self.spliced.as_ref().map_or(start + offset, |text| {
-                text.physical_offset(text.offset(start) + offset)
-            })
-        };
-        let length = cpp_directive_end(header, |from, to| {
-            comments.push(physical(from)..physical(to))
-        })?;
-        let body_start = physical(length);
-        let body = &header[length..];
-        let tail =
-            skip_cpp_trivia(skip_cpp_trivia(body)?.strip_prefix('}')?)?.strip_prefix("else")?;
-        if tail.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-            return None;
-        }
-        Some(start..body_start)
-    }
-
-    fn logical_text(&self, start: usize, end: usize) -> &str {
-        if let Some(spliced) = &self.spliced {
-            &spliced.joined[spliced.offset(start)..spliced.offset(end)]
-        } else {
-            &self.code[start..end]
-        }
     }
 
     fn raw_string_ranges(&self, root: Node<'_>) -> Vec<std::ops::Range<usize>> {
@@ -284,49 +227,6 @@ fn utf8_offsets(code: &str) -> Vec<u32> {
     }
     offsets.push(code.len() as u32);
     offsets
-}
-
-fn cpp_directive_end(header: &str, mut comment: impl FnMut(usize, usize)) -> Option<usize> {
-    let bytes = header.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                let start = i;
-                i += 2;
-                i += header[i..].find("*/")? + 2;
-                comment(start, i);
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'/') => {
-                let start = i;
-                i += header[i..].find('\n')?;
-                comment(start, i);
-            }
-            b'\n' => return Some(i + 1),
-            quote @ (b'"' | b'\'') => {
-                i += 1;
-                while i < bytes.len() && bytes[i] != quote {
-                    i += if bytes[i] == b'\\' { 2 } else { 1 };
-                }
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    None
-}
-
-fn skip_cpp_trivia(mut text: &str) -> Option<&str> {
-    loop {
-        text = text.trim_start();
-        if let Some(comment) = text.strip_prefix("//") {
-            text = comment.split_once('\n')?.1;
-        } else if let Some(comment) = text.strip_prefix("/*") {
-            text = comment.split_once("*/")?.1;
-        } else {
-            return Some(text);
-        }
-    }
 }
 
 pub fn included_ranges(

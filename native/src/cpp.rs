@@ -1,0 +1,135 @@
+use regex::Regex;
+use std::ops::Range;
+use std::sync::LazyLock;
+
+#[derive(Default)]
+pub struct Adjustments {
+    pub gaps: Vec<Range<usize>>,
+    pub comments: Vec<Range<usize>>,
+}
+
+pub fn adjustments(source: &str) -> Adjustments {
+    let mut result = Adjustments::default();
+    let mut open: Vec<Vec<Range<usize>>> = Vec::new();
+    let mut tokens = Tokens { source, offset: 0 };
+    let mut line_start = true;
+    while let Some((start, token)) = tokens.next() {
+        if token == "#" && line_start {
+            let (name, end) = directive(&mut tokens, &mut result.comments);
+            record_guard(source, &mut open, &mut result.gaps, name, start..end);
+            line_start = true;
+        } else if token == "\n" {
+            line_start = true;
+        } else if !is_trivia(token) {
+            line_start = false;
+        }
+    }
+    result
+}
+
+fn directive<'a>(tokens: &mut Tokens<'a>, comments: &mut Vec<Range<usize>>) -> (&'a str, usize) {
+    let mut name = "";
+    for (start, token) in tokens.by_ref() {
+        if token == "\n" {
+            break;
+        }
+        if is_comment(token) {
+            comments.push(start..start + token.len());
+        } else if name.is_empty() && !is_trivia(token) {
+            name = token;
+        }
+    }
+    (name, tokens.offset)
+}
+
+fn record_guard(
+    source: &str,
+    open: &mut Vec<Vec<Range<usize>>>,
+    gaps: &mut Vec<Range<usize>>,
+    name: &str,
+    header: Range<usize>,
+) {
+    match name {
+        "if" | "ifdef" | "ifndef" => open.push(vec![header]),
+        "else" | "elif" | "elifdef" | "elifndef" => {
+            if let Some(group) = open.last_mut() {
+                group.push(header);
+            }
+        }
+        "endif" => {
+            if let Some(mut group) = open.pop() {
+                group.push(header);
+                if group
+                    .windows(2)
+                    .any(|arm| starts_else(&source[arm[0].end..arm[1].start]))
+                {
+                    gaps.extend(group);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn starts_else(source: &str) -> bool {
+    let tokens = Tokens { source, offset: 0 };
+    let mut code = tokens
+        .map(|(_, token)| token)
+        .filter(|token| !is_trivia(token));
+    code.next() == Some("}") && code.next() == Some("else")
+}
+
+fn is_comment(token: &str) -> bool {
+    token.starts_with("//") || token.starts_with("/*")
+}
+
+fn is_trivia(token: &str) -> bool {
+    token.as_bytes()[0].is_ascii_whitespace() || is_comment(token)
+}
+
+struct Tokens<'a> {
+    source: &'a str,
+    offset: usize,
+}
+
+impl<'a> Iterator for Tokens<'a> {
+    type Item = (usize, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | '(?: \\. | [^'\\\n] )* '? | [0-9][\w'.]* | [\w]+ | [\x20\t\r\x0B\x0C]+ | . )"#
+        ).unwrap()
+        });
+        let text = self.source.get(self.offset..)?;
+        if text.is_empty() {
+            return None;
+        }
+        let len = raw_length(text).unwrap_or_else(|| TOKEN.find(text).unwrap().end());
+        let start = self.offset;
+        self.offset += len;
+        Some((start, &text[..len]))
+    }
+}
+
+fn raw_length(text: &str) -> Option<usize> {
+    let prefix = ["R\"", "u8R\"", "uR\"", "UR\"", "LR\""]
+        .into_iter()
+        .find(|prefix| text.starts_with(prefix))?;
+    let tail = &text[prefix.len()..];
+    let open = tail.bytes().take(17).position(|b| b == b'(')?;
+    let delimiter = &tail[..open];
+    if delimiter
+        .bytes()
+        .any(|b| b.is_ascii_whitespace() || matches!(b, b')' | b'\\'))
+    {
+        return None;
+    }
+    let close = format!("){delimiter}\"");
+    let start = prefix.len() + open + 1;
+    Some(
+        text[start..]
+            .find(&close)
+            .map_or(text.len(), |i| start + i + close.len()),
+    )
+}
