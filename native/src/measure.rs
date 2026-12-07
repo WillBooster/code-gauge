@@ -412,17 +412,22 @@ fn join_csharp_groups(
 ) -> Result<tree_sitter::Tree, String> {
     let mut accepted = Vec::new();
     let mut errors = parse_error_count(tree.root_node());
-    for group in groups {
+    let mut batches = vec![groups.as_slice()];
+    while let Some(batch) = batches.pop().filter(|batch| !batch.is_empty()) {
         let previous = accepted.len();
-        accepted.extend(group.iter().cloned());
+        accepted.extend(batch.iter().flatten().cloned());
         let ranges = crate::util::included_ranges(source.code, accepted.clone());
         let candidate = parse_ranges(parser, utf16, &ranges)?;
         let count = parse_error_count(candidate.root_node());
-        if count <= errors && csharp_arms_complete(source, candidate.root_node(), &group) {
+        if count <= errors && csharp_arms_complete(source, candidate.root_node(), batch) {
             tree = candidate;
             errors = count;
         } else {
             accepted.truncate(previous);
+            if batch.len() > 1 {
+                let (left, right) = batch.split_at(batch.len() / 2);
+                batches.extend([right, left]);
+            }
         }
     }
     Ok(tree)
@@ -444,28 +449,49 @@ fn parse_error_count(root: Node<'_>) -> usize {
 fn csharp_arms_complete(
     source: &Source<'_>,
     root: Node<'_>,
-    group: &[std::ops::Range<usize>],
+    groups: &[Vec<std::ops::Range<usize>>],
 ) -> bool {
+    let bounds = csharp_arm_bounds(groups);
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         let start = source.utf8_offset(node.start_byte());
-        let end = source.utf8_offset(node.end_byte());
-        if start >= group.last().unwrap().start || end <= group[0].end {
-            continue;
-        }
-        let arm = group.partition_point(|directive| directive.end <= start);
-        if arm > 0 && end > group[arm].start {
-            let complete_consequence = node.kind() == "if_statement"
-                && node
-                    .child_by_field_name("consequence")
-                    .is_some_and(|child| source.utf8_offset(child.end_byte()) <= group[arm].start);
-            if !complete_consequence {
+        let index = bounds.partition_point(|(position, _)| *position <= start);
+        if let Some(limit) = index.checked_sub(1).and_then(|i| bounds[i].1) {
+            let end = node
+                .child_by_field_name("consequence")
+                .filter(|_| node.kind() == "if_statement")
+                .unwrap_or(node)
+                .end_byte();
+            if source.utf8_offset(end) > limit {
                 return false;
             }
         }
         pending.extend(node.named_children(&mut node.walk()));
     }
     true
+}
+
+fn csharp_arm_bounds(groups: &[Vec<std::ops::Range<usize>>]) -> Vec<(usize, Option<usize>)> {
+    // Nested conditionals overlap. A node must fit the earliest closing arm active at its start.
+    let mut events = Vec::new();
+    for pair in groups.iter().flat_map(|group| group.windows(2)) {
+        let (start, end) = (pair[0].end, pair[1].start);
+        if start < end {
+            events.extend([(start, true, end), (end, false, end)]);
+        }
+    }
+    events.sort_unstable();
+    let mut active = std::collections::BTreeSet::new();
+    let mut bounds = Vec::with_capacity(events.len());
+    for (position, open, end) in events {
+        if open {
+            active.insert(end);
+        } else {
+            active.remove(&end);
+        }
+        bounds.push((position, active.first().copied()));
+    }
+    bounds
 }
 
 struct CommentSpan {
