@@ -146,11 +146,6 @@ impl<'a> Source<'a> {
             gaps.extend(text.offsets.iter().map(|s| s.start..s.end));
         }
         if language == "cpp" && root.has_error() {
-            crate::tree_index::visit_named_nodes(root, |node| {
-                if let Some(specifier) = self.cpp_if_macro(node) {
-                    gaps.push(specifier);
-                }
-            });
             let text = self.spliced.as_ref().map_or(self.code, |text| &text.joined);
             let adjustments = crate::cpp::adjustments(text);
             let physical = |range: std::ops::Range<usize>| match &self.spliced {
@@ -164,17 +159,6 @@ impl<'a> Source<'a> {
             return Vec::new();
         }
         included_ranges(self.code, gaps)
-    }
-
-    fn cpp_if_macro(&self, node: Node<'_>) -> Option<std::ops::Range<usize>> {
-        if !node.is_error() || node_text(node, self) != "if" {
-            return None;
-        }
-        let statement = node.next_named_sibling()?;
-        let call = statement.named_child(0)?;
-        let name = call.child_by_field_name("function")?;
-        (statement.kind_name() == "expression_statement" && name.kind_name() == "identifier")
-            .then(|| self.utf8_offset(name.start_byte())..self.utf8_offset(name.end_byte()))
     }
 
     fn raw_string_ranges(&self, root: Node<'_>) -> Vec<std::ops::Range<usize>> {

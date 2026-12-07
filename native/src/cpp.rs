@@ -13,18 +13,35 @@ pub fn adjustments(source: &str) -> Adjustments {
     let mut open: Vec<Vec<Range<usize>>> = Vec::new();
     let mut tokens = Tokens { source, offset: 0 };
     let mut line_start = true;
+    let mut after_if = false;
+    let mut specifier = None;
     while let Some((start, token)) = tokens.next() {
         if token == "#" && line_start {
             let (name, end) = directive(&mut tokens, &mut result.comments);
             record_guard(source, &mut open, &mut result.gaps, name, start..end);
             line_start = true;
+            after_if = false;
+            specifier = None;
         } else if token == "\n" {
             line_start = true;
         } else if !is_trivia(token) {
             line_start = false;
+            if let Some(range) = specifier.take().filter(|_| token == "(") {
+                result.gaps.push(range);
+            }
+            if after_if && is_macro_name(token) {
+                specifier = Some(start..start + token.len());
+            }
+            after_if = token == "if";
         }
     }
     result
+}
+
+fn is_macro_name(token: &str) -> bool {
+    !matches!(token, "constexpr" | "consteval")
+        && token.starts_with(|c: char| c == '_' || c.is_alphabetic())
+        && token.chars().all(|c| c == '_' || c.is_alphanumeric())
 }
 
 fn directive<'a>(tokens: &mut Tokens<'a>, comments: &mut Vec<Range<usize>>) -> (&'a str, usize) {
