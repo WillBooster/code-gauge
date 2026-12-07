@@ -367,27 +367,101 @@ fn parse_metric_input<'a>(
     }
     let index = TreeIndex::new(&tree, language)?;
     let mut source = Source::new(code, language.name, root);
-    let ranges = if csharp_branches {
-        source.csharp_branch_ranges(root)
-    } else {
-        source.parsing_ranges(language.name, root)
-    };
+    if csharp_branches {
+        let groups = source.csharp_groups(root);
+        drop(index);
+        let tree = join_csharp_groups(parser, utf16, &source, tree, groups)?;
+        return Ok((tree, source));
+    }
+    let ranges = source.parsing_ranges(language.name, root);
     drop(index);
     if ranges.is_empty() {
         return Ok((tree, source));
     }
+    Ok((parse_ranges(parser, utf16, &ranges)?, source))
+}
+
+fn parse_ranges(
+    parser: &mut tree_sitter::Parser,
+    utf16: &[u16],
+    ranges: &[tree_sitter::Range],
+) -> Result<tree_sitter::Tree, String> {
     parser
-        .set_included_ranges(&ranges)
+        .set_included_ranges(ranges)
         .map_err(|error| error.to_string())?;
-    let result = parse(parser);
+    let parsed = parser.parse_utf16_le(utf16);
     parser
         .set_included_ranges(&[])
         .expect("empty included ranges cover the whole input");
-    let combined = result?;
-    if csharp_branches && !root.has_error() && combined.root_node().has_error() {
-        return Ok((tree, source));
+    parsed.ok_or_else(|| {
+        parser.reset();
+        "parse failed".into()
+    })
+}
+
+fn join_csharp_groups(
+    parser: &mut tree_sitter::Parser,
+    utf16: &[u16],
+    source: &Source<'_>,
+    mut tree: tree_sitter::Tree,
+    groups: Vec<Vec<std::ops::Range<usize>>>,
+) -> Result<tree_sitter::Tree, String> {
+    let mut accepted = Vec::new();
+    let mut errors = parse_error_count(tree.root_node());
+    for group in groups {
+        let previous = accepted.len();
+        accepted.extend(group.iter().cloned());
+        let ranges = crate::util::included_ranges(source.code, accepted.clone());
+        let candidate = parse_ranges(parser, utf16, &ranges)?;
+        let count = parse_error_count(candidate.root_node());
+        if count <= errors && csharp_arms_complete(source, candidate.root_node(), &group) {
+            tree = candidate;
+            errors = count;
+        } else {
+            accepted.truncate(previous);
+        }
     }
-    Ok((combined, source))
+    Ok(tree)
+}
+
+fn parse_error_count(root: Node<'_>) -> usize {
+    if !root.has_error() {
+        return 0;
+    }
+    let mut errors = 0;
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        errors += usize::from(node.is_error() || node.is_missing());
+        pending.extend(node.children(&mut node.walk()).filter(Node::has_error));
+    }
+    errors
+}
+
+fn csharp_arms_complete(
+    source: &Source<'_>,
+    root: Node<'_>,
+    group: &[std::ops::Range<usize>],
+) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let start = source.utf8_offset(node.start_byte());
+        let end = source.utf8_offset(node.end_byte());
+        if start >= group.last().unwrap().start || end <= group[0].end {
+            continue;
+        }
+        let arm = group.partition_point(|directive| directive.end <= start);
+        if arm > 0 && end > group[arm].start {
+            let complete_consequence = node.kind() == "if_statement"
+                && node
+                    .child_by_field_name("consequence")
+                    .is_some_and(|child| source.utf8_offset(child.end_byte()) <= group[arm].start);
+            if !complete_consequence {
+                return false;
+            }
+        }
+        pending.extend(node.named_children(&mut node.walk()));
+    }
+    true
 }
 
 struct CommentSpan {

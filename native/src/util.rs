@@ -98,32 +98,23 @@ impl<'a> Source<'a> {
         source
     }
 
-    pub fn csharp_branch_ranges(&self, root: Node<'_>) -> Vec<tree_sitter::Range> {
-        let directives = self.csharp_directives(root);
-        let mut parser = tree_sitter::Parser::new();
-        parser
-            .set_language(&crate::languages::find_language("csharp").unwrap().grammar())
-            .unwrap();
-        let mut groups: Vec<Vec<std::ops::Range<usize>>> = Vec::new();
-        let mut gaps = Vec::new();
-        for (word, span) in directives {
+    pub fn csharp_groups(&self, root: Node<'_>) -> Vec<Vec<std::ops::Range<usize>>> {
+        let mut open: Vec<Vec<std::ops::Range<usize>>> = Vec::new();
+        let mut groups = Vec::new();
+        for (word, span) in self.csharp_directives(root) {
             if word == "if" {
-                groups.push(vec![span]);
-            } else if let Some(group) = groups.last_mut() {
+                open.push(vec![span]);
+            } else if let Some(group) = open.last_mut() {
                 group.push(span);
                 if word == "endif" {
-                    let group = groups.pop().unwrap();
-                    if group.len() > 2 && complete_csharp_arms(self.code, &group, &mut parser) {
-                        gaps.extend(group);
+                    let group = open.pop().unwrap();
+                    if group.len() > 2 {
+                        groups.push(group);
                     }
                 }
             }
         }
-        if gaps.is_empty() {
-            Vec::new()
-        } else {
-            included_ranges(self.code, gaps)
-        }
+        groups
     }
 
     fn csharp_directives(&self, root: Node<'_>) -> Vec<(&str, std::ops::Range<usize>)> {
@@ -268,7 +259,7 @@ impl<'a> Source<'a> {
         ranges
     }
 
-    fn utf8_offset(&self, node_byte: usize) -> usize {
+    pub fn utf8_offset(&self, node_byte: usize) -> usize {
         match &self.utf8_offset_by_unit {
             None => node_byte / 2,
             Some(map) => map[node_byte / 2] as usize,
@@ -284,30 +275,6 @@ pub fn csharp_conditional(line: &str) -> Option<&str> {
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .next()?;
     matches!(name, "if" | "elif" | "else" | "endif").then_some(name)
-}
-
-fn complete_csharp_arms(
-    code: &str,
-    group: &[std::ops::Range<usize>],
-    parser: &mut tree_sitter::Parser,
-) -> bool {
-    // Alternative headers can concatenate into a valid nested statement. Each arm must be
-    // complete in the same context before removing its conditional directives.
-    [
-        ("", ""),
-        ("class C {\n", "\n}"),
-        ("class C { void M() {\n", "\n} }"),
-    ]
-    .iter()
-    .any(|(before, after)| {
-        group.windows(2).all(|pair| {
-            let body = &code[pair[0].end..pair[1].start];
-            let fragment = format!("{before}{body}{after}");
-            parser
-                .parse(fragment.as_bytes())
-                .is_some_and(|tree| !tree.root_node().has_error())
-        })
-    })
 }
 
 fn utf8_offsets(code: &str) -> Vec<u32> {
@@ -362,7 +329,10 @@ fn skip_cpp_trivia(mut text: &str) -> Option<&str> {
     }
 }
 
-fn included_ranges(code: &str, mut gaps: Vec<std::ops::Range<usize>>) -> Vec<tree_sitter::Range> {
+pub fn included_ranges(
+    code: &str,
+    mut gaps: Vec<std::ops::Range<usize>>,
+) -> Vec<tree_sitter::Range> {
     gaps.sort_unstable_by_key(|gap| gap.start);
     let mut ranges = Vec::new();
     let mut end = 0;
