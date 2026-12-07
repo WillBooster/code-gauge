@@ -86,29 +86,44 @@ fn directive<'a>(tokens: &mut Tokens<'a>, comments: &mut Vec<Range<usize>>) -> (
     (name, tokens.offset)
 }
 
+struct Guard {
+    headers: Vec<Range<usize>>,
+    condition: bool,
+    nested_continuation: bool,
+}
+
 fn record_guard(
     source: &str,
-    open: &mut Vec<(Vec<Range<usize>>, bool)>,
+    open: &mut Vec<Guard>,
     gaps: &mut Vec<Range<usize>>,
     name: &str,
     header: Range<usize>,
     in_condition: bool,
 ) {
     match name {
-        "if" | "ifdef" | "ifndef" => open.push((vec![header], in_condition)),
+        "if" | "ifdef" | "ifndef" => open.push(Guard {
+            headers: vec![header],
+            condition: in_condition,
+            nested_continuation: false,
+        }),
         "else" | "elif" | "elifdef" | "elifndef" => {
-            if let Some((group, _)) = open.last_mut() {
-                group.push(header);
+            if let Some(group) = open.last_mut() {
+                group.headers.push(header);
             }
         }
         "endif" => {
-            if let Some((mut group, condition)) = open.pop() {
-                group.push(header);
-                if group
-                    .windows(2)
-                    .any(|arm| starts_continuation(&source[arm[0].end..arm[1].start], condition))
-                {
-                    gaps.extend(group);
+            let Some(mut group) = open.pop() else {
+                return;
+            };
+            group.headers.push(header);
+            if group.nested_continuation
+                || group.headers.windows(2).any(|arm| {
+                    starts_continuation(&source[arm[0].end..arm[1].start], group.condition)
+                })
+            {
+                gaps.extend(group.headers);
+                if let Some(parent) = open.last_mut() {
+                    parent.nested_continuation |= parent.condition && group.condition;
                 }
             }
         }
