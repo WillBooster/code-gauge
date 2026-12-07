@@ -10,7 +10,8 @@ pub struct Adjustments {
 
 pub fn adjustments(source: &str) -> Adjustments {
     let mut result = Adjustments::default();
-    let mut open: Vec<Vec<Range<usize>>> = Vec::new();
+    let mut open = Vec::new();
+    let mut condition = Condition::default();
     let mut tokens = Tokens { source, offset: 0 };
     let mut line_start = true;
     let mut after_if = false;
@@ -18,7 +19,14 @@ pub fn adjustments(source: &str) -> Adjustments {
     while let Some((start, token)) = tokens.next() {
         if token == "#" && line_start {
             let (name, end) = directive(&mut tokens, &mut result.comments);
-            record_guard(source, &mut open, &mut result.gaps, name, start..end);
+            record_guard(
+                source,
+                &mut open,
+                &mut result.gaps,
+                name,
+                start..end,
+                condition.depth > 0,
+            );
             line_start = true;
             after_if = false;
             specifier = None;
@@ -32,10 +40,29 @@ pub fn adjustments(source: &str) -> Adjustments {
             if after_if && is_macro_name(token) {
                 specifier = Some(start..start + token.len());
             }
+            condition.observe(token, after_if);
             after_if = token == "if";
         }
     }
     result
+}
+
+#[derive(Default)]
+struct Condition {
+    depth: usize,
+    before_open: bool,
+}
+
+impl Condition {
+    fn observe(&mut self, token: &str, after_if: bool) {
+        match token {
+            "(" if self.depth > 0 || self.before_open => self.depth += 1,
+            ")" => self.depth = self.depth.saturating_sub(1),
+            _ => {}
+        }
+        self.before_open = matches!(token, "if" | "while" | "for" | "switch")
+            || after_if && (token == "constexpr" || is_macro_name(token));
+    }
 }
 
 fn is_macro_name(token: &str) -> bool {
@@ -61,24 +88,25 @@ fn directive<'a>(tokens: &mut Tokens<'a>, comments: &mut Vec<Range<usize>>) -> (
 
 fn record_guard(
     source: &str,
-    open: &mut Vec<Vec<Range<usize>>>,
+    open: &mut Vec<(Vec<Range<usize>>, bool)>,
     gaps: &mut Vec<Range<usize>>,
     name: &str,
     header: Range<usize>,
+    in_condition: bool,
 ) {
     match name {
-        "if" | "ifdef" | "ifndef" => open.push(vec![header]),
+        "if" | "ifdef" | "ifndef" => open.push((vec![header], in_condition)),
         "else" | "elif" | "elifdef" | "elifndef" => {
-            if let Some(group) = open.last_mut() {
+            if let Some((group, _)) = open.last_mut() {
                 group.push(header);
             }
         }
         "endif" => {
-            if let Some(mut group) = open.pop() {
+            if let Some((mut group, condition)) = open.pop() {
                 group.push(header);
                 if group
                     .windows(2)
-                    .any(|arm| starts_else(&source[arm[0].end..arm[1].start]))
+                    .any(|arm| starts_continuation(&source[arm[0].end..arm[1].start], condition))
                 {
                     gaps.extend(group);
                 }
@@ -88,12 +116,16 @@ fn record_guard(
     }
 }
 
-fn starts_else(source: &str) -> bool {
+fn starts_continuation(source: &str, condition: bool) -> bool {
     let tokens = Tokens { source, offset: 0 };
     let mut code = tokens
         .map(|(_, token)| token)
         .filter(|token| !is_trivia(token));
-    code.next() == Some("}") && code.next() == Some("else")
+    match code.next() {
+        Some("}") => code.next() == Some("else"),
+        Some("&&" | "||" | "and" | "or") => condition,
+        _ => false,
+    }
 }
 
 fn is_comment(token: &str) -> bool {
@@ -115,7 +147,7 @@ impl<'a> Iterator for Tokens<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | '(?: \\. | [^'\\\n] )* '? | [0-9][\w'.]* | [\w]+ | [\x20\t\r\x0B\x0C]+ | . )"#
+            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | '(?: \\. | [^'\\\n] )* '? | && | \|\| | [0-9][\w'.]* | [\w]+ | [\x20\t\r\x0B\x0C]+ | . )"#
         ).unwrap()
         });
         let text = self.source.get(self.offset..)?;
