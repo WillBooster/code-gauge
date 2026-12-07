@@ -111,6 +111,7 @@ const CSHARP_DECLARATION_LIST_PARENT_TYPES: &[&str] = &[
     "struct_declaration",
     "interface_declaration",
     "record_declaration",
+    "union_declaration",
     "namespace_declaration",
 ];
 

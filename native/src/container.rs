@@ -23,6 +23,7 @@ const CONTAINER_NODE_TYPES: &[&str] = &[
     "namespace_definition",
     "object_declaration",
     "record_declaration",
+    "union_declaration",
     "struct_declaration",
     "struct_specifier",
     "trait_item",

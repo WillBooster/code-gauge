@@ -944,7 +944,13 @@ fn is_boolean_operator(node: Node<'_>, parent: Option<Node<'_>>, code: &Source<'
         return false;
     }
 
-    parent.is_some_and(|parent| BOOLEAN_OPERATOR_PARENT_TYPES.contains(&parent.kind_name()))
+    parent.is_some_and(|parent| {
+        BOOLEAN_OPERATOR_PARENT_TYPES.contains(&parent.kind_name())
+            || matches!(
+                parent.kind_name(),
+                "preproc_if" | "preproc_ifdef" | "preproc_elif" | "preproc_else"
+            ) && parent.child_by_field_name("operator") == Some(node)
+    })
 }
 
 /// A Ruby `case ... else` arm (see count_plain_else_branches).

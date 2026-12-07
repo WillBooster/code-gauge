@@ -105,14 +105,8 @@ impl<'a> Source<'a> {
             let mut offset = start;
             for line in self.code[start..end].split_inclusive('\n') {
                 let next = offset + line.len();
-                if let Some(directive) = line.trim_start().strip_prefix('#') {
-                    let word = directive
-                        .trim_start()
-                        .split(|c: char| !c.is_alphanumeric() && c != '_')
-                        .next();
-                    if matches!(word, Some("if" | "elif" | "else" | "endif")) {
-                        directives.push(offset..next);
-                    }
+                if is_csharp_conditional(line) {
+                    directives.push(offset..next);
                 }
                 offset = next;
             }
@@ -142,32 +136,41 @@ impl<'a> Source<'a> {
         included_ranges(self.code, gaps)
     }
 
-    fn split_else_guards(&self, node: Node<'_>) -> Option<[std::ops::Range<usize>; 2]> {
-        if !node.has_error()
-            || !matches!(node.kind_name(), "preproc_if" | "preproc_ifdef")
-            || node.child_by_field_name("alternative").is_some()
-        {
+    fn split_else_guards(&self, node: Node<'_>) -> Option<Vec<std::ops::Range<usize>>> {
+        if !node.has_error() || !matches!(node.kind_name(), "preproc_if" | "preproc_ifdef") {
             return None;
         }
         let endif = node.child(node.child_count().checked_sub(1)?)?;
         if endif.kind_name() != "#endif" || endif.is_missing() {
             return None;
         }
-        let start = self.utf8_offset(node.start_byte());
         let close = self.utf8_offset(endif.start_byte())..self.utf8_offset(endif.end_byte());
-        let header = &self.code[start..close.start];
+        let mut guards = Vec::new();
+        let mut arm = Some(node);
+        while let Some(branch) = arm {
+            arm = branch.child_by_field_name("alternative");
+            let start = self.utf8_offset(branch.start_byte());
+            let end = arm.map_or(close.start, |next| self.utf8_offset(next.start_byte()));
+            guards.push(self.seam_header(start, end)?);
+        }
+        guards.push(close);
+        Some(guards)
+    }
+
+    fn seam_header(&self, start: usize, end: usize) -> Option<std::ops::Range<usize>> {
+        let header = &self.code[start..end];
         let newline = header
             .match_indices('\n')
             .find(|(i, _)| !header[..*i].trim_end_matches('\r').ends_with('\\'))?
             .0;
         let body_start = start + newline + 1;
-        let body = self.logical_text(body_start, close.start);
+        let body = self.logical_text(body_start, end);
         let tail =
             skip_cpp_trivia(skip_cpp_trivia(body)?.strip_prefix('}')?)?.strip_prefix("else")?;
         if tail.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
             return None;
         }
-        Some([start..body_start, close])
+        Some(start..body_start)
     }
 
     fn logical_text(&self, start: usize, end: usize) -> &str {
@@ -209,6 +212,20 @@ impl<'a> Source<'a> {
             Some(map) => map[node_byte / 2] as usize,
         }
     }
+}
+
+fn is_csharp_conditional(line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix('#')
+        .is_some_and(|directive| {
+            matches!(
+                directive
+                    .trim_start()
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next(),
+                Some("if" | "elif" | "else" | "endif")
+            )
+        })
 }
 
 fn utf8_offsets(code: &str) -> Vec<u32> {
