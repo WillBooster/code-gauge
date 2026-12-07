@@ -88,34 +88,54 @@ impl<'a> Source<'a> {
     }
 
     pub fn csharp_branch_ranges(&self, root: Node<'_>) -> Vec<tree_sitter::Range> {
+        let directives = self.csharp_directives(root);
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&crate::languages::find_language("csharp").unwrap().grammar())
+            .unwrap();
+        let mut groups: Vec<Vec<std::ops::Range<usize>>> = Vec::new();
+        let mut gaps = Vec::new();
+        for (word, span) in directives {
+            if word == "if" {
+                groups.push(vec![span]);
+            } else if let Some(group) = groups.last_mut() {
+                group.push(span);
+                if word == "endif" {
+                    let group = groups.pop().unwrap();
+                    if group.len() > 2 && complete_csharp_arms(self.code, &group, &mut parser) {
+                        gaps.extend(group);
+                    }
+                }
+            }
+        }
+        if gaps.is_empty() {
+            Vec::new()
+        } else {
+            included_ranges(self.code, gaps)
+        }
+    }
+
+    fn csharp_directives(&self, root: Node<'_>) -> Vec<(&str, std::ops::Range<usize>)> {
         let mut directives = Vec::new();
-        let mut has_alternatives = false;
         crate::tree_index::visit_named_nodes(root, |node| {
-            let kind = node.kind_name();
-            if !matches!(kind, "preproc_if" | "preproc_endif" | "preproc_inactive") {
+            if !matches!(
+                node.kind_name(),
+                "preproc_if" | "preproc_endif" | "preproc_inactive"
+            ) {
                 return;
             }
             let start = self.utf8_offset(node.start_byte());
             let end = self.utf8_offset(node.end_byte());
-            if kind != "preproc_inactive" {
-                directives.push(start..end);
-                return;
-            }
-            has_alternatives = true;
             let mut offset = start;
             for line in self.code[start..end].split_inclusive('\n') {
                 let next = offset + line.len();
-                if is_csharp_conditional(line) {
-                    directives.push(offset..next);
+                if let Some(word) = csharp_conditional(line) {
+                    directives.push((word, offset..next));
                 }
                 offset = next;
             }
         });
-        if has_alternatives {
-            included_ranges(self.code, directives)
-        } else {
-            Vec::new()
-        }
+        directives
     }
 
     pub fn parsing_ranges(&self, language: &str, root: Node<'_>) -> Vec<tree_sitter::Range> {
@@ -125,6 +145,9 @@ impl<'a> Source<'a> {
         }
         if language == "cpp" && root.has_error() {
             crate::tree_index::visit_named_nodes(root, |node| {
+                if let Some(specifier) = self.cpp_if_macro(node) {
+                    gaps.push(specifier);
+                }
                 if let Some(guards) = self.split_else_guards(node) {
                     gaps.extend(guards);
                 }
@@ -134,6 +157,17 @@ impl<'a> Source<'a> {
             return Vec::new();
         }
         included_ranges(self.code, gaps)
+    }
+
+    fn cpp_if_macro(&self, node: Node<'_>) -> Option<std::ops::Range<usize>> {
+        if !node.is_error() || node_text(node, self) != "if" {
+            return None;
+        }
+        let statement = node.next_named_sibling()?;
+        let call = statement.named_child(0)?;
+        let name = call.child_by_field_name("function")?;
+        (statement.kind_name() == "expression_statement" && name.kind_name() == "identifier")
+            .then(|| self.utf8_offset(name.start_byte())..self.utf8_offset(name.end_byte()))
     }
 
     fn split_else_guards(&self, node: Node<'_>) -> Option<Vec<std::ops::Range<usize>>> {
@@ -159,11 +193,7 @@ impl<'a> Source<'a> {
 
     fn seam_header(&self, start: usize, end: usize) -> Option<std::ops::Range<usize>> {
         let header = &self.code[start..end];
-        let newline = header
-            .match_indices('\n')
-            .find(|(i, _)| !header[..*i].trim_end_matches('\r').ends_with('\\'))?
-            .0;
-        let body_start = start + newline + 1;
+        let body_start = start + cpp_directive_end(header)?;
         let body = self.logical_text(body_start, end);
         let tail =
             skip_cpp_trivia(skip_cpp_trivia(body)?.strip_prefix('}')?)?.strip_prefix("else")?;
@@ -214,18 +244,38 @@ impl<'a> Source<'a> {
     }
 }
 
-fn is_csharp_conditional(line: &str) -> bool {
-    line.trim_start()
-        .strip_prefix('#')
-        .is_some_and(|directive| {
-            matches!(
-                directive
-                    .trim_start()
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .next(),
-                Some("if" | "elif" | "else" | "endif")
-            )
+pub fn csharp_conditional(line: &str) -> Option<&str> {
+    let name = line
+        .trim_start()
+        .strip_prefix('#')?
+        .trim_start()
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()?;
+    matches!(name, "if" | "elif" | "else" | "endif").then_some(name)
+}
+
+fn complete_csharp_arms(
+    code: &str,
+    group: &[std::ops::Range<usize>],
+    parser: &mut tree_sitter::Parser,
+) -> bool {
+    // Alternative headers can concatenate into a valid nested statement. Each arm must be
+    // complete in the same context before removing its conditional directives.
+    [
+        ("", ""),
+        ("class C {\n", "\n}"),
+        ("class C { void M() {\n", "\n} }"),
+    ]
+    .iter()
+    .any(|(before, after)| {
+        group.windows(2).all(|pair| {
+            let body = &code[pair[0].end..pair[1].start];
+            let fragment = format!("{before}{body}{after}");
+            parser
+                .parse(fragment.as_bytes())
+                .is_some_and(|tree| !tree.root_node().has_error())
         })
+    })
 }
 
 fn utf8_offsets(code: &str) -> Vec<u32> {
@@ -235,6 +285,25 @@ fn utf8_offsets(code: &str) -> Vec<u32> {
     }
     offsets.push(code.len() as u32);
     offsets
+}
+
+fn cpp_directive_end(header: &str) -> Option<usize> {
+    let bytes = header.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                i += header[i..].find("*/")? + 2;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                i += header[i..].find('\n')?;
+            }
+            b'\n' if !header[..i].trim_end_matches('\r').ends_with('\\') => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn skip_cpp_trivia(mut text: &str) -> Option<&str> {

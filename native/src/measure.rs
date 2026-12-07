@@ -166,19 +166,6 @@ fn count_initializer_blocks(candidates: &[Node<'_>]) -> u64 {
         .count() as u64
 }
 
-/// A C# top-level statement: a `global_statement`, or a statement inside a top-level `#if` block,
-/// which the grammar does not wrap in `global_statement`; preprocessor blocks are transparent.
-fn is_csharp_top_level_statement(node: Node<'_>) -> bool {
-    if node.kind_name().starts_with("preproc_") {
-        return named_children(node)
-            .into_iter()
-            .any(is_csharp_top_level_statement);
-    }
-    node.kind_name() == "global_statement"
-        || node.kind_name() == "block"
-        || node.kind_name().ends_with("_statement")
-}
-
 /// Whether a C# or Kotlin file runs top-level code: C# top-level statements, or a Kotlin script's
 /// statements beside its declarations.
 fn has_top_level_statements(root: Node<'_>, language: &LanguageDefinition) -> bool {
@@ -195,7 +182,9 @@ fn has_top_level_statements(root: Node<'_>, language: &LanguageDefinition) -> bo
     ];
     let children = named_children(root);
     match language.name {
-        "csharp" => children.into_iter().any(is_csharp_top_level_statement),
+        "csharp" => children
+            .into_iter()
+            .any(|node| node.kind_name() == "global_statement"),
         // Error recovery leaves residue at the top level, so a file with parse errors is never taken
         // for a script.
         "kotlin" => {
@@ -371,7 +360,8 @@ fn parse_metric_input<'a>(
     let c_adjustments = matches!(language.name, "c" | "cpp")
         && (code.contains("\\\n")
             || code.contains("\\\r")
-            || (root.has_error() && code.contains('#')));
+            || (root.has_error()
+                && (code.contains('#') || language.name == "cpp" && code.contains("if"))));
     if !c_adjustments && !csharp_branches {
         return Ok((tree, Source::plain(code)));
     }
@@ -394,7 +384,7 @@ fn parse_metric_input<'a>(
         .set_included_ranges(&[])
         .expect("empty included ranges cover the whole input");
     let combined = result?;
-    if csharp_branches && combined.root_node().has_error() {
+    if csharp_branches && !root.has_error() && combined.root_node().has_error() {
         return Ok((tree, source));
     }
     Ok((combined, source))
@@ -416,7 +406,12 @@ fn visit_nodes_and_classify_lines<'t>(
     let mut comment_spans_by_line = FxHashMap::default();
     visit_named_nodes(root, |node| {
         visit(node);
-        record_comment_spans(node, &mut comment_spans_by_line);
+        if node.kind_name() == "preproc_inactive" && crate::tree_index::language_name() == "csharp"
+        {
+            record_inactive_comments(node, code, &mut comment_spans_by_line);
+        } else {
+            record_comment_spans(node, 0, &mut comment_spans_by_line);
+        }
     });
     let source_lines = split_lines(code.code);
     let mut blank = 0;
@@ -450,14 +445,44 @@ fn visit_nodes_and_classify_lines<'t>(
     )
 }
 
-fn record_comment_spans(node: Node<'_>, by_line: &mut FxHashMap<usize, Vec<CommentSpan>>) {
-    if matches!(
-        node.kind_name(),
-        "comment" | "line_comment" | "block_comment"
-    ) {
+fn record_inactive_comments(
+    node: Node<'_>,
+    source: &Source<'_>,
+    by_line: &mut FxHashMap<usize, Vec<CommentSpan>>,
+) {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&crate::languages::find_language("csharp").unwrap().grammar())
+        .unwrap();
+    let mut units = Vec::new();
+    for line in node_text(node, source).split_inclusive('\n') {
+        if crate::util::csharp_conditional(line).is_some() {
+            units.extend(
+                line.encode_utf16()
+                    .map(|unit| if unit == 10 { 10 } else { 32 }),
+            );
+        } else {
+            units.extend(line.encode_utf16());
+        }
+    }
+    if let Some(tree) = parser.parse_utf16_le(&units) {
+        let mut nodes = vec![tree.root_node()];
+        while let Some(child) = nodes.pop() {
+            record_comment_spans(child, node.start_position().row, by_line);
+            nodes.extend(child.named_children(&mut child.walk()));
+        }
+    }
+}
+
+fn record_comment_spans(
+    node: Node<'_>,
+    row_offset: usize,
+    by_line: &mut FxHashMap<usize, Vec<CommentSpan>>,
+) {
+    if matches!(node.kind(), "comment" | "line_comment" | "block_comment") {
         for row in node.start_position().row..=node.end_position().row {
             by_line
-                .entry(row)
+                .entry(row + row_offset)
                 .or_default()
                 .push(comment_span_for_row(node, row));
         }
@@ -838,9 +863,6 @@ fn count_halstead_token<'a>(
     false
 }
 
-/// A literal counted as one operand without descending: ATOMIC_OPERAND_KINDS, or a Go raw
-/// string, which wraps its content like Go's interpreted strings (the Rust and C++
-/// `raw_string_literal`s count their content leaves instead).
 fn is_atomic_operand(node: Node<'_>) -> bool {
     ATOMIC_OPERAND_KINDS.contains(node)
         || (matches!(node.kind_name(), "file" | "line" | "encoding")

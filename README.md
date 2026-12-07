@@ -518,6 +518,8 @@ The `duplication` section tunes how clones are detected:
 
 ## Metrics
 
+C# metrics include alternative branches when each arm forms complete declarations or statements. For conditional fragments such as alternative method signatures sharing a body, metrics follow the branch selected by the grammar. The input is source text without project build symbols.
+
 `measureCode` reports, per file:
 
 - Physical LOC, code lines (with their line numbers), comment-only lines, and blank lines
@@ -565,8 +567,6 @@ C, and C++. The language set is fixed by design: every metric is calibrated per 
 supporting arbitrary grammars would mean shipping incomplete metrics for them.
 
 ## Native (Rust) engine
-
-For C# conditional compilation, Code Gauge measures the written branches together when they form a complete parse without their conditional directives. When alternative fragments cannot be joined, metrics follow the branch selected by the grammar. The input is source text without project build symbols.
 
 Windows MSVC source builds also require LLVM’s `clang-cl` on PATH to compile the grammar scanners.
 
