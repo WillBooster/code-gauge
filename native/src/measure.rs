@@ -454,6 +454,9 @@ fn csharp_arms_complete(
     let bounds = csharp_arm_bounds(groups);
     let mut pending: Vec<_> = root.named_children(&mut root.walk()).collect();
     while let Some(node) = pending.pop() {
+        if node.kind().starts_with("preproc_") {
+            continue;
+        }
         let start = source.utf8_offset(node.start_byte());
         let index = bounds.partition_point(|(position, _)| *position <= start);
         if let Some(limit) = index.checked_sub(1).and_then(|i| bounds[i].1) {

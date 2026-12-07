@@ -108,12 +108,15 @@ impl<'a> Source<'a> {
                 group.push(span);
                 if word == "endif" {
                     let (first, group) = open.pop().unwrap();
-                    if group.len() > 2 && compatible_csharp_context(first, parent) {
+                    if group.len() > 2
+                        && compatible_csharp_context(first, parent, self, group.last().unwrap().end)
+                    {
                         groups.push(group);
                     }
                 }
             }
         }
+        groups.sort_unstable_by_key(|group| group[0].start);
         groups
     }
 
@@ -197,22 +200,21 @@ impl<'a> Source<'a> {
     }
 }
 
-fn compatible_csharp_context(first: Node<'_>, last: Node<'_>) -> bool {
-    // An else-if chain can attach its opening marker to the preceding if instead of the block.
-    if first.kind_name() == "if_statement" {
-        return true;
-    }
-    first == last
-        && matches!(
-            first.kind_name(),
-            "compilation_unit"
-                | "declaration_list"
-                | "block"
-                | "switch_body"
-                | "switch_section"
-                | "enum_member_declaration_list"
-                | "accessor_list"
-        )
+fn compatible_csharp_context(
+    first: Node<'_>,
+    last: Node<'_>,
+    source: &Source<'_>,
+    group_end: usize,
+) -> bool {
+    // A conditional value cannot supply two expressions. A directive inside a method
+    // signature whose body follows it also cannot separate complete sibling declarations.
+    first.kind_name() != "arrow_expression_clause"
+        && !(last.kind_name() == "method_declaration"
+            && first != last
+            && last
+                .child_by_field_name("body")
+                .is_some_and(|body| source.utf8_offset(body.start_byte()) >= group_end)
+            && first.kind_name() == "declaration_list")
 }
 
 pub fn csharp_conditional(line: &str) -> Option<&str> {
