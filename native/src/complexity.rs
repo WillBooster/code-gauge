@@ -616,6 +616,20 @@ fn starts_boolean_operator_sequence(
     let Some(binary) = binary else {
         return true;
     };
+    if binary.kind_name().starts_with("preproc_") {
+        let mut previous = binary.prev_named_sibling();
+        while previous.is_some_and(|node| node.kind_name() == "comment") {
+            previous = previous.and_then(|node| node.prev_named_sibling());
+        }
+        let mut operand = previous;
+        while operand.is_some_and(|node| PARENTHESIZED_NODE_TYPES.contains(&node.kind_name())) {
+            operand = operand.and_then(|node| node.named_children(&mut node.walk()).last());
+        }
+        return operand
+            .and_then(|node| find_boolean_operator_text(node, code))
+            .map(normalize_boolean_operator)
+            != Some(normalize_boolean_operator(node_text(token, code)));
+    }
     let mut ancestor = binary.parent_node();
     while let Some(node) = ancestor {
         if !PARENTHESIZED_NODE_TYPES.contains(&node.kind_name()) {
@@ -946,10 +960,8 @@ fn is_boolean_operator(node: Node<'_>, parent: Option<Node<'_>>, code: &Source<'
 
     parent.is_some_and(|parent| {
         BOOLEAN_OPERATOR_PARENT_TYPES.contains(&parent.kind_name())
-            || matches!(
-                parent.kind_name(),
-                "preproc_if" | "preproc_ifdef" | "preproc_elif" | "preproc_else"
-            ) && parent.child_by_field_name("operator") == Some(node)
+            || parent.kind_name().starts_with("preproc_")
+                && parent.child_by_field_name("operator") == Some(node)
     })
 }
 
