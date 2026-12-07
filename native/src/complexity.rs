@@ -617,15 +617,7 @@ fn starts_boolean_operator_sequence(
         return true;
     };
     if binary.kind_name().starts_with("preproc_") {
-        let mut previous = binary.prev_named_sibling();
-        while previous.is_some_and(|node| node.kind_name() == "comment") {
-            previous = previous.and_then(|node| node.prev_named_sibling());
-        }
-        let mut operand = previous;
-        while operand.is_some_and(|node| PARENTHESIZED_NODE_TYPES.contains(&node.kind_name())) {
-            operand = operand.and_then(|node| node.named_children(&mut node.walk()).last());
-        }
-        return operand
+        return preceding_guard_operand(binary)
             .and_then(|node| find_boolean_operator_text(node, code))
             .map(normalize_boolean_operator)
             != Some(normalize_boolean_operator(node_text(token, code)));
@@ -645,6 +637,28 @@ fn starts_boolean_operator_sequence(
     }
     find_boolean_operator_text(ancestor, code).map(normalize_boolean_operator)
         != Some(normalize_boolean_operator(node_text(token, code)))
+}
+
+fn preceding_guard_operand(mut guard: Node<'_>) -> Option<Node<'_>> {
+    if let Some(parent) = guard.parent_node() {
+        if parent.child_by_field_name("alternative") == Some(guard) {
+            return Some(parent);
+        }
+        if parent.is_error() {
+            guard = parent;
+        }
+    }
+    let mut operand = guard.prev_named_sibling()?;
+    while operand.kind_name() == "comment" {
+        operand = operand.prev_named_sibling()?;
+    }
+    while PARENTHESIZED_NODE_TYPES.contains(&operand.kind_name()) {
+        operand = operand
+            .named_children(&mut operand.walk())
+            .filter(|child| child.kind_name() != "comment")
+            .last()?;
+    }
+    Some(operand)
 }
 
 /// C++ `and`/`or` are alternative spellings of `&&`/`||`, so mixing them keeps one sequence.
