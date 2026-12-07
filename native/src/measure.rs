@@ -366,7 +366,7 @@ fn parse_metric_input<'a>(
         return Ok((tree, Source::plain(code)));
     }
     let index = TreeIndex::new(&tree, language)?;
-    let source = Source::new(code, language.name, root);
+    let mut source = Source::new(code, language.name, root);
     let ranges = if csharp_branches {
         source.csharp_branch_ranges(root)
     } else {
@@ -414,6 +414,9 @@ fn visit_nodes_and_classify_lines<'t>(
         }
     });
     let source_lines = split_lines(code.code);
+    if !code.header_comments.is_empty() {
+        record_header_comments(code, &source_lines, &mut comment_spans_by_line);
+    }
     let mut blank = 0;
     let mut comment = 0;
     let mut code_line_numbers = FxHashSet::default();
@@ -443,6 +446,27 @@ fn visit_nodes_and_classify_lines<'t>(
         },
         code_line_numbers,
     )
+}
+
+fn record_header_comments(
+    code: &Source<'_>,
+    lines: &[&str],
+    by_line: &mut FxHashMap<usize, Vec<CommentSpan>>,
+) {
+    let mut comments = code.header_comments.as_slice();
+    for (row, line) in lines.iter().enumerate() {
+        let start = line.as_ptr() as usize - code.code.as_ptr() as usize;
+        let end = start + line.len();
+        comments = &comments[comments.partition_point(|span| span.end <= start)..];
+        for span in comments.iter().take_while(|span| span.start < end) {
+            by_line.entry(row).or_default().push(CommentSpan {
+                start_column: line[..span.start.saturating_sub(start)]
+                    .encode_utf16()
+                    .count(),
+                end_column: line[..span.end.min(end) - start].encode_utf16().count(),
+            });
+        }
+    }
 }
 
 fn record_inactive_comments(

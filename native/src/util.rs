@@ -58,6 +58,15 @@ impl SplicedCText {
             splice.joined_offset + physical.saturating_sub(splice.end)
         })
     }
+
+    fn physical_offset(&self, logical: usize) -> usize {
+        let count = self
+            .offsets
+            .partition_point(|splice| splice.joined_offset <= logical);
+        self.offsets[..count].last().map_or(logical, |splice| {
+            splice.end + (logical - splice.joined_offset)
+        })
+    }
 }
 
 /// The measured source. Trees are parsed from UTF-16 (matching node-tree-sitter, which parses
@@ -65,6 +74,7 @@ impl SplicedCText {
 /// node "byte" offsets and columns are UTF-16 code units x 2; this maps them back to UTF-8 slices
 /// of the original string without allocating per node.
 pub struct Source<'a> {
+    pub header_comments: Vec<std::ops::Range<usize>>,
     pub code: &'a str,
     spliced: Option<SplicedCText>,
     /// UTF-16 unit -> UTF-8 byte offset. None for pure-ASCII sources, where the two coincide, so
@@ -76,6 +86,7 @@ impl<'a> Source<'a> {
     pub fn plain(code: &'a str) -> Self {
         Self {
             code,
+            header_comments: Vec::new(),
             utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
             spliced: None,
         }
@@ -138,20 +149,24 @@ impl<'a> Source<'a> {
         directives
     }
 
-    pub fn parsing_ranges(&self, language: &str, root: Node<'_>) -> Vec<tree_sitter::Range> {
+    pub fn parsing_ranges(&mut self, language: &str, root: Node<'_>) -> Vec<tree_sitter::Range> {
         let mut gaps = Vec::new();
         if let Some(text) = &self.spliced {
             gaps.extend(text.offsets.iter().map(|s| s.start..s.end));
         }
         if language == "cpp" && root.has_error() {
+            let mut comments = Vec::new();
             crate::tree_index::visit_named_nodes(root, |node| {
                 if let Some(specifier) = self.cpp_if_macro(node) {
                     gaps.push(specifier);
                 }
-                if let Some(guards) = self.split_else_guards(node) {
+                if let Some(guards) = self.split_else_guards(node, &mut comments) {
                     gaps.extend(guards);
                 }
             });
+            comments.sort_unstable_by_key(|span| span.start);
+            comments.dedup();
+            self.header_comments = comments;
         }
         if gaps.is_empty() {
             return Vec::new();
@@ -170,7 +185,11 @@ impl<'a> Source<'a> {
             .then(|| self.utf8_offset(name.start_byte())..self.utf8_offset(name.end_byte()))
     }
 
-    fn split_else_guards(&self, node: Node<'_>) -> Option<Vec<std::ops::Range<usize>>> {
+    fn split_else_guards(
+        &self,
+        node: Node<'_>,
+        comments: &mut Vec<std::ops::Range<usize>>,
+    ) -> Option<Vec<std::ops::Range<usize>>> {
         if !node.has_error() || !matches!(node.kind_name(), "preproc_if" | "preproc_ifdef") {
             return None;
         }
@@ -185,16 +204,29 @@ impl<'a> Source<'a> {
             arm = branch.child_by_field_name("alternative");
             let start = self.utf8_offset(branch.start_byte());
             let end = arm.map_or(close.start, |next| self.utf8_offset(next.start_byte()));
-            guards.push(self.seam_header(start, end)?);
+            guards.push(self.seam_header(start, end, comments)?);
         }
         guards.push(close);
         Some(guards)
     }
 
-    fn seam_header(&self, start: usize, end: usize) -> Option<std::ops::Range<usize>> {
-        let header = &self.code[start..end];
-        let body_start = start + cpp_directive_end(header)?;
-        let body = self.logical_text(body_start, end);
+    fn seam_header(
+        &self,
+        start: usize,
+        end: usize,
+        comments: &mut Vec<std::ops::Range<usize>>,
+    ) -> Option<std::ops::Range<usize>> {
+        let header = self.logical_text(start, end);
+        let physical = |offset| {
+            self.spliced.as_ref().map_or(start + offset, |text| {
+                text.physical_offset(text.offset(start) + offset)
+            })
+        };
+        let length = cpp_directive_end(header, |from, to| {
+            comments.push(physical(from)..physical(to))
+        })?;
+        let body_start = physical(length);
+        let body = &header[length..];
         let tail =
             skip_cpp_trivia(skip_cpp_trivia(body)?.strip_prefix('}')?)?.strip_prefix("else")?;
         if tail.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
@@ -287,19 +319,30 @@ fn utf8_offsets(code: &str) -> Vec<u32> {
     offsets
 }
 
-fn cpp_directive_end(header: &str) -> Option<usize> {
+fn cpp_directive_end(header: &str, mut comment: impl FnMut(usize, usize)) -> Option<usize> {
     let bytes = header.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let start = i;
                 i += 2;
                 i += header[i..].find("*/")? + 2;
+                comment(start, i);
             }
             b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                let start = i;
                 i += header[i..].find('\n')?;
+                comment(start, i);
             }
-            b'\n' if !header[..i].trim_end_matches('\r').ends_with('\\') => return Some(i + 1),
+            b'\n' => return Some(i + 1),
+            quote @ (b'"' | b'\'') => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
             _ => i += 1,
         }
     }
