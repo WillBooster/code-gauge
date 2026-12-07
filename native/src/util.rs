@@ -73,14 +73,61 @@ pub struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    pub fn new(code: &'a str, language: &str, root: Node<'_>) -> Self {
-        let mut source = Self {
+    pub fn plain(code: &'a str) -> Self {
+        Self {
             code,
             utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
             spliced: None,
-        };
+        }
+    }
+
+    pub fn new(code: &'a str, language: &str, root: Node<'_>) -> Self {
+        let mut source = Self::plain(code);
         source.spliced = SplicedCText::new(&source, language, root);
         source
+    }
+
+    pub fn parsing_ranges(&self, language: &str, root: Node<'_>) -> Vec<tree_sitter::Range> {
+        let mut gaps = Vec::new();
+        if let Some(text) = &self.spliced {
+            gaps.extend(text.offsets.iter().map(|s| s.start..s.end));
+        }
+        if language == "cpp" && root.has_error() {
+            crate::tree_index::visit_named_nodes(root, |node| {
+                if let Some(guards) = self.split_else_guards(node) {
+                    gaps.extend(guards);
+                }
+            });
+        }
+        if gaps.is_empty() {
+            return Vec::new();
+        }
+        included_ranges(self.code, gaps)
+    }
+
+    fn split_else_guards(&self, node: Node<'_>) -> Option<[std::ops::Range<usize>; 2]> {
+        if !node.has_error()
+            || !matches!(node.kind_name(), "preproc_if" | "preproc_ifdef")
+            || node.child_by_field_name("alternative").is_some()
+        {
+            return None;
+        }
+        let endif = node.child(node.child_count().checked_sub(1)?)?;
+        if endif.kind_name() != "#endif" || endif.is_missing() {
+            return None;
+        }
+        let start = self.utf8_offset(node.start_byte());
+        let close = self.utf8_offset(endif.start_byte())..self.utf8_offset(endif.end_byte());
+        let (header, body) = self.code[start..close.start].split_once('\n')?;
+        let tail = body
+            .trim_start()
+            .strip_prefix('}')?
+            .trim_start()
+            .strip_prefix("else")?;
+        if tail.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        Some([start..start + header.len() + 1, close])
     }
 
     fn raw_string_ranges(&self, root: Node<'_>) -> Vec<std::ops::Range<usize>> {
@@ -123,6 +170,48 @@ fn utf8_offsets(code: &str) -> Vec<u32> {
     }
     offsets.push(code.len() as u32);
     offsets
+}
+
+fn included_ranges(code: &str, mut gaps: Vec<std::ops::Range<usize>>) -> Vec<tree_sitter::Range> {
+    gaps.sort_unstable_by_key(|gap| gap.start);
+    let mut ranges = Vec::new();
+    let mut end = 0;
+    let mut offset = 0;
+    let mut point = tree_sitter::Point::new(0, 0);
+    for gap in gaps
+        .into_iter()
+        .chain(std::iter::once(code.len()..code.len()))
+    {
+        let start_byte = offset;
+        let start_point = point;
+        if gap.start > end {
+            advance_position(&code[end..gap.start], &mut offset, &mut point);
+            ranges.push(tree_sitter::Range {
+                start_byte,
+                start_point,
+                end_byte: offset,
+                end_point: point,
+            });
+            end = gap.start;
+        }
+        if gap.end > end {
+            advance_position(&code[end..gap.end], &mut offset, &mut point);
+            end = gap.end;
+        }
+    }
+    ranges
+}
+
+fn advance_position(text: &str, offset: &mut usize, point: &mut tree_sitter::Point) {
+    for unit in text.encode_utf16() {
+        *offset += 2;
+        if unit == 10 {
+            point.row += 1;
+            point.column = 0;
+        } else {
+            point.column += 2;
+        }
+    }
 }
 
 pub fn node_text<'a>(node: Node<'_>, code: &'a Source<'_>) -> &'a str {
@@ -257,22 +346,8 @@ pub fn to_int32(value: i64) -> i32 {
     value as i32
 }
 
-/// A flat `else if` that stands for the `if` it continues instead of nesting one: Rust's
-/// `else_clause` holding a condition (a final `else` holds only its block), and C++'s
-/// `else_continuation` (a preprocessor conditional that closes an if block with `} else if ... {`,
-/// leaving the branch body to its following siblings) holding an `if` token. The C++ check is on
-/// the token because `else if consteval` has no `condition` field.
-// Inlined into the recursive visit, its child scans enlarge every frame enough to cut the depth the
-// Workers runtime's stack can measure by ~10%.
-#[inline(never)]
 pub fn is_else_if_clause(node: Node<'_>) -> bool {
-    match node.kind_name() {
-        "else_clause" => node.child_by_field_name("condition").is_some(),
-        "else_continuation" => all_children(node)
-            .iter()
-            .any(|child| !child.is_named() && child.kind_name() == "if"),
-        _ => false,
-    }
+    node.kind_name() == "else_clause" && node.child_by_field_name("condition").is_some()
 }
 
 /// Kotlin's `try { } catch { }` shares its node kind with Rust's `?` operator; only the Kotlin form

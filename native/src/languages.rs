@@ -337,7 +337,6 @@ const JS_NCSS_NODES: &[&str] = &[
     "module",
     "internal_module",
     "method_definition",
-    "abstract_method_signature",
     "class_static_block",
     "field_definition",
     "type_alias_declaration",
@@ -559,7 +558,6 @@ const CPP_NCSS_NODES: &[&str] = &[
     "expression_statement",
     "if_statement",
     "else_clause",
-    "else_continuation",
     "switch_statement",
     "case_statement",
     "for_statement",
@@ -581,7 +579,6 @@ const CPP_NCSS_NODES: &[&str] = &[
     "catch_clause",
     "throw_statement",
     "co_return_statement",
-    "co_yield_statement",
 ];
 
 // C# members mirror Java's: every member kind with a body is a function, and accessors
@@ -589,7 +586,6 @@ const CPP_NCSS_NODES: &[&str] = &[
 // expression-bodied property or indexer (`int X => ...`) is its own getter (see functions.rs).
 const CSHARP_FUNCTION_NODES: &[&str] = &[
     "method_declaration",
-    "conditional_method_declaration",
     "constructor_declaration",
     "destructor_declaration",
     "operator_declaration",
@@ -630,7 +626,6 @@ const CSHARP_NCSS_NODES: &[&str] = &[
     "property_declaration",
     "indexer_declaration",
     "method_declaration",
-    "conditional_method_declaration",
     "constructor_declaration",
     "destructor_declaration",
     "operator_declaration",

@@ -25,10 +25,10 @@ pub fn measure(
     include_cross_file_data: bool,
     duplication_settings: &DuplicationSettings,
 ) -> Result<NativeMetrics, String> {
-    let tree = parse_source(code, language)?;
+    let (tree, source) = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
-    let code = &Source::new(code, language.name, root);
+    let code = &source;
     let sets = LanguageSets::of(language);
 
     let mut candidates = Vec::new();
@@ -215,10 +215,9 @@ pub fn collect_cross_file_data(
     language: &LanguageDefinition,
     min_tokens: usize,
 ) -> Result<CrossFileFileData, String> {
-    let tree = parse_source(code, language)?;
+    let (tree, source) = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
-    let source = Source::new(code, language.name, root);
     let (_, code_line_numbers) = visit_nodes_and_classify_lines(&source, root, |_| {});
     let tokens = tokenize(root, &source);
     Ok(to_cross_file_data(&tokens, &code_line_numbers, min_tokens))
@@ -261,10 +260,9 @@ pub fn collect_function_token_sequences(
     code: &str,
     language: &LanguageDefinition,
 ) -> Result<Vec<Vec<i32>>, String> {
-    let tree = parse_source(code, language)?;
+    let (tree, source) = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
-    let source = Source::new(code, language.name, root);
     let sets = LanguageSets::of(language);
     let mut sequences = Vec::new();
     visit_named_nodes(root, |node| {
@@ -326,7 +324,10 @@ fn collect_token_symbols(
 
 /// Parses the source from UTF-16, matching node-tree-sitter's JavaScript string semantics:
 /// tree-sitter's error recovery differs between input encodings for malformed non-ASCII source.
-fn parse_source(code: &str, language: &LanguageDefinition) -> Result<tree_sitter::Tree, String> {
+fn parse_source<'a>(
+    code: &'a str,
+    language: &LanguageDefinition,
+) -> Result<(tree_sitter::Tree, Source<'a>), String> {
     const MAX_RETAINED_UTF16: usize = 4 * 1024 * 1024;
     thread_local! {
         static PARSER: std::cell::RefCell<(tree_sitter::Parser, Option<usize>)> =
@@ -345,11 +346,7 @@ fn parse_source(code: &str, language: &LanguageDefinition) -> Result<tree_sitter
                     .map_err(|error| error.to_string())?;
                 *grammar_index = Some(language.grammar_index());
             }
-            let tree = parser.parse_utf16_le(&*utf16);
-            if tree.is_none() {
-                parser.reset();
-            }
-            tree.ok_or_else(|| "parse failed".to_string())
+            parse_metric_input(parser, code, utf16, language)
         });
         utf16.clear();
         if utf16.capacity() > MAX_RETAINED_UTF16 {
@@ -357,6 +354,44 @@ fn parse_source(code: &str, language: &LanguageDefinition) -> Result<tree_sitter
         }
         result
     })
+}
+
+fn parse_metric_input<'a>(
+    parser: &mut tree_sitter::Parser,
+    code: &'a str,
+    utf16: &[u16],
+    language: &LanguageDefinition,
+) -> Result<(tree_sitter::Tree, Source<'a>), String> {
+    let parse = |parser: &mut tree_sitter::Parser| {
+        parser.parse_utf16_le(utf16).ok_or_else(|| {
+            parser.reset();
+            "parse failed".to_string()
+        })
+    };
+    let tree = parse(parser)?;
+    let root = tree.root_node();
+    if !matches!(language.name, "c" | "cpp")
+        || !(code.contains("\\\n")
+            || code.contains("\\\r")
+            || (root.has_error() && code.contains('#')))
+    {
+        return Ok((tree, Source::plain(code)));
+    }
+    let index = TreeIndex::new(&tree, language)?;
+    let source = Source::new(code, language.name, root);
+    let ranges = source.parsing_ranges(language.name, root);
+    drop(index);
+    if ranges.is_empty() {
+        return Ok((tree, source));
+    }
+    parser
+        .set_included_ranges(&ranges)
+        .map_err(|error| error.to_string())?;
+    let result = parse(parser);
+    parser
+        .set_included_ranges(&[])
+        .expect("empty included ranges cover the whole input");
+    result.map(|tree| (tree, source))
 }
 
 struct CommentSpan {
@@ -802,6 +837,8 @@ fn count_halstead_token<'a>(
 /// `raw_string_literal`s count their content leaves instead).
 fn is_atomic_operand(node: Node<'_>) -> bool {
     ATOMIC_OPERAND_KINDS.contains(node)
+        || (matches!(node.kind_name(), "file" | "line" | "encoding")
+            && crate::tree_index::language_name() == "ruby")
         || (node.kind_name() == "raw_string_literal" && crate::tree_index::language_name() == "go")
 }
 

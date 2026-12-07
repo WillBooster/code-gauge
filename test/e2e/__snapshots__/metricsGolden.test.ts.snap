@@ -11521,8 +11521,8 @@ exports[`measureCode: golden metrics for the fixture corpus > matches the golden
     6,
     8,
   ],
-  "cognitiveComplexity": 0,
-  "cyclomaticComplexity": 2,
+  "cognitiveComplexity": 1,
+  "cyclomaticComplexity": 3,
   "duplication": {
     "duplicateBlockCount": 0,
     "duplicateBlockGroupCount": 0,
@@ -11534,10 +11534,16 @@ exports[`measureCode: golden metrics for the fixture corpus > matches the golden
   },
   "functions": [
     {
-      "cognitiveBlocks": [],
-      "cognitiveComplexity": 0,
+      "cognitiveBlocks": [
+        {
+          "cognitiveComplexity": 1,
+          "endLine": 4,
+          "startLine": 2,
+        },
+      ],
+      "cognitiveComplexity": 1,
       "containerName": undefined,
-      "cyclomaticComplexity": 1,
+      "cyclomaticComplexity": 2,
       "depDegree": 3,
       "endColumn": 1,
       "endLine": 6,
@@ -11553,8 +11559,8 @@ exports[`measureCode: golden metrics for the fixture corpus > matches the golden
         "volume": 39,
       },
       "name": "broken",
-      "ncss": 3,
-      "nestingDepth": 0,
+      "ncss": 4,
+      "nestingDepth": 1,
       "nodeType": "function_declaration",
       "parameterCount": 1,
       "startColumn": 7,
@@ -11579,9 +11585,9 @@ exports[`measureCode: golden metrics for the fixture corpus > matches the golden
     "comment": 0,
     "total": 9,
   },
-  "maxCognitiveComplexity": 0,
-  "ncssCount": 3,
-  "nestingDepth": 0,
+  "maxCognitiveComplexity": 1,
+  "ncssCount": 4,
+  "nestingDepth": 1,
   "syntaxTree": undefined,
 }
 `;
