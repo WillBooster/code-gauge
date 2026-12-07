@@ -452,7 +452,7 @@ fn csharp_arms_complete(
     groups: &[Vec<std::ops::Range<usize>>],
 ) -> bool {
     let bounds = csharp_arm_bounds(groups);
-    let mut pending = vec![root];
+    let mut pending: Vec<_> = root.named_children(&mut root.walk()).collect();
     while let Some(node) = pending.pop() {
         let start = source.utf8_offset(node.start_byte());
         let index = bounds.partition_point(|(position, _)| *position <= start);
