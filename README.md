@@ -568,6 +568,8 @@ supporting arbitrary grammars would mean shipping incomplete metrics for them.
 
 For C# conditional compilation, Code Gauge measures the written branches together when they form a complete parse without their conditional directives. When alternative fragments cannot be joined, metrics follow the branch selected by the grammar. The input is source text without project build symbols.
 
+Windows MSVC source builds also require LLVM’s `clang-cl` on PATH to compile the grammar scanners.
+
 Parsing and every metric pass run in a Rust addon (tree-sitter); the thin TypeScript layer handles
 the CLI, cross-file matching, and the Halstead float derivations. Releases include prebuilt addons
 for Linux x64/arm64 (glibc and musl), macOS x64/arm64, and Windows x64, and a release that
