@@ -617,7 +617,7 @@ fn starts_boolean_operator_sequence(
         return true;
     };
     if binary.kind_name().starts_with("preproc_") {
-        return preceding_guard_operand(binary)
+        return preceding_guard_operand(binary, token, code)
             .and_then(|node| find_boolean_operator_text(node, code))
             .map(normalize_boolean_operator)
             != Some(normalize_boolean_operator(node_text(token, code)));
@@ -639,7 +639,11 @@ fn starts_boolean_operator_sequence(
         != Some(normalize_boolean_operator(node_text(token, code)))
 }
 
-fn preceding_guard_operand(mut guard: Node<'_>) -> Option<Node<'_>> {
+fn preceding_guard_operand<'t>(
+    mut guard: Node<'t>,
+    token: Node<'t>,
+    code: &Source<'_>,
+) -> Option<Node<'t>> {
     while let Some(parent) = guard.parent_node() {
         if parent.is_error() {
             guard = parent;
@@ -648,8 +652,15 @@ fn preceding_guard_operand(mut guard: Node<'_>) -> Option<Node<'_>> {
         if !parent.kind_name().starts_with("preproc_") {
             break;
         }
-        if parent.child_by_field_name("operator").is_some() {
-            return Some(parent);
+        if let Some(previous) = parent.child_by_field_name("operator") {
+            // Exclusive arms share their incoming expression. An equivalent earlier arm
+            // already contributes the run; a different arm is not a predecessor.
+            if parent.child_by_field_name("alternative") != Some(guard)
+                || normalize_boolean_operator(node_text(previous, code))
+                    == normalize_boolean_operator(node_text(token, code))
+            {
+                return Some(parent);
+            }
         }
         guard = parent;
     }
