@@ -10,7 +10,7 @@ pub struct Adjustments {
 
 pub fn adjustments(source: &str) -> Adjustments {
     let mut result = Adjustments::default();
-    let mut open = Vec::new();
+    let mut open: Vec<Guard> = Vec::new();
     let mut condition = Condition::default();
     let mut tokens = Tokens { source, offset: 0 };
     let mut line_start = true;
@@ -20,7 +20,6 @@ pub fn adjustments(source: &str) -> Adjustments {
         if token == "#" && line_start {
             let (name, end) = directive(&mut tokens, &mut result.comments);
             record_guard(
-                source,
                 &mut open,
                 &mut result.gaps,
                 name,
@@ -34,6 +33,9 @@ pub fn adjustments(source: &str) -> Adjustments {
             line_start = true;
         } else if !is_trivia(token) {
             line_start = false;
+            if let Some(group) = open.last_mut() {
+                group.observe(token);
+            }
             if let Some(range) = specifier.take().filter(|_| token == "(") {
                 result.gaps.push(range);
             }
@@ -86,14 +88,34 @@ fn directive<'a>(tokens: &mut Tokens<'a>, comments: &mut Vec<Range<usize>>) -> (
     (name, tokens.offset)
 }
 
+#[derive(Default)]
 struct Guard {
     headers: Vec<Range<usize>>,
     condition: bool,
-    nested_continuation: bool,
+    first_token: bool,
+    braces: usize,
+    external_close: bool,
+    else_seam: bool,
+    boolean_continuation: bool,
+}
+
+impl Guard {
+    fn observe(&mut self, token: &str) {
+        if self.first_token && self.condition && matches!(token, "&&" | "||" | "and" | "or") {
+            self.boolean_continuation = true;
+        }
+        self.first_token = false;
+        self.else_seam |= self.external_close && token == "else";
+        self.external_close = token == "}" && self.braces == 0;
+        match token {
+            "{" => self.braces += 1,
+            "}" => self.braces = self.braces.saturating_sub(1),
+            _ => {}
+        }
+    }
 }
 
 fn record_guard(
-    source: &str,
     open: &mut Vec<Guard>,
     gaps: &mut Vec<Range<usize>>,
     name: &str,
@@ -104,11 +126,15 @@ fn record_guard(
         "if" | "ifdef" | "ifndef" => open.push(Guard {
             headers: vec![header],
             condition: in_condition,
-            nested_continuation: false,
+            first_token: true,
+            ..Guard::default()
         }),
         "else" | "elif" | "elifdef" | "elifndef" => {
             if let Some(group) = open.last_mut() {
                 group.headers.push(header);
+                group.first_token = true;
+                group.braces = 0;
+                group.external_close = false;
             }
         }
         "endif" => {
@@ -116,30 +142,15 @@ fn record_guard(
                 return;
             };
             group.headers.push(header);
-            if group.nested_continuation
-                || group.headers.windows(2).any(|arm| {
-                    starts_continuation(&source[arm[0].end..arm[1].start], group.condition)
-                })
-            {
+            if group.else_seam || group.boolean_continuation {
                 gaps.extend(group.headers);
                 if let Some(parent) = open.last_mut() {
-                    parent.nested_continuation |= parent.condition && group.condition;
+                    parent.else_seam |= group.else_seam;
+                    parent.boolean_continuation |= parent.condition && group.boolean_continuation;
                 }
             }
         }
         _ => {}
-    }
-}
-
-fn starts_continuation(source: &str, condition: bool) -> bool {
-    let tokens = Tokens { source, offset: 0 };
-    let mut code = tokens
-        .map(|(_, token)| token)
-        .filter(|token| !is_trivia(token));
-    match code.next() {
-        Some("}") => code.next() == Some("else"),
-        Some("&&" | "||" | "and" | "or") => condition,
-        _ => false,
     }
 }
 
