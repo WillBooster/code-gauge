@@ -8,7 +8,7 @@ pub struct Adjustments {
     pub comments: Vec<Range<usize>>,
 }
 
-pub fn adjustments(source: &str) -> Adjustments {
+pub fn adjustments(source: &str, cpp: bool) -> Adjustments {
     let mut result = Adjustments::default();
     let mut open: Vec<Guard> = Vec::new();
     let mut condition = Condition::default();
@@ -19,12 +19,16 @@ pub fn adjustments(source: &str) -> Adjustments {
     while let Some((start, token)) = tokens.next() {
         if token == "#" && line_start {
             let (name, end) = directive(&mut tokens, &mut result.comments);
+            let header = &source[start..end];
+            let preserve_condition =
+                !cpp && (header.contains("&&") || header.contains("||") || header.contains('?'));
             record_guard(
                 &mut open,
                 &mut result.gaps,
                 name,
                 start..end,
-                condition.depth > 0,
+                condition.depth > 0 && !preserve_condition,
+                cpp,
             );
             line_start = true;
             after_if = false;
@@ -39,7 +43,7 @@ pub fn adjustments(source: &str) -> Adjustments {
             if let Some(range) = specifier.take().filter(|_| token == "(") {
                 result.gaps.push(range);
             }
-            if after_if && is_macro_name(token) {
+            if cpp && after_if && is_macro_name(token) {
                 specifier = Some(start..start + token.len());
             }
             condition.observe(token, after_if);
@@ -96,6 +100,7 @@ struct Guard {
     braces: usize,
     external_close: bool,
     else_seam: bool,
+    closes_outer_block: bool,
     boolean_continuation: bool,
 }
 
@@ -107,6 +112,7 @@ impl Guard {
         self.first_token = false;
         self.else_seam |= self.external_close && token == "else";
         self.external_close = token == "}" && self.braces == 0;
+        self.closes_outer_block |= self.external_close;
         match token {
             "{" => self.braces += 1,
             "}" => self.braces = self.braces.saturating_sub(1),
@@ -121,6 +127,7 @@ fn record_guard(
     name: &str,
     header: Range<usize>,
     in_condition: bool,
+    cpp: bool,
 ) {
     match name {
         "if" | "ifdef" | "ifndef" => open.push(Guard {
@@ -142,10 +149,15 @@ fn record_guard(
                 return;
             };
             group.headers.push(header);
-            if group.else_seam || group.boolean_continuation {
+            let optional = group.headers.len() == 2;
+            let split_block = cpp && optional && (group.braces > 0 || group.closes_outer_block);
+            if cpp && group.else_seam
+                || (cpp || optional) && group.boolean_continuation
+                || split_block
+            {
                 gaps.extend(group.headers);
                 if let Some(parent) = open.last_mut() {
-                    parent.else_seam |= group.else_seam;
+                    parent.else_seam |= group.else_seam || split_block;
                     parent.boolean_continuation |= parent.condition && group.boolean_continuation;
                 }
             }

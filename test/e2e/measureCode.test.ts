@@ -694,6 +694,67 @@ describe('measureCode: grammar-specific token handling', () => {
     expect(groups(kotlinInfixClone('maskAnd', 'and') + kotlinInfixClone('maskBoth', 'and'), 'kotlin')).toBe(1);
   });
 
+  it('reports declarations from both C# conditional arms at their physical lines', () => {
+    const code = [
+      '#if FEATURE',
+      'class A { int Run() { return 1; } }',
+      '#else',
+      'class B { int Get() { return 2; } }',
+      '#pragma warning disable CS0168',
+      '#endif',
+    ].join('\n');
+    expect(measureCode(code, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.startLine])).toEqual([
+      ['Run', 2],
+      ['Get', 4],
+    ]);
+  });
+
+  it('retains statements from compatible C# conditional arms inside a method', () => {
+    const body = 'class A { void Run() {\n#if FEATURE\nOne();\n#else\nTwo();\n#endif\n} }';
+    expect(measureCode(body, { language: 'csharp' }).functions[0]?.ncss).toBe(3);
+  });
+
+  it('retains the return after a conditionally compiled C++ catch clause', () => {
+    const code = [
+      'int f() {',
+      '#ifdef CHECK',
+      'try {',
+      '#endif',
+      '  run();',
+      '#ifdef CHECK',
+      '} catch (...) { fail(); }',
+      '#endif',
+      '  return 1;',
+      '}',
+    ].join('\n');
+    expect(measureCode(code, { language: 'cpp' }).functions).toMatchObject([
+      { name: 'f', cyclomaticComplexity: 2, endLine: 10 },
+    ]);
+  });
+
+  it('counts a guarded C operand inside parentheses as part of the enclosing boolean run', () => {
+    const code = [
+      'int f(int a, int b, int c) {',
+      '  if ((a',
+      '#ifdef FEATURE',
+      '    && b',
+      '#endif',
+      '  ) && c) return 1;',
+      '  return 0;',
+      '}',
+    ].join('\n');
+    expect(measureCode(code, { language: 'c' }).functions).toMatchObject([
+      { name: 'f', cyclomaticComplexity: 4, cognitiveComplexity: 2 },
+    ]);
+  });
+
+  it('reports the logical name and physical range of a spliced C identifier', () => {
+    const code = ['int mea\\', 'sure(void) { return 0; }'].join('\n');
+    expect(measureCode(code, { language: 'c' }).functions).toMatchObject([
+      { name: 'measure', startLine: 1, endLine: 2 },
+    ]);
+  });
+
   it('counts C# keyword operators (nameof, default) and Kotlin suffixed literals as Halstead tokens', () => {
     const code = [
       'class A',
