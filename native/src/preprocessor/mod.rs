@@ -36,6 +36,14 @@ struct Arm {
     taken: bool,
 }
 
+pub(crate) fn has_directive_marker(code: &str, language: &str) -> bool {
+    match language {
+        "c" | "cpp" => code.contains('#') || code.contains("%:"),
+        "csharp" => code.contains('#'),
+        _ => false,
+    }
+}
+
 pub fn visit(
     source: &Source<'_>,
     language: &str,
@@ -43,9 +51,6 @@ pub fn visit(
     measure: &mut impl FnMut(usize, &str) -> Result<(), String>,
 ) -> Result<bool, String> {
     let code = source.code;
-    if !matches!(language, "c" | "cpp" | "csharp") || !code.contains('#') {
-        return Ok(false);
-    }
     let Some(headers) = headers(source, language)? else {
         return Ok(false);
     };

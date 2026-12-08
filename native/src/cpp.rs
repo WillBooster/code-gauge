@@ -19,7 +19,7 @@ pub fn adjustments(source: &str) -> Adjustments {
     let mut after_if = false;
     let mut specifier = None;
     while let Some((start, token)) = tokens.next() {
-        if token == "#" && line_start {
+        if matches!(token, "#" | "%:") && line_start {
             let (name, end) = directive(&mut tokens, &mut result.comments);
             record_guard(
                 source,
@@ -250,7 +250,7 @@ impl<'a> Tokens<'a> {
                     continue;
                 }
             }
-            if token == "#" && line_start {
+            if line_start && (token == "#" || !csharp && token == "%:") {
                 result.push(tokens.header(start));
                 line_start = true;
             } else if token.contains('\n') && is_trivia(token) {
@@ -312,7 +312,7 @@ impl<'a> Iterator for Tokens<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | (?:u8|u|U|L)? '(?: \\. | [^'\\\n] )* '? | && | \|\| | == | != | >= | <= | << | >> | \#\# | [0-9][\w'.]* | [\w]+ | [\x20\t\r\x0B\x0C]+ | . )"#
+            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | (?:u8|u|U|L)? '(?: \\. | [^'\\\n] )* '? | && | \|\| | == | != | >= | <= | << | >> | %:%: | %: | \#\# | [0-9][\w'.]* | [\w]+ | [\x20\t\r\x0B\x0C]+ | . )"#
         ).unwrap()
         });
         let text = self.source.get(self.offset..)?;

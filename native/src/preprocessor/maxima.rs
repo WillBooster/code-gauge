@@ -7,7 +7,7 @@ pub(crate) fn apply(
     language: &str,
     mut measure: impl FnMut(&str, &PhysicalFunctions) -> Result<Configuration, String>,
 ) -> Result<Option<(u64, u64, u64)>, String> {
-    if !matches!(language, "c" | "cpp" | "csharp") || !code.code.contains('#') {
+    if !super::has_directive_marker(code.code, language) {
         return Ok(None);
     }
     let originals = physical_functions

@@ -410,7 +410,7 @@ pub fn collect_function_token_sequences(
     language: &LanguageDefinition,
 ) -> Result<Vec<Vec<i32>>, String> {
     let code = normalize_line_endings(code, language.name);
-    if matches!(language.name, "c" | "cpp" | "csharp") && code.contains('#') {
+    if crate::preprocessor::has_directive_marker(&code, language.name) {
         let (mut configured, source) = measure_projection(&code, language, None, true)?;
         apply_configurations(&mut configured.functions, &source, language, true)?;
         return Ok(configured.functions.into_iter().map(|f| f.tokens).collect());
@@ -535,7 +535,8 @@ fn parse_metric_input<'a>(
             || code.contains("\\\r")
             || (language.name == "cpp"
                 && root.has_error()
-                && (code.contains('#') || code.contains("if"))));
+                && (crate::preprocessor::has_directive_marker(code, language.name)
+                    || code.contains("if"))));
     if !c_adjustments && !csharp_branches {
         return Ok((tree, Source::plain(code)));
     }

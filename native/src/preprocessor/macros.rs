@@ -46,7 +46,14 @@ pub fn tokens(text: &str) -> Vec<String> {
     Tokens::new(text)
         .map(|(_, token)| token)
         .filter(|t| !t.trim().is_empty() && !t.starts_with("//") && !t.starts_with("/*"))
-        .map(str::to_owned)
+        .map(|token| {
+            match token {
+                "%:%:" => "##",
+                "%:" => "#",
+                other => other,
+            }
+            .to_owned()
+        })
         .collect()
 }
 
