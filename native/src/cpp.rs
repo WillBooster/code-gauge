@@ -240,15 +240,9 @@ impl<'a> Tokens<'a> {
         };
         let mut line_start = true;
         while let Some((start, token)) = tokens.next() {
-            if csharp
-                && (token == "@" && code[tokens.offset..].starts_with('"')
-                    || token.starts_with('"'))
-            {
-                if let Some(end) = csharp_string_end(code, start) {
-                    tokens.offset = end;
-                    line_start = false;
-                    continue;
-                }
+            if csharp && tokens.skip_csharp_string(start) {
+                line_start = false;
+                continue;
             }
             if line_start && (token == "#" || !csharp && token == "%:") {
                 result.push(tokens.header(start));
@@ -261,6 +255,15 @@ impl<'a> Tokens<'a> {
         }
         result
     }
+    fn skip_csharp_string(&mut self, start: usize) -> bool {
+        if let Some(end) = csharp_string_end(self.source, start) {
+            self.offset = end;
+            true
+        } else {
+            false
+        }
+    }
+
     fn header(&mut self, start: usize) -> (Range<usize>, String, String) {
         let mut parts = String::new();
         for (_, part) in self.by_ref() {
