@@ -73,7 +73,10 @@ describe('duplication: per-language clone detection', () => {
     });
   }
 
-  it('detects copied C# else bodies attached to different enclosing conditions', () => {
+  it.each([
+    ['} else {\nBODY\n} }', '} } else {\nBODY\n}', ''],
+    ['BODY', '} else {\nBODY', '} }'],
+  ])('detects copied C# statements across alternative scope boundaries', (left, right, suffix) => {
     const body = `x += 1;
 x *= 2;
 x -= 3;
@@ -85,16 +88,11 @@ x *= 6;`;
     if (x > 0) {
       if (x > 1) {
 #if FEATURE
-      } else {
-${body}
-      }
-    }
+${left.replace('BODY', body)}
 #else
-      }
-    } else {
-${body}
-    }
+${right.replace('BODY', body)}
 #endif
+${suffix}
     return x;
   }
 }`;

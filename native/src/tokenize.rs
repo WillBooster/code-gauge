@@ -419,7 +419,14 @@ fn collect_node_tokens<'a>(
     } else {
         atomic_literal_kind(node)
     };
-    if is_token {
+    if node.kind_name() == "preproc_inactive" {
+        if let Some(plan) = &code.csharp_arms {
+            plan.get_or_init(|| crate::csharp_arms::PhysicalArms::new(code))
+                .visit(code, node, |root, clip| {
+                    collect_arm_tokens(root, &clip, code, tokens, structure);
+                });
+        }
+    } else if is_token {
         append_leaf_token(node, code, tokens);
     } else if let Some(atomic_kind) = atomic_kind {
         // Interpolation-free strings collapse to their kind tag so copies differing only in
@@ -494,6 +501,32 @@ fn collect_child_tokens<'a>(
         record_statement_run(statement_ranges, inside_guarded_try, structure);
     }
     token_span
+}
+
+fn collect_arm_tokens<'a>(
+    node: Node<'_>,
+    clip: &std::ops::Range<usize>,
+    code: &'a Source<'_>,
+    tokens: &mut Vec<Token<'a>>,
+    structure: &mut SourceStructure,
+) {
+    let mut statements = Vec::new();
+    for child in crate::util::all_children(node) {
+        let start = code.utf8_offset(child.start_byte());
+        let end = code.utf8_offset(child.end_byte());
+        if start >= clip.end || end <= clip.start || child.kind_name() == "preproc_inactive" {
+            continue;
+        }
+        if start < clip.start || end > clip.end {
+            collect_arm_tokens(child, clip, code, tokens, structure);
+        } else {
+            let range = collect_node_tokens(child, code, tokens, structure, &mut Vec::new());
+            if is_statement_container(node) && is_run_statement(child, code) {
+                statements.push(range);
+            }
+        }
+    }
+    record_statement_run(statements, false, structure);
 }
 
 /// Whole-subtree duplicate candidates: DUPLICATE_BLOCK_TYPES plus Kotlin's `try_expression`, which

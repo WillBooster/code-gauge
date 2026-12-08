@@ -6,6 +6,7 @@ mod complexity;
 mod container;
 mod cpp;
 mod csharp;
+mod csharp_arms;
 mod dep_degree;
 mod duplication;
 mod functions;

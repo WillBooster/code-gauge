@@ -543,6 +543,7 @@ fn parse_metric_input<'a>(
     let index = TreeIndex::new(&tree, language)?;
     let mut source = Source::new(code, language.name, root);
     if csharp_branches {
+        source.csharp_arms = Some(Default::default());
         let groups = source.csharp_groups(root);
         drop(index);
         let tree = crate::csharp::join_groups(parser, utf16, &source, tree, groups)?;

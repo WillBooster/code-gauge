@@ -74,6 +74,7 @@ impl SplicedCText {
 /// node "byte" offsets and columns are UTF-16 code units x 2; this maps them back to UTF-8 slices
 /// of the original string without allocating per node.
 pub struct Source<'a> {
+    pub csharp_arms: Option<std::cell::OnceCell<crate::csharp_arms::PhysicalArms>>,
     pub header_comments: Vec<std::ops::Range<usize>>,
     pub code: &'a str,
     spliced: Option<SplicedCText>,
@@ -86,6 +87,7 @@ impl<'a> Source<'a> {
     pub fn plain(code: &'a str) -> Self {
         Self {
             code,
+            csharp_arms: None,
             header_comments: Vec::new(),
             utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
             spliced: None,
