@@ -79,7 +79,7 @@ fn known_names(headers: &[Header]) -> BTreeSet<&str> {
             words
                 .iter()
                 .map(String::as_str)
-                .filter(|t| t.starts_with(|c: char| c == '_' || c == '"' || c.is_alphabetic())),
+                .filter(|t| t.starts_with('"') || crate::cpp::identifier(t)),
         );
     }
     names

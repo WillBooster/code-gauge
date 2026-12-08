@@ -144,7 +144,7 @@ impl Token {
 }
 
 fn identifier_spelling(parts: &[Part]) -> bool {
-    matches!(parts.first(),Some(Part::Text(prefix)) if prefix.starts_with(|c: char| c=='_' || c.is_alphabetic()))
+    matches!(parts.first(),Some(Part::Text(prefix)) if crate::cpp::identifier(prefix))
 }
 
 fn quoted_spelling(parts: &[Part]) -> bool {
@@ -567,11 +567,7 @@ fn paste_pair(output: &mut [Token], rhs: Option<Token>) -> Result<(), String> {
         }
     }
     lhs.text.push_str(&rhs.text);
-    if lhs.spelling.is_none()
-        && lhs
-            .text
-            .starts_with(|c: char| c == '_' || c.is_alphabetic())
-    {
+    if lhs.spelling.is_none() && crate::cpp::identifier(&lhs.text) {
         lhs.spelling = Some(vec![Part::Text(lhs.text.clone())]);
     }
     lhs.hidden.retain(|s| rhs.hidden.contains(s));

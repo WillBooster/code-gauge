@@ -267,9 +267,7 @@ impl Header {
 
 fn qualify_csharp_symbols(directive: &mut Directive) {
     let qualify = |token: &mut String| {
-        if !matches!(token.as_str(), "true" | "false")
-            && token.starts_with(|c: char| c == '_' || c.is_alphabetic())
-        {
+        if !matches!(token.as_str(), "true" | "false") && crate::cpp::identifier(token) {
             token.insert_str(0, "cs_");
         }
     };
@@ -286,7 +284,7 @@ fn directive_identifier(argument: &str) -> Result<&str, String> {
         .next()
         .map(|(_, t)| t)
         .unwrap_or("");
-    if first.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
+    if crate::cpp::identifier(first) {
         Ok(first)
     } else {
         Err("missing preprocessor identifier".into())

@@ -24,7 +24,7 @@ pub(super) fn expand(
         return Ok(Some(header_query(name, &arg)));
     }
     if matches!(name, "__has_c_attribute" | "__has_cpp_attribute")
-        || !name.starts_with(|c: char| c == '_' || c.is_alphabetic())
+        || !crate::cpp::identifier(name)
         || site.is_some_and(|s| s.cpp && super::super::tokens::cpp_operator(name) != name)
     {
         return Ok(None);

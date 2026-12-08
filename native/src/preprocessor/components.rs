@@ -207,7 +207,7 @@ impl<'a> Groups<'a> {
         if self.held.contains(token) && (defined_operand || language == "csharp") {
             return false;
         }
-        if token == "defined" || !token.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
+        if token == "defined" || !crate::cpp::identifier(token) {
             return false;
         }
         if self.local_names.contains(token) {

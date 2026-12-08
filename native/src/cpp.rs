@@ -74,9 +74,7 @@ impl Condition {
 }
 
 fn is_macro_name(token: &str) -> bool {
-    !matches!(token, "constexpr" | "consteval")
-        && token.starts_with(|c: char| c == '_' || c.is_alphabetic())
-        && token.chars().all(|c| c == '_' || c.is_alphanumeric())
+    !matches!(token, "constexpr" | "consteval") && identifier(token)
 }
 
 fn directive<'a>(tokens: &mut Tokens<'a>, comments: &mut Vec<Range<usize>>) -> (&'a str, usize) {
@@ -289,9 +287,10 @@ impl<'a> Tokens<'a> {
             parts.push_str(if is_comment(part) { " " } else { part });
         }
         let parts = parts.trim_start();
-        let end = parts
-            .find(|c: char| !c.is_alphanumeric() && c != '_')
-            .unwrap_or(parts.len());
+        let end = Tokens::new(parts)
+            .next()
+            .filter(|(_, word)| identifier(word) || word.starts_with(|c: char| c.is_ascii_digit()))
+            .map_or(0, |(_, word)| word.len());
         (
             start..self.offset,
             parts[..end].to_owned(),
@@ -306,7 +305,7 @@ impl<'a> Iterator for Tokens<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | (?:u8|u|U|L)? '(?: \\. | [^'\\\n] )* '? | :: | && | \|\| | == | != | >= | <= | << | >> | %:%: | %: | \#\# | [0-9][\w'.]* | [\w]+ | [\x20\t\r\x0B\x0C]+ | . )"#
+            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | (?:u8|u|U|L)? '(?: \\. | [^'\\\n] )* '? | :: | && | \|\| | == | != | >= | <= | << | >> | %:%: | %: | \#\# | [0-9][\p{XID_Continue}'.]* | [_\p{XID_Start}]\p{XID_Continue}* | [\x20\t\r\x0B\x0C]+ | . )"#
         ).unwrap()
         });
         let text = self.source.get(self.offset..)?;

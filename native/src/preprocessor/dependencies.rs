@@ -157,9 +157,7 @@ fn reads(tokens: &[String]) -> impl Iterator<Item = Need<'_>> {
     tokens
         .iter()
         .enumerate()
-        .filter(|(_, t)| {
-            t.as_str() != "defined" && t.starts_with(|c: char| c == '_' || c.is_alphabetic())
-        })
+        .filter(|(_, t)| t.as_str() != "defined" && crate::cpp::identifier(t))
         .map(|(i, t)| Need::Macro(t, !defined_operand(tokens, i)))
 }
 

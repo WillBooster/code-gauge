@@ -310,13 +310,12 @@ fn compatible_csharp_context(
 }
 
 pub fn csharp_conditional(line: &str) -> Option<&str> {
-    let name = line
+    let tail = line
         .trim_start_matches('\u{feff}')
         .trim_start()
         .strip_prefix('#')?
-        .trim_start()
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .next()?;
+        .trim_start();
+    let (_, name) = crate::cpp::Tokens::new(tail).next()?;
     matches!(name, "if" | "elif" | "else" | "endif").then_some(name)
 }
 
