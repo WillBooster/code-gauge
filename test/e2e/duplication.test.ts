@@ -73,6 +73,35 @@ describe('duplication: per-language clone detection', () => {
     });
   }
 
+  it('detects copied C# else bodies attached to different enclosing conditions', () => {
+    const body = `x += 1;
+x *= 2;
+x -= 3;
+x /= 4;
+x += 5;
+x *= 6;`;
+    const code = `class Example {
+  int F(int x) {
+    if (x > 0) {
+      if (x > 1) {
+#if FEATURE
+      } else {
+${body}
+      }
+    }
+#else
+      }
+    } else {
+${body}
+    }
+#endif
+    return x;
+  }
+}`;
+    const metrics = measureCode(code, { language: 'csharp', duplication: { minTokens: 10 } });
+    expect(metrics.duplication.duplicateLineCount).toBeGreaterThanOrEqual(12);
+  });
+
   it('detects a statement run copied between C++ try blocks split across preprocessor conditionals, without their guards', () => {
     const run = `    auto a = read(x);
     auto b = scale(a, x);

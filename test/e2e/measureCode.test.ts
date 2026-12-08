@@ -753,6 +753,28 @@ describe('measureCode: grammar-specific token handling', () => {
     expect(metrics.cyclomaticComplexity).toBe(3);
   });
 
+  it('keeps macro-expanded conditions consistent inside a guarded C++ header', () => {
+    const source = String.raw`#ifndef EXAMPLE_H
+#define EXAMPLE_H
+#define CODE(...) (0 __VA_OPT__(+ (__VA_ARGS__)))
+int first(int x) {
+#if MODE == CODE(U'\N{LATIN CAPITAL LETTER A}')
+  if (x) return 1;
+#endif
+  return 0;
+}
+int second(int x) {
+#if MODE != 65 && CODE() == 0
+  if (x) return 2;
+#endif
+  return 0;
+}
+#endif`;
+    const metrics = measureCode(source, { language: 'cpp' });
+    expect(metrics.functions.map((fn) => fn.cyclomaticComplexity)).toEqual([2, 2]);
+    expect(metrics.cyclomaticComplexity).toBe(3);
+  });
+
   it('includes decisions after mutually exclusive C++ closing braces', () => {
     const guarded = [
       'int f(int x) {',
