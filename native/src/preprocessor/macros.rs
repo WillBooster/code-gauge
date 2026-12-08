@@ -271,15 +271,17 @@ fn insert_replacement(
     hidden: &BTreeSet<String>,
     work: usize,
 ) -> Result<(), String> {
-    if let Some(first) = replacement.first_mut() {
-        first.spaced = spaced;
-    }
-    let mut gap = spaced;
+    let mut gap = false;
     replacement.retain_mut(|t| {
         t.spaced |= gap;
         gap = t.text.is_empty() && t.spaced;
         !t.text.is_empty()
     });
+    if let Some(first) = replacement.first_mut() {
+        first.spaced = spaced;
+    } else {
+        gap = spaced;
+    }
     if let Some(next) = input.front_mut() {
         next.spaced |= gap;
     }

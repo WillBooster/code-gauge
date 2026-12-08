@@ -888,6 +888,11 @@ int f(int n) {
   return 0;
 }`;
     expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    const optional = source
+      .replace('#define HEADER foo.h', '#define PATH(opt) opt config.h\n#define EMPTY')
+      .replace('QUOTE(HEADER)', 'QUOTE(platform/PATH(EMPTY))')
+      .replace('"foo.h"', '"platform/config.h"');
+    expect(measureCode(optional, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
   });
 
   it('finds independent sibling choices for cyclomatic and cognitive complexity', () => {
