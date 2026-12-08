@@ -54,9 +54,6 @@ fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Optio
     let parent = node.parent()?;
     let function = std::iter::successors(Some(parent), |n| n.parent())
         .find(|&n| sets.function_nodes.contains(n))?;
-    if function.has_error() {
-        return None;
-    }
     loop {
         if node.end_byte() > span.end || !is_statement(node, sets) {
             return None;
@@ -72,22 +69,16 @@ fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Optio
 }
 
 fn is_statement(node: Node, sets: &LanguageSets) -> bool {
-    if !node.is_extra()
-        && !node.kind().ends_with("_statement")
-        && !matches!(node.kind(), "block" | "declaration")
+    if node.has_error()
+        || !(node.is_extra()
+            || node.kind().ends_with("_statement")
+            || matches!(node.kind(), "block" | "declaration"))
     {
         return false;
     }
     let mut nodes = vec![node];
     while let Some(n) = nodes.pop() {
-        if sets.function_nodes.contains(n)
-            || (n.kind().contains("declaration")
-                && !matches!(
-                    n.kind(),
-                    "declaration" | "local_declaration_statement" | "variable_declaration"
-                ))
-            || n.kind().contains("lambda")
-        {
+        if sets.function_nodes.contains(n) || n.kind().contains("lambda") {
             return false;
         }
         nodes.extend(n.named_children(&mut n.walk()));
