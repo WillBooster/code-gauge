@@ -76,12 +76,12 @@ pub fn tokens(text: &str) -> Vec<String> {
 }
 
 pub(super) fn spacing(text: &str) -> Vec<bool> {
-    let mut end = 0;
+    let mut end = None;
     Tokens::new(text)
         .filter(|(_, t)| !t.trim().is_empty() && !t.starts_with("//") && !t.starts_with("/*"))
         .map(|(start, t)| {
-            let space = start > end;
-            end = start + t.len();
+            let space = end.is_some_and(|previous| start > previous);
+            end = Some(start + t.len());
             space
         })
         .collect()
@@ -280,7 +280,7 @@ fn insert_replacement(
     if let Some(first) = replacement.first_mut() {
         first.spaced = spaced;
     } else {
-        gap = spaced;
+        gap |= spaced;
     }
     if let Some(next) = input.front_mut() {
         next.spaced |= gap;
