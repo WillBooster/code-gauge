@@ -49,6 +49,7 @@ pub(super) fn components(
 struct Groups<'a> {
     parents: Vec<usize>,
     symbols: BTreeMap<&'a str, usize>,
+    probes: BTreeMap<&'a str, BTreeMap<&'a [String], usize>>,
     pasted: std::collections::BTreeSet<&'a str>,
     expansions: BTreeMap<&'a str, Vec<&'a str>>,
     reads: std::collections::BTreeSet<&'a str>,
@@ -60,6 +61,7 @@ impl<'a> Groups<'a> {
         Self {
             parents: (0..count).collect(),
             symbols: BTreeMap::new(),
+            probes: BTreeMap::new(),
             pasted: Default::default(),
             expansions: Default::default(),
             reads: Default::default(),
@@ -91,12 +93,12 @@ impl<'a> Groups<'a> {
     fn link_inputs(&mut self, owner: usize, directive: &'a Directive, language: &str) {
         match directive {
             Directive::If(tokens) | Directive::Elif(tokens) => {
-                let names = self.link_tokens(owner, tokens, language);
+                let names = self.link_tokens(owner, tokens, language, true);
                 self.reads.extend(names);
             }
             Directive::Define(def) => {
                 self.link(owner, &def.name);
-                let names = self.link_tokens(owner, &def.replacement, language);
+                let names = self.link_tokens(owner, &def.replacement, language, false);
                 self.expansions.entry(&def.name).or_default().extend(names);
                 if def
                     .replacement
@@ -108,16 +110,33 @@ impl<'a> Groups<'a> {
             }
             Directive::Line(tokens) => {
                 self.link(owner, "__LINE__");
-                let names = self.link_tokens(owner, tokens, language);
+                let names = self.link_tokens(owner, tokens, language, false);
                 self.reads.extend(names);
             }
             Directive::Undef(name) => self.link(owner, name),
             _ => {}
         }
     }
-    fn link_tokens(&mut self, owner: usize, tokens: &'a [String], language: &str) -> Vec<&'a str> {
+    fn link_tokens(
+        &mut self,
+        owner: usize,
+        tokens: &'a [String],
+        language: &str,
+        queries: bool,
+    ) -> Vec<&'a str> {
         let mut names = Vec::new();
+        let mut skip = 0;
         for (i, token) in tokens.iter().enumerate() {
+            if i < skip {
+                continue;
+            }
+            if let Some(size) = queries
+                .then(|| self.link_query(owner, &tokens[i..]))
+                .flatten()
+            {
+                skip = i + size;
+                continue;
+            }
             let defined_operand = super::dependencies::defined_operand(tokens, i);
             if self.is_input(token, language, defined_operand) {
                 if !defined_operand {
@@ -132,6 +151,53 @@ impl<'a> Groups<'a> {
             self.link(owner, "__STDC_VERSION__");
         }
         names
+    }
+
+    fn link_query(&mut self, owner: usize, tokens: &'a [String]) -> Option<usize> {
+        let (name, rest) = tokens.split_first()?;
+        if self.local_names.contains(name.as_str()) || rest.first()?.as_str() != "(" {
+            return None;
+        }
+        let arg = &rest[1..];
+        let size = match name.as_str() {
+            "__has_include" | "__has_include_next" if arg.first()?.starts_with('"') => 1,
+            "__has_include" | "__has_include_next" if arg.first()? == "<" => {
+                arg.iter().position(|t| t == ">")? + 1
+            }
+            "__has_builtin"
+            | "__has_feature"
+            | "__has_extension"
+            | "__has_attribute"
+            | "__has_c_attribute"
+            | "__has_cpp_attribute" => {
+                let size = if arg.get(1).is_some_and(|t| t == "::") {
+                    3
+                } else {
+                    1
+                };
+                if arg
+                    .get(..size)?
+                    .iter()
+                    .any(|t| self.local_names.contains(t.as_str()) || t == "__LINE__")
+                {
+                    return None;
+                }
+                size
+            }
+            _ => return None,
+        };
+        if arg.get(size)? != ")" {
+            return None;
+        }
+        if let Some(previous) = self
+            .probes
+            .entry(name)
+            .or_default()
+            .insert(&arg[..size], owner)
+        {
+            self.join(previous, owner);
+        }
+        Some(size + 3)
     }
 
     fn is_input(&self, token: &str, language: &str, defined_operand: bool) -> bool {
@@ -184,6 +250,13 @@ impl<'a> Groups<'a> {
         if self.expands_paste() {
             // A pasted name can refer to any input, including an otherwise unrelated external macro.
             return vec![0; owners.len()];
+        }
+        for (name, keys) in std::mem::take(&mut self.probes) {
+            if let Some(&shared) = self.symbols.get(name) {
+                for owner in keys.into_values() {
+                    self.join(owner, shared);
+                }
+            }
         }
         let mut indices = BTreeMap::new();
         for (h, owner) in headers.iter().zip(&owners) {
