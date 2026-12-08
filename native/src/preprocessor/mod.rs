@@ -1,5 +1,6 @@
 mod components;
 mod condition;
+mod definitions;
 mod dependencies;
 mod factor;
 mod location;
@@ -226,6 +227,9 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
     }
     if !conditional || depth != 0 {
         return Ok(None);
+    }
+    if language != "csharp" {
+        headers = definitions::combine_flag_writers(source.code, headers);
     }
     Ok(Some(headers))
 }
