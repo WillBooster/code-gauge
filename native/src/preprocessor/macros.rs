@@ -271,9 +271,17 @@ fn insert_replacement(
     hidden: &BTreeSet<String>,
     work: usize,
 ) -> Result<(), String> {
-    replacement.retain(|t| !t.text.is_empty());
     if let Some(first) = replacement.first_mut() {
         first.spaced = spaced;
+    }
+    let mut gap = spaced;
+    replacement.retain_mut(|t| {
+        t.spaced |= gap;
+        gap = t.text.is_empty() && t.spaced;
+        !t.text.is_empty()
+    });
+    if let Some(next) = input.front_mut() {
+        next.spaced |= gap;
     }
     if replacement.len() > work {
         return Err("preprocessor macro expansion token limit exceeded".into());
