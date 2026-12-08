@@ -287,13 +287,13 @@ fn measure_functions<'t>(
                     Vec::new()
                 },
                 anchor,
-                body_anchor: node
+                body_range: node
                     .child_by_field_name("body")
                     .or_else(|| {
                         node.child_by_field_name("value")
                             .filter(|n| n.kind() == "arrow_expression_clause")
                     })
-                    .map(|n| n.start_byte()),
+                    .map(|n| n.start_byte()..n.end_byte()),
                 alternate_anchors: Vec::new(),
                 name,
                 container_name,

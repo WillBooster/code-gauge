@@ -9,21 +9,23 @@ pub(super) struct Bodies {
 
 #[derive(Default)]
 struct Links {
-    bodies: FxHashMap<usize, usize>,
+    starts: FxHashMap<usize, usize>,
+    ends: FxHashMap<usize, usize>,
     parents: FxHashMap<usize, usize>,
 }
 
 impl Bodies {
     pub fn observe(&mut self, f: &FunctionMetrics) {
-        let (Some(body), Some(name)) = (f.body_anchor, &f.name) else {
+        let (Some(body), Some(name)) = (&f.body_range, &f.name) else {
             return;
         };
         let links = self
             .names
             .entry((name.clone(), f.container_name.clone()))
             .or_default();
-        let previous = *links.bodies.entry(body).or_insert(f.anchor);
-        if previous != f.anchor {
+        let start = links.starts.insert(body.start, f.anchor);
+        let end = links.ends.insert(body.end, f.anchor);
+        for previous in [start, end].into_iter().flatten() {
             let a = links.root(previous);
             let b = links.root(f.anchor);
             if a != b {

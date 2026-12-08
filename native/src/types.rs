@@ -42,7 +42,7 @@ pub struct FunctionMetrics {
     #[serde(skip)]
     pub anchor: usize,
     #[serde(skip)]
-    pub body_anchor: Option<usize>,
+    pub body_range: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub alternate_anchors: Vec<usize>,
     #[serde(skip)]
