@@ -296,13 +296,7 @@ fn project(
         } else {
             component.baseline[i]
         };
-        let mut skipped = BTreeMap::new();
-        let cache = if search.live[i] {
-            &mut evaluated
-        } else {
-            &mut skipped
-        };
-        let path = if search.live[i] && component.index == owner {
+        let path = if component.index == owner {
             &mut *path
         } else {
             &mut ignored
@@ -312,7 +306,7 @@ fn project(
                       defs: &macros::Definitions<'_>,
                       enabled: bool|
          -> Result<Option<bool>, String> {
-            if !enabled {
+            if !enabled || !search.live[i] {
                 return Ok(Some(false));
             }
             let site = location::Site {
@@ -320,7 +314,7 @@ fn project(
                 header,
             };
             let text = env.condition_text(expr, defs, (!env.csharp).then_some(&site))?;
-            let selected = env.select(text, model, path, cache)?;
+            let selected = env.select(text, model, path, &mut evaluated)?;
             if let Some(value) = selected.filter(|_| env.csharp) {
                 conditions.push((header.range.start, value));
             }
@@ -330,7 +324,7 @@ fn project(
             return Ok(None);
         };
         if let Some(valid) = mapping.apply(header, &state, search.language == "cpp")? {
-            if env.select(valid, model, path, cache)? != Some(true) {
+            if env.select(valid, model, path, &mut evaluated)? != Some(true) {
                 return Ok(None);
             }
         }
