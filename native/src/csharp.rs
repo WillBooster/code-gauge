@@ -15,7 +15,10 @@ pub(crate) fn join_groups(
     let mut batches = vec![groups.iter().collect::<Vec<_>>()];
     while let Some(batch) = batches.pop().filter(|batch| !batch.is_empty()) {
         let previous = accepted.len();
-        accepted.extend(batch.iter().flat_map(|group| group.iter().cloned()));
+        for group in &batch {
+            accepted.extend(group.iter().cloned());
+            crate::cpp::omit_repeated_else(source.code, group, &mut accepted);
+        }
         let ranges = crate::util::included_ranges(source.code, accepted.clone());
         let candidate = parse_ranges(parser, utf16, &ranges)?;
         let next_errors = parse_errors(candidate.root_node());

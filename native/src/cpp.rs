@@ -168,7 +168,11 @@ fn record_guard(
     }
 }
 
-fn omit_repeated_else(source: &str, headers: &[Range<usize>], gaps: &mut Vec<Range<usize>>) {
+pub(crate) fn omit_repeated_else(
+    source: &str,
+    headers: &[Range<usize>],
+    gaps: &mut Vec<Range<usize>>,
+) {
     for pair in headers.windows(2).skip(1) {
         let start = pair[0].end;
         if let Some(end) = redundant_else(&source[start..pair[1].start]) {
@@ -183,7 +187,17 @@ fn redundant_else(arm: &str) -> Option<usize> {
         return None;
     }
     let (start, word) = words.next()?;
-    if word != "else" || words.next()?.1 != "{" {
+    if word != "else" {
+        return None;
+    }
+    let (_, next) = words.next()?;
+    if next == "if" {
+        for (_, token) in words.by_ref() {
+            if token == "{" {
+                break;
+            }
+        }
+    } else if next != "{" {
         return None;
     }
     let mut depth = 1;
