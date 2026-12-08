@@ -118,14 +118,7 @@ fn siblings(layout: &Structure, search: &Search, component: Component) -> Option
     }
 
     let mut tests = Vec::new();
-    for group in &layout.groups {
-        let first = group.tests[0];
-        if !search.live[first]
-            || component.owners[first] != component.index
-            || component.fixed[first].is_some()
-        {
-            continue;
-        }
+    for group in active_groups(layout, search, component) {
         group.block.as_ref()?;
         tests.extend(group.tests.iter().copied());
     }
@@ -142,14 +135,7 @@ pub(super) fn residual<'a>(
     }
     let mut complete = 0;
     let mut residual = None;
-    for group in &layout.groups {
-        let first = group.tests[0];
-        if !search.live[first]
-            || component.owners[first] != component.index
-            || component.fixed[first].is_some()
-        {
-            continue;
-        }
+    for group in active_groups(layout, search, component) {
         if group.block.is_some() {
             complete += 1;
         } else if residual.is_none() {
@@ -157,4 +143,20 @@ pub(super) fn residual<'a>(
         }
     }
     residual.filter(|_| complete > 1)
+}
+
+fn active_groups<'a, 's>(
+    layout: &'a Structure,
+    search: &'s Search,
+    component: Component<'s>,
+) -> impl Iterator<Item = &'a super::super::structure::Group> + 's
+where
+    'a: 's,
+{
+    layout.groups.iter().filter(move |group| {
+        let first = group.tests[0];
+        search.live[first]
+            && component.owners[first] == component.index
+            && component.fixed[first].is_none()
+    })
 }
