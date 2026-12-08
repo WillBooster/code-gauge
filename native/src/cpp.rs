@@ -155,7 +155,7 @@ fn record_guard(
             let split_block = optional && (group.braces > 0 || group.closes_outer_block);
             if group.else_seam || group.boolean_continuation || split_block {
                 if group.else_seam {
-                    omit_repeated_else(source, &group.headers, gaps);
+                    omit_repeated_arm_boundaries(source, &group.headers, gaps);
                 }
                 gaps.extend(group.headers.iter().cloned());
                 if let Some(parent) = open.last_mut() {
@@ -168,54 +168,64 @@ fn record_guard(
     }
 }
 
-pub(crate) fn omit_repeated_else(
+pub(crate) fn omit_repeated_arm_boundaries(
     source: &str,
     headers: &[Range<usize>],
     gaps: &mut Vec<Range<usize>>,
 ) {
-    let mut arms = headers.windows(2).map(|h| h[0].end..h[1].start);
-    let Some(_) = arms.next().and_then(|range| else_seam_gaps(&source[range])) else {
+    if headers.len() < 3 {
+        return;
+    }
+    let arms: Vec<_> = headers
+        .windows(2)
+        .map(|pair| {
+            let range = pair[0].end..pair[1].start;
+            (range.start, arm_boundary(&source[range]))
+        })
+        .collect();
+    let Some((_, first)) = arms.first() else {
         return;
     };
-    for arm in arms {
-        if let Some(prefix) = else_seam_gaps(&source[arm.clone()]) {
-            gaps.extend(
-                prefix
-                    .into_iter()
-                    .map(|r| arm.start + r.start..arm.start + r.end),
-            );
-        }
+    if first.closes == 0
+        || arms
+            .iter()
+            .any(|(_, arm)| arm.closes != first.closes || arm.opens != 0)
+    {
+        return;
+    }
+    for (offset, arm) in arms.into_iter().skip(1) {
+        gaps.extend(
+            arm.gaps
+                .into_iter()
+                .map(|gap| offset + gap.start..offset + gap.end),
+        );
     }
 }
 
-fn else_seam_gaps(arm: &str) -> Option<Vec<Range<usize>>> {
-    let mut words = Tokens::new(arm).filter(|(_, t)| !is_trivia(t)).peekable();
-    let mut prefix = Vec::new();
-    while let Some((start, token)) = words.next_if(|(_, t)| *t == "}") {
-        prefix.push(start..start + token.len());
-    }
-    let (start, word) = words.next()?;
-    if prefix.is_empty() || word != "else" {
-        return None;
-    }
-    prefix.push(start..start + word.len());
-    match words.next()?.1 {
-        "{" => {}
-        "if" => {
-            words.find(|(_, t)| *t == "{")?;
+#[derive(Default)]
+struct ArmBoundary {
+    closes: usize,
+    opens: usize,
+    gaps: Vec<Range<usize>>,
+}
+
+fn arm_boundary(arm: &str) -> ArmBoundary {
+    let mut result = ArmBoundary::default();
+    let mut outer_close = false;
+    for (start, token) in Tokens::new(arm).filter(|(_, t)| !is_trivia(t)) {
+        let unmatched = token == "}" && result.opens == 0;
+        if unmatched || (outer_close && token == "else") {
+            result.gaps.push(start..start + token.len());
         }
-        _ => return None,
-    }
-    let mut depth = 1;
-    for (start, token) in words {
+        outer_close = unmatched;
         match token {
-            "{" => depth += 1,
-            "}" if depth == 0 => prefix.push(start..start + token.len()),
-            "}" => depth -= 1,
+            "{" => result.opens += 1,
+            "}" if unmatched => result.closes += 1,
+            "}" => result.opens -= 1,
             _ => {}
         }
     }
-    (depth == 0).then_some(prefix)
+    result
 }
 
 fn is_comment(token: &str) -> bool {

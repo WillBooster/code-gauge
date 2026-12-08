@@ -17,7 +17,7 @@ pub(crate) fn join_groups(
         let previous = accepted.len();
         for group in &batch {
             accepted.extend(group.iter().cloned());
-            crate::cpp::omit_repeated_else(source.code, group, &mut accepted);
+            crate::cpp::omit_repeated_arm_boundaries(source.code, group, &mut accepted);
         }
         let ranges = crate::util::included_ranges(source.code, accepted.clone());
         let candidate = parse_ranges(parser, utf16, &ranges)?;
