@@ -22,20 +22,14 @@ pub(super) fn components(
             .filter(|i| header.range.end <= outer[*i].end);
         let starts = matches!(header.directive, Directive::If(_));
         let parent = enclosing.last().copied();
-        let owner = body.unwrap_or_else(|| {
-            if starts {
-                outer.len() + 1 + i
-            } else {
-                parent.map_or(outer.len() + 1 + i, |(_, owner)| owner)
-            }
-        });
+        let surrounding = parent.filter(|_| !starts).map(|(_, owner)| owner);
+        let owner = body.or(surrounding).unwrap_or(outer.len() + 1 + i);
         if enclosing.is_empty() && body.is_none() && starts {
             top_start = Some(header.range.end);
         }
-        if let Some((opener, parent)) = parent {
-            if fixed[opener].is_none() || !starts {
-                groups.join(owner, parent);
-            }
+        if let Some((_, parent)) = parent.filter(|(opener, _)| fixed[*opener].is_none() || !starts)
+        {
+            groups.join(owner, parent);
         }
         owners.push(owner);
         groups.link_inputs(owner, &header.directive, cpp);
@@ -43,16 +37,15 @@ pub(super) fn components(
             Directive::If(_) => enclosing.push((i, owner)),
             Directive::End => {
                 enclosing.pop();
-                if enclosing.is_empty() {
-                    if let Some(start) = top_start.take() {
-                        groups.link_fragment(
-                            code,
-                            start..header.range.start,
-                            header.range.end,
-                            owner,
-                            &outer,
-                        );
-                    }
+                if let Some(start) = top_start.filter(|_| enclosing.is_empty()) {
+                    top_start = None;
+                    groups.link_fragment(
+                        code,
+                        start..header.range.start,
+                        header.range.end,
+                        owner,
+                        &outer,
+                    );
                 }
             }
             _ => {}
@@ -209,6 +202,7 @@ impl<'a> Groups<'a> {
 }
 
 // A whole-declaration conditional can be held at one arm while its children vary independently.
+// code-gauge-allow functionCognitiveComplexity -- matching arm boundaries share a nesting stack and an eligibility check
 pub(super) fn gates(
     code: &str,
     headers: &[Header],

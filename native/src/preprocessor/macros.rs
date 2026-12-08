@@ -259,20 +259,11 @@ impl Substitution<'_, '_> {
             let mut replacement = if optional {
                 let (contents, rest) = optional_tokens(body)?;
                 body = rest;
-                let pack = self.parameters.len() - 1;
-                if self.argument(pack, false)?.is_empty() {
-                    Vec::new()
-                } else {
-                    self.replace(contents, false)?
-                }
-            } else if let Some(index) = self.parameters.iter().position(|p| p == word) {
-                self.argument(index, paste || body.first().is_some_and(|t| t == "##"))?
+                self.optional(contents)?
             } else {
-                vec![Token::new(word.clone())]
+                self.operand(word, paste || body.first().is_some_and(|t| t == "##"))?
             };
-            if replacement.is_empty()
-                && (optional || paste || body.first().is_some_and(|t| t == "##"))
-            {
+            if replacement.is_empty() {
                 replacement.push(Token::new(String::new()));
             }
             let mut replacement = replacement.into_iter();
@@ -286,6 +277,21 @@ impl Substitution<'_, '_> {
             }
         }
         Ok(result)
+    }
+
+    fn optional(&mut self, contents: &[String]) -> Result<Vec<Token>, String> {
+        if self.argument(self.parameters.len() - 1, false)?.is_empty() {
+            Ok(Vec::new())
+        } else {
+            self.replace(contents, false)
+        }
+    }
+
+    fn operand(&mut self, word: &str, raw: bool) -> Result<Vec<Token>, String> {
+        match self.parameters.iter().position(|p| p == word) {
+            Some(index) => self.argument(index, raw),
+            None => Ok(vec![Token::new(word.to_owned())]),
+        }
     }
 
     fn argument(&mut self, index: usize, raw: bool) -> Result<Vec<Token>, String> {

@@ -84,10 +84,12 @@ pub fn visit(
         )?
         .ok_or("no feasible preprocessor configuration")?;
     let models = vec![&baseline; headers.len()];
-    factor::maximize(
-        &mut search,
+    factor::Partition {
         functions,
-        &gates,
+        gates: &gates,
+    }
+    .maximize(
+        &mut search,
         &fixed,
         &models,
         &vec![true; headers.len()],
@@ -104,7 +106,6 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    // code-gauge-allow functionCognitiveComplexity -- each feasible solver assignment can stop the search or provide its next unexplored branch
     fn explore(
         &mut self,
         component: Component<'_>,

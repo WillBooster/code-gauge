@@ -450,11 +450,7 @@ pub(super) fn cpp_operator(token: &str) -> &str {
 
 fn escape_value(escaped: &str) -> Option<u64> {
     if let Some((prefix, digits)) = escaped.strip_suffix('}').and_then(|s| s.split_once('{')) {
-        if prefix == "N" {
-            return unicode_names2::character(digits).map(u64::from);
-        }
-        let radix = if prefix == "o" { 8 } else { 16 };
-        return u64::from_str_radix(digits, radix).ok();
+        return delimited_escape(prefix, digits);
     }
     Some(match escaped {
         "a" => 7,
@@ -469,4 +465,13 @@ fn escape_value(escaped: &str) -> Option<u64> {
         s if s.len() <= 3 => u64::from_str_radix(s, 8).ok()?,
         _ => return None,
     })
+}
+
+fn delimited_escape(prefix: &str, digits: &str) -> Option<u64> {
+    match prefix {
+        "N" => unicode_names2::character(digits).map(u64::from),
+        "o" => u64::from_str_radix(digits, 8).ok(),
+        "x" | "u" => u64::from_str_radix(digits, 16).ok(),
+        _ => None,
+    }
 }
