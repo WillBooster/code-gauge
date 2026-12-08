@@ -162,10 +162,14 @@ impl Search<'_> {
             }
         }
     }
+    fn projection_cost(&self) -> usize {
+        self.code.len().max(65536)
+    }
+
     fn charge_projection(&mut self) -> Result<(), String> {
         self.remaining = self
             .remaining
-            .checked_sub(self.code.len().max(65536))
+            .checked_sub(self.projection_cost())
             .ok_or(WORK_LIMIT)?;
         Ok(())
     }

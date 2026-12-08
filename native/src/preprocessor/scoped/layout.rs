@@ -42,11 +42,13 @@ pub(super) fn regions(
         }
     }
     let indices: BTreeSet<_> = owners.iter().flatten().copied().collect();
-    (indices.len() > 1 && (!has_split || economical(&owners, shared.len()))).then_some(Regions {
-        owners,
-        indices,
-        shared,
-    })
+    let available = search.remaining / search.projection_cost();
+    (indices.len() > 1 && (!has_split || table_paths(&owners, shared.len()) <= available))
+        .then_some(Regions {
+            owners,
+            indices,
+            shared,
+        })
 }
 
 fn changes_environment(header: &super::super::Header) -> bool {
@@ -67,7 +69,7 @@ fn single_scope(structure: &Structure, span: std::ops::Range<usize>) -> Option<u
         .then_some(i)
 }
 
-fn economical(owners: &[Option<usize>], shared: usize) -> bool {
+fn table_paths(owners: &[Option<usize>], shared: usize) -> usize {
     let mut counts = std::collections::BTreeMap::new();
     for &scope in owners.iter().flatten() {
         *counts.entry(scope).or_insert(0_usize) += 1;
@@ -76,8 +78,11 @@ fn economical(owners: &[Option<usize>], shared: usize) -> bool {
         .values()
         .map(|&count| combinations(count))
         .fold(0_usize, usize::saturating_add);
-    let tests = shared + counts.values().sum::<usize>();
-    paths.saturating_mul(combinations(shared)) <= tests.saturating_mul(16)
+    if shared == 0 {
+        paths
+    } else {
+        paths.saturating_add(2).saturating_mul(combinations(shared))
+    }
 }
 
 fn combinations(count: usize) -> usize {
