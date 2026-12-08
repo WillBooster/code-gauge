@@ -6,6 +6,7 @@ mod location;
 mod macros;
 mod maxima;
 mod names;
+mod scoped;
 mod search;
 mod spelling;
 mod structure;
@@ -96,6 +97,9 @@ pub fn visit(
             |_| Ok(true),
         )?
         .ok_or("no feasible preprocessor configuration")?;
+    if let Some(totals) = scoped::maximum(&structure, &layout, &mut search, &baseline, measure)? {
+        return Ok(Some(totals));
+    }
     let models = vec![&baseline; headers.len()];
     factor::Partition {
         structure: &structure,
@@ -134,7 +138,7 @@ impl Search<'_> {
         let mut env = Environment::new(self.language, &self.held)?;
         let mut paths = search::Paths::default();
         loop {
-            self.remaining=self.remaining.checked_sub(self.code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
+            self.charge_projection()?;
             let mut path = Vec::new();
             let answer = env
                 .solver
@@ -151,6 +155,7 @@ impl Search<'_> {
                         (!first).then_some(&model),
                         &mut path,
                         component,
+                        &[],
                     )? {
                         if visit(&source)? {
                             return Ok(Some((first, model)));
@@ -164,6 +169,10 @@ impl Search<'_> {
                 return Ok(None);
             }
         }
+    }
+    fn charge_projection(&mut self) -> Result<(), String> {
+        self.remaining = self.remaining.checked_sub(self.code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
+        Ok(())
     }
 }
 
@@ -313,6 +322,7 @@ fn project(
     model: Option<&Model>,
     path: &mut Vec<Bv>,
     component: Component,
+    pinned: &[Option<bool>],
 ) -> Result<Option<Projection>, String> {
     let code = search.code;
     let mut mapping = location::Mapping::default();
@@ -353,6 +363,10 @@ fn project(
          -> Result<Option<bool>, String> {
             if !enabled || !search.live[i] {
                 return Ok(Some(false));
+            }
+            if let Some(&Some(value)) = pinned.get(i) {
+                conditions.push((header.range.start, value));
+                return Ok(Some(value));
             }
             let site = location::Site {
                 cpp: search.language == "cpp",
