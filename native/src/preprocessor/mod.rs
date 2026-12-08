@@ -137,8 +137,8 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
             "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" => {
                 let value = match name {
                     "if" | "elif" => macros::tokens(argument),
-                    "ifdef" | "elifdef" => macros::tokens(&format!("defined({argument})")),
-                    _ => macros::tokens(&format!("!defined({argument})")),
+                    "ifdef" | "elifdef" => defined_tokens(argument, false)?,
+                    _ => defined_tokens(argument, true)?,
                 };
                 if name.starts_with("if") {
                     depth += 1;
@@ -156,7 +156,7 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
                 Directive::End
             }
             "define" => Directive::Define(Definition::parse(argument, language == "csharp")?),
-            "undef" => Directive::Undef(argument.into()),
+            "undef" => Directive::Undef(directive_identifier(argument)?.into()),
             "error" => Directive::Error,
             _ => continue,
         };
@@ -166,6 +166,31 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
         return Ok(None);
     }
     Ok(Some(headers))
+}
+
+fn directive_identifier(argument: &str) -> Result<&str, String> {
+    let first = crate::cpp::Tokens::new(argument)
+        .next()
+        .map(|(_, t)| t)
+        .unwrap_or("");
+    if first.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
+        Ok(first)
+    } else {
+        Err("missing preprocessor identifier".into())
+    }
+}
+
+fn defined_tokens(argument: &str, negative: bool) -> Result<Vec<String>, String> {
+    let mut tokens = vec![
+        "defined".into(),
+        "(".into(),
+        directive_identifier(argument)?.into(),
+        ")".into(),
+    ];
+    if negative {
+        tokens.insert(0, "!".into());
+    }
+    Ok(tokens)
 }
 
 // code-gauge-allow functionNcss -- conditional selection and macro definitions share the active arm in source order
