@@ -861,6 +861,22 @@ int f(int x) {
     expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
   });
 
+  it('uses the same header availability for an expanded stringified path and a literal', () => {
+    const source = `#define QUOTE_(x) #x
+#define QUOTE(x) QUOTE_(x)
+#define HEADER foo.h
+int f(int n) {
+#if __has_include(QUOTE(HEADER))
+  if (n > 0) return 1;
+#endif
+#if !__has_include("foo.h")
+  if (n < 0) return 2;
+#endif
+  return 0;
+}`;
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+  });
+
   it('keeps a C# symbol named defined consistent across methods', () => {
     const code = `class A {
       int F(int x) {

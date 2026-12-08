@@ -38,12 +38,25 @@ impl<'a> Names<'a> {
                 return Ok(representative.clone());
             }
         }
-        let mut name = format!("__code_gauge_pasted_{}", self.generated.len());
-        while known.contains(name.as_str()) {
-            name.push('_');
-        }
+        let name = representative(self.generated.len(), known, parts);
         self.generated.push((parts.to_vec(), name.clone()));
         Ok(name)
+    }
+}
+
+fn representative(index: usize, known: &BTreeSet<&str>, parts: &[Part]) -> String {
+    let mut name = format!("__code_gauge_pasted_{}", index);
+    let quoted = matches!(parts.first(),Some(Part::Text(s)) if s.starts_with('"'));
+    loop {
+        let spelling = if quoted {
+            format!("\"{name}\"")
+        } else {
+            name.clone()
+        };
+        if !known.contains(spelling.as_str()) {
+            return spelling;
+        }
+        name.push('_');
     }
 }
 
@@ -66,7 +79,7 @@ fn known_names(headers: &[Header]) -> BTreeSet<&str> {
             words
                 .iter()
                 .map(String::as_str)
-                .filter(|t| t.starts_with(|c: char| c == '_' || c.is_alphabetic())),
+                .filter(|t| t.starts_with(|c: char| c == '_' || c == '"' || c.is_alphabetic())),
         );
     }
     names

@@ -10,6 +10,7 @@ enum Expression {
     Symbol(String),
     Defined(String),
     Attribute(String),
+    Header(String),
     Multicharacter(String),
     PastedInteger(Box<Self>),
     Radix(u32, String, Box<Self>),
@@ -179,6 +180,7 @@ impl Expression {
         let arg = args.named_child(0);
         Some(match function {
             "defined" => Self::Defined(text(arg?).into()),
+            r#""header available""# => Self::Header(text(arg?).into()),
             r#""attribute support""# => Self::Attribute(text(arg?).into()),
             r#""pasted integer""# => Self::PastedInteger(Box::new(Self::read(arg?, code)?)),
             r#""decimal digits""# => {
@@ -260,6 +262,7 @@ impl Expression {
                 let arg = arg.value(env, model)?;
                 Ok(env.radix_value(*radix, key, arg))
             }
+            Self::Header(key) => Ok(Value::new(env.symbol(key, 1, model).zext(64), false)),
             Self::Attribute(key) => Ok(Value::new(env.symbol(key, 63, model).zext(64), false)),
             Self::Symbol(key) => env.identifier(key, model),
             Self::Unary(op, arg) => {

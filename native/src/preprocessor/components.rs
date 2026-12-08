@@ -98,7 +98,11 @@ impl<'a> Groups<'a> {
                 self.link(owner, &def.name);
                 let names = self.link_tokens(owner, &def.replacement, language);
                 self.expansions.entry(&def.name).or_default().extend(names);
-                if def.replacement.iter().any(|t| t == "##") {
+                if def
+                    .replacement
+                    .iter()
+                    .any(|t| matches!(t.as_str(), "##" | "%:%:"))
+                {
                     self.pasted.insert(&def.name);
                 }
             }

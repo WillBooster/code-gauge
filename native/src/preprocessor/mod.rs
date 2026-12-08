@@ -33,6 +33,7 @@ struct Header {
     line: usize,
     next_line: usize,
     token_lines: Vec<usize>,
+    token_spacing: Vec<bool>,
     range: Range<usize>,
     directive: Directive,
 }
@@ -203,7 +204,12 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
             _ => continue,
         };
         headers.push(Header::new(
-            source, range, name, language, &starts, directive,
+            source,
+            range,
+            (name, argument),
+            language,
+            &starts,
+            directive,
         ));
     }
     if !conditional || depth != 0 {
@@ -216,7 +222,7 @@ impl Header {
     fn new(
         source: &Source<'_>,
         range: Range<usize>,
-        name: &str,
+        parts: (&str, &str),
         language: &str,
         starts: &[usize],
         mut directive: Directive,
@@ -226,6 +232,12 @@ impl Header {
         }
         let line = starts.partition_point(|p| *p <= range.start);
         let next_line = starts.partition_point(|p| *p <= range.end);
+        let (name, argument) = parts;
+        let token_spacing = if matches!(name, "if" | "elif" | "line") {
+            macros::spacing(argument)
+        } else {
+            Vec::new()
+        };
         let token_lines = if language != "csharp" && matches!(name, "if" | "elif" | "line") {
             source.directive_token_lines(&range, starts, 2)
         } else {
@@ -237,6 +249,7 @@ impl Header {
             line,
             next_line,
             token_lines,
+            token_spacing,
         }
     }
 }

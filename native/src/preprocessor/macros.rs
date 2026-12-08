@@ -1,3 +1,5 @@
+mod include;
+
 use super::{
     location::Site,
     spelling::{Part, Word},
@@ -11,6 +13,7 @@ pub struct Definition {
     parameters: Option<Vec<String>>,
     variadic: bool,
     pub(super) replacement: Vec<String>,
+    spacing: Vec<bool>,
 }
 
 pub type Definitions<'a> = BTreeMap<&'a str, Option<&'a Definition>>;
@@ -58,6 +61,7 @@ impl Definition {
             variadic,
             name: name.into(),
             parameters,
+            spacing: spacing(if csharp { "1" } else { body }),
             replacement: tokens(if csharp { "1" } else { body }),
         })
     }
@@ -67,13 +71,18 @@ pub fn tokens(text: &str) -> Vec<String> {
     Tokens::new(text)
         .map(|(_, token)| token)
         .filter(|t| !t.trim().is_empty() && !t.starts_with("//") && !t.starts_with("/*"))
-        .map(|token| {
-            match token {
-                "%:%:" => "##",
-                "%:" => "#",
-                other => other,
-            }
-            .to_owned()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(super) fn spacing(text: &str) -> Vec<bool> {
+    let mut end = 0;
+    Tokens::new(text)
+        .filter(|(_, t)| !t.trim().is_empty() && !t.starts_with("//") && !t.starts_with("/*"))
+        .map(|(start, t)| {
+            let space = start > end;
+            end = start + t.len();
+            space
         })
         .collect()
 }
@@ -82,6 +91,7 @@ pub fn tokens(text: &str) -> Vec<String> {
 struct Token {
     text: String,
     hidden: BTreeSet<String>,
+    spaced: bool,
     line: usize,
     spelling: Option<Vec<Part>>,
 }
@@ -94,9 +104,9 @@ impl Token {
         self.hidden.extend(hidden.iter().cloned());
     }
 
-    fn resolve_identifier(&mut self, site: Option<&Site<'_>>) -> Result<(), String> {
+    fn resolve_spelling(&mut self, site: Option<&Site<'_>>) -> Result<(), String> {
         if let (Some(site), Some(parts)) = (site, self.spelling.as_ref()) {
-            if identifier_spelling(parts) {
+            if identifier_spelling(parts) || quoted_spelling(parts) {
                 self.text = (site.lookup)(parts)?;
             }
         }
@@ -125,6 +135,7 @@ impl Token {
         Self {
             text,
             hidden: BTreeSet::new(),
+            spaced: false,
             line: 0,
             spelling: None,
         }
@@ -133,6 +144,10 @@ impl Token {
 
 fn identifier_spelling(parts: &[Part]) -> bool {
     matches!(parts.first(),Some(Part::Text(prefix)) if prefix.starts_with(|c: char| c=='_' || c.is_alphabetic()))
+}
+
+fn quoted_spelling(parts: &[Part]) -> bool {
+    matches!(parts.first(),Some(Part::Text(prefix)) if prefix.starts_with('"'))
 }
 
 pub fn expand(
@@ -148,6 +163,7 @@ pub fn expand(
         .map(|(i, t)| {
             let mut token = Token::new(t.clone());
             if let Some(site) = site {
+                token.spaced = site.header.token_spacing.get(i).copied().unwrap_or(false);
                 token.line = site
                     .header
                     .token_lines
@@ -162,7 +178,7 @@ pub fn expand(
         .into_iter()
         .map(|t| {
             if let Some(parts) = t.spelling {
-                if !identifier_spelling(&parts) {
+                if !identifier_spelling(&parts) && !quoted_spelling(&parts) {
                     return Word::Pasted(parts);
                 }
             }
@@ -195,9 +211,13 @@ fn rescan(
         *work = work
             .checked_sub(1)
             .ok_or("preprocessor macro expansion token limit exceeded")?;
-        token.resolve_identifier(site)?;
+        token.resolve_spelling(site)?;
         if token.text == "defined" {
             expand_defined(&mut input, local, &mut output, site)?;
+            continue;
+        }
+        if let Some(query) = include::expand(&token, &mut input, local, work, depth, site)? {
+            output.push(query);
             continue;
         }
         let Some(def) = local.get(token.text.as_str()).filter(|_| {
@@ -236,30 +256,33 @@ fn rescan(
             depth,
             site,
         };
-        let mut replacement = substitution.replace(&def.replacement, def.variadic)?;
-        replacement.retain(|t| !t.text.is_empty());
+        let replacement = substitution.replace(&def.replacement, &def.spacing, def.variadic)?;
         hidden.insert(token.text);
-        if replacement.len() > *work {
-            return Err("preprocessor macro expansion token limit exceeded".into());
-        }
-        for mut token in replacement.into_iter().rev() {
-            token.at_invocation(line, &hidden);
-            input.push_front(token);
-        }
+        insert_replacement(&mut input, replacement, token.spaced, line, &hidden, *work)?;
     }
     Ok(output)
 }
 
-fn group_variadic_args(args: &mut Vec<Vec<Token>>, fixed: usize) {
-    let rest: Vec<_> = args.drain(fixed.min(args.len())..).collect();
-    let mut values = Vec::new();
-    for (i, arg) in rest.into_iter().enumerate() {
-        if i > 0 {
-            values.push(Token::new(",".into()));
-        }
-        values.extend(arg);
+fn insert_replacement(
+    input: &mut VecDeque<Token>,
+    mut replacement: Vec<Token>,
+    spaced: bool,
+    line: usize,
+    hidden: &BTreeSet<String>,
+    work: usize,
+) -> Result<(), String> {
+    replacement.retain(|t| !t.text.is_empty());
+    if let Some(first) = replacement.first_mut() {
+        first.spaced = spaced;
     }
-    args.push(values);
+    if replacement.len() > work {
+        return Err("preprocessor macro expansion token limit exceeded".into());
+    }
+    for mut token in replacement.into_iter().rev() {
+        token.at_invocation(line, hidden);
+        input.push_front(token);
+    }
+    Ok(())
 }
 
 fn arguments(
@@ -267,21 +290,19 @@ fn arguments(
     definition: &Definition,
 ) -> Result<(Vec<Vec<Token>>, Token), String> {
     let mut args = vec![Vec::new()];
+    let arity = definition.parameters.as_ref().unwrap().len();
     let mut depth = 0;
     while let Some(t) = input.pop_front() {
         match t.text.as_str() {
             "(" => depth += 1,
             ")" if depth == 0 => {
-                if definition.variadic {
-                    group_variadic_args(
-                        &mut args,
-                        definition.parameters.as_ref().unwrap().len() - 1,
-                    );
+                if definition.variadic && args.len() < arity {
+                    args.push(Vec::new());
                 }
                 return Ok((args, t));
             }
             ")" => depth -= 1,
-            "," if depth == 0 => {
+            "," if depth == 0 && (!definition.variadic || args.len() < arity) => {
                 args.push(Vec::new());
                 continue;
             }
@@ -305,7 +326,7 @@ fn expand_defined(
     let mut name = input
         .pop_front()
         .ok_or("missing identifier after defined")?;
-    name.resolve_identifier(site)?;
+    name.resolve_spelling(site)?;
     if parens && !input.pop_front().is_some_and(|t| t.text == ")") {
         return Err("unterminated defined expression".into());
     }
@@ -335,26 +356,29 @@ struct Substitution<'a, 'definitions> {
 }
 
 impl Substitution<'_, '_> {
-    fn replace(&mut self, mut body: &[String], variadic: bool) -> Result<Vec<Token>, String> {
+    fn replace(
+        &mut self,
+        mut body: &[String],
+        spaces: &[bool],
+        variadic: bool,
+    ) -> Result<Vec<Token>, String> {
         let mut result = Vec::new();
+        let len = body.len();
         let mut paste = false;
         while let Some((word, rest)) = body.split_first() {
+            let index = len - body.len();
             body = rest;
-            if word == "##" {
+            if matches!(word.as_str(), "##" | "%:%:") {
                 paste = true;
                 continue;
             }
-            let optional = word == "__VA_OPT__" && variadic;
-            let mut replacement = if optional {
-                let (contents, rest) = optional_tokens(body)?;
-                body = rest;
-                self.optional(contents)?
-            } else {
-                self.operand(word, paste || body.first().is_some_and(|t| t == "##"))?
-            };
+            let (mut replacement, skip) =
+                self.replacement(word, rest, &spaces[index + 1..], variadic, paste)?;
+            body = &rest[skip..];
             if replacement.is_empty() {
                 replacement.push(Token::new(String::new()));
             }
+            replacement[0].spaced = spaces[index];
             let mut replacement = replacement.into_iter();
             if paste {
                 paste_pair(&mut result, replacement.next())?;
@@ -368,11 +392,43 @@ impl Substitution<'_, '_> {
         Ok(result)
     }
 
-    fn optional(&mut self, contents: &[String]) -> Result<Vec<Token>, String> {
+    fn replacement(
+        &mut self,
+        word: &str,
+        rest: &[String],
+        spaces: &[bool],
+        variadic: bool,
+        paste: bool,
+    ) -> Result<(Vec<Token>, usize), String> {
+        if matches!(word, "#" | "%:") {
+            if let Some(param) = rest.first().filter(|p| self.parameters.contains(p)) {
+                return Ok((vec![stringify(&self.operand(param, true)?)], 1));
+            }
+        }
+        if word == "__VA_OPT__" && variadic {
+            let (contents, tail) = optional_tokens(rest)?;
+            return Ok((
+                self.optional(contents, &spaces[1..1 + contents.len()])?,
+                rest.len() - tail.len(),
+            ));
+        }
+        Ok((
+            self.operand(
+                word,
+                paste
+                    || rest
+                        .first()
+                        .is_some_and(|t| matches!(t.as_str(), "##" | "%:%:")),
+            )?,
+            0,
+        ))
+    }
+
+    fn optional(&mut self, contents: &[String], spaces: &[bool]) -> Result<Vec<Token>, String> {
         if self.argument(self.parameters.len() - 1, false)?.is_empty() {
             Ok(Vec::new())
         } else {
-            self.replace(contents, false)
+            self.replace(contents, spaces, false)
         }
     }
 
@@ -399,6 +455,44 @@ impl Substitution<'_, '_> {
             self.depth,
             self.site,
         )
+    }
+}
+
+fn stringify(tokens: &[Token]) -> Token {
+    let mut parts = Vec::new();
+    let mut text = String::from("\"");
+    for (i, token) in tokens.iter().enumerate() {
+        if i != 0 && token.spaced {
+            text.push(' ');
+        }
+        let escape = token.text.contains(['"', '\'']);
+        if let Some(spelling) = &token.spelling {
+            for part in spelling {
+                match part {
+                    Part::Text(s) => append_quoted(&mut text, s, escape),
+                    Part::Decimal(_) => {
+                        parts.push(Part::Text(std::mem::take(&mut text)));
+                        parts.push(part.clone());
+                    }
+                }
+            }
+        } else {
+            append_quoted(&mut text, &token.text, escape);
+        }
+    }
+    text.push('"');
+    let mut token = Token::new(text.clone());
+    parts.push(Part::Text(text));
+    token.spelling = Some(parts);
+    token
+}
+
+fn append_quoted(result: &mut String, token: &str, escape: bool) {
+    for c in token.chars() {
+        if escape && matches!(c, '\\' | '"') {
+            result.push('\\');
+        }
+        result.push(c);
     }
 }
 

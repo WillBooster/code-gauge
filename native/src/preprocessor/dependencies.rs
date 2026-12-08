@@ -140,7 +140,11 @@ fn follow_writes<'a>(
             pending.extend(reads(tokens));
         }
         if let Directive::Define(def) = &headers[i].directive {
-            if def.replacement.iter().any(|t| t == "##") {
+            if def
+                .replacement
+                .iter()
+                .any(|t| matches!(t.as_str(), "##" | "%:%:"))
+            {
                 return false;
             }
             pending.extend(reads(&def.replacement));
@@ -198,5 +202,5 @@ fn may_affect_validity(tokens: &[String], invalid: &BTreeSet<&str>) -> bool {
 }
 
 fn fallible_operator(token: &str) -> bool {
-    matches!(token, "/" | "%" | "<<" | ">>" | "##")
+    matches!(token, "/" | "%" | "<<" | ">>" | "##" | "%:%:")
 }
