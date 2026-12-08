@@ -75,6 +75,7 @@ pub fn visit(
         language,
         headers: &headers,
         live: dependencies::required(&headers, &structure),
+        held: Default::default(),
         remaining: 256 * 1024 * 1024,
     };
     let fixed = vec![None; headers.len()];
@@ -120,6 +121,7 @@ struct Search<'a> {
     headers: &'a [Header],
     live: Vec<bool>,
     remaining: usize,
+    held: BTreeMap<String, bool>,
 }
 
 impl Search<'_> {
@@ -129,7 +131,7 @@ impl Search<'_> {
         mut first: bool,
         mut visit: impl FnMut(&Projection) -> Result<bool, String>,
     ) -> Result<Option<(bool, Model)>, String> {
-        let mut env = Environment::new(self.language)?;
+        let mut env = Environment::new(self.language, &self.held)?;
         let mut paths = search::Paths::default();
         loop {
             self.remaining=self.remaining.checked_sub(self.code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;

@@ -8,8 +8,9 @@ pub(super) fn components(
     fixed: &[Option<bool>],
     language: &str,
     live: &[bool],
+    held: &BTreeMap<String, bool>,
 ) -> Vec<usize> {
-    let mut groups = Groups::new(outer.len() + headers.len() + 1, headers);
+    let mut groups = Groups::new(outer.len() + headers.len() + 1, headers, held);
     let mut owners = Vec::with_capacity(headers.len());
     let mut enclosing: Vec<(usize, usize)> = Vec::new();
     for (i, header) in headers.iter().enumerate() {
@@ -48,6 +49,7 @@ pub(super) fn components(
 
 struct Groups<'a> {
     parents: Vec<usize>,
+    held: std::collections::BTreeSet<String>,
     symbols: BTreeMap<&'a str, usize>,
     probes: BTreeMap<&'a str, BTreeMap<&'a [String], usize>>,
     pasted: std::collections::BTreeSet<&'a str>,
@@ -57,9 +59,10 @@ struct Groups<'a> {
 }
 
 impl<'a> Groups<'a> {
-    fn new(count: usize, headers: &'a [Header]) -> Self {
+    fn new(count: usize, headers: &'a [Header], held: &BTreeMap<String, bool>) -> Self {
         Self {
             parents: (0..count).collect(),
+            held: held.keys().cloned().collect(),
             symbols: BTreeMap::new(),
             probes: BTreeMap::new(),
             pasted: Default::default(),
@@ -201,6 +204,9 @@ impl<'a> Groups<'a> {
     }
 
     fn is_input(&self, token: &str, language: &str, defined_operand: bool) -> bool {
+        if self.held.contains(token) && (defined_operand || language == "csharp") {
+            return false;
+        }
         if token == "defined" || !token.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
             return false;
         }

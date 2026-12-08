@@ -30,14 +30,17 @@ pub(super) struct Environment {
 }
 
 impl Environment {
-    pub(super) fn new(language: &str) -> Result<Self, String> {
+    pub(super) fn new(language: &str, held: &BTreeMap<String, bool>) -> Result<Self, String> {
         let mut parser = Parser::new();
         parser
             .set_language(&tree_sitter_c::LANGUAGE.into())
             .map_err(|e| e.to_string())?;
         Ok(Self {
             solver: Solver::new().with_max_clauses(500_000),
-            inputs: BTreeMap::new(),
+            inputs: held
+                .iter()
+                .map(|(name, v)| (format!("defined {name}"), Bv::val(u64::from(*v), 1)))
+                .collect(),
             digits: BTreeMap::new(),
             csharp: language == "csharp",
             cpp: language == "cpp",
@@ -104,6 +107,9 @@ impl Environment {
     }
 
     fn symbol(&mut self, name: &str, width: u32, model: Option<&Model>) -> Bv {
+        if let Some(value) = self.inputs.get(name).and_then(Bv::as_const) {
+            return Bv::val(value, width);
+        }
         if let Some(model) = model {
             return Bv::val(model.get(name).unwrap_or(0), width);
         }

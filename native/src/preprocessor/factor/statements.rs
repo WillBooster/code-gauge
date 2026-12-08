@@ -18,6 +18,7 @@ pub(super) fn maximum(
         component.fixed,
         search.language,
         &search.live,
+        &search.held,
     );
     for (owner, &original) in owners.iter_mut().zip(component.owners) {
         if original != component.index {

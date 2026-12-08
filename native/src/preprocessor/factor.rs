@@ -1,3 +1,4 @@
+mod shared;
 mod statements;
 use super::{components, Component, Search};
 use smtlite::Model;
@@ -41,6 +42,7 @@ impl Partition<'_> {
                 fixed,
                 search.language,
                 &search.live,
+                &search.held,
             )
         } else {
             vec![0; search.headers.len()]
@@ -92,6 +94,17 @@ impl Partition<'_> {
         {
             return Ok(total);
         }
+        if let Some(symbol) = shared::separator(self.structure, search, component) {
+            for value in [false, true] {
+                search.held.insert(symbol.clone(), value);
+                best = best.max(
+                    self.conditioned(search, component, measure)?
+                        .unwrap_or_default(),
+                );
+            }
+            search.held.remove(&symbol);
+            return Ok(best);
+        }
         let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
         let gate = can_partition
             .then(|| self.gate(search, component))
@@ -103,11 +116,6 @@ impl Partition<'_> {
             })?;
             return Ok(best);
         };
-        let members: Vec<_> = component
-            .owners
-            .iter()
-            .map(|&o| o == component.index)
-            .collect();
         for arm in 0..=tests.len() {
             let mut choices = component.fixed.to_vec();
             for (j, &test) in tests.iter().enumerate() {
@@ -117,25 +125,40 @@ impl Partition<'_> {
                 fixed: &choices,
                 ..component
             };
-            let Some((unchanged, assignment)) = search.explore(alternative, true, |_| Ok(true))?
-            else {
-                continue;
-            };
-            let selected: Vec<_> = component
-                .baseline
-                .iter()
-                .zip(&members)
-                .map(|(&previous, &inside)| {
-                    if inside && !unchanged {
-                        &assignment
-                    } else {
-                        previous
-                    }
-                })
-                .collect();
-            best = best.max(self.maximize(search, &choices, &selected, &members, measure)?);
+            if let Some(score) = self.conditioned(search, alternative, measure)? {
+                best = best.max(score);
+            }
         }
         Ok(best)
+    }
+    fn conditioned(
+        &self,
+        search: &mut Search,
+        component: Component,
+        measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
+    ) -> Result<Option<Totals>, String> {
+        let Some((unchanged, assignment)) = search.explore(component, true, |_| Ok(true))? else {
+            return Ok(None);
+        };
+        let members: Vec<_> = component
+            .owners
+            .iter()
+            .map(|&o| o == component.index)
+            .collect();
+        let selected: Vec<_> = component
+            .baseline
+            .iter()
+            .zip(&members)
+            .map(|(&old, &inside)| {
+                if inside && !unchanged {
+                    &assignment
+                } else {
+                    old
+                }
+            })
+            .collect();
+        self.maximize(search, component.fixed, &selected, &members, measure)
+            .map(Some)
     }
     fn gate(&self, search: &Search<'_>, component: Component<'_>) -> Option<&[usize]> {
         for &id in &self.structure.gates {
@@ -161,6 +184,7 @@ impl Partition<'_> {
                 &fixed,
                 search.language,
                 &search.live,
+                &search.held,
             );
             let mut children = (opener + 1..group.end)
                 .filter(|&i| {
