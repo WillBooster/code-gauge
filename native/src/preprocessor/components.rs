@@ -7,11 +7,16 @@ pub(super) fn components(
     outer: &[Range<usize>],
     fixed: &[Option<bool>],
     cpp: bool,
+    live: &[bool],
 ) -> Vec<usize> {
     let mut groups = Groups::new(outer.len() + headers.len() + 1, headers);
     let mut owners = Vec::with_capacity(headers.len());
     let mut enclosing: Vec<(usize, usize)> = Vec::new();
     for (i, header) in headers.iter().enumerate() {
+        if !live[i] {
+            owners.push(outer.len());
+            continue;
+        }
         let body = outer
             .partition_point(|b| b.start < header.range.start)
             .checked_sub(1)
@@ -33,16 +38,7 @@ pub(super) fn components(
             Directive::End => {
                 let (opener, group) = enclosing.pop().unwrap();
                 let span = headers[opener].range.start..header.range.end;
-                let first = outer.partition_point(|scope| scope.end <= span.start);
-                for (offset, scope) in outer[first..]
-                    .iter()
-                    .enumerate()
-                    .take_while(|(_, scope)| scope.start < span.end)
-                {
-                    if scope.start < span.start || scope.end > span.end {
-                        groups.join(group, first + offset);
-                    }
-                }
+                groups.join_crossing(group, outer, span);
             }
             _ => {}
         }
@@ -78,6 +74,19 @@ impl<'a> Groups<'a> {
         }
     }
 
+    fn join_crossing(&mut self, group: usize, outer: &[Range<usize>], span: Range<usize>) {
+        let first = outer.partition_point(|scope| scope.end <= span.start);
+        for (offset, scope) in outer[first..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, scope)| scope.start < span.end)
+        {
+            if scope.start < span.start || scope.end > span.end {
+                self.join(group, first + offset);
+            }
+        }
+    }
+
     fn link_inputs(&mut self, owner: usize, directive: &'a Directive, cpp: bool) {
         match directive {
             Directive::If(tokens) | Directive::Elif(tokens) => {
@@ -99,10 +108,7 @@ impl<'a> Groups<'a> {
     fn link_tokens(&mut self, owner: usize, tokens: &'a [String], cpp: bool) -> Vec<&'a str> {
         let mut names = Vec::new();
         for (i, token) in tokens.iter().enumerate() {
-            let before = &tokens[..i];
-            let defined_operand = before.last().is_some_and(|t| t == "defined")
-                || (before.last().is_some_and(|t| t == "(")
-                    && before.iter().rev().nth(1).is_some_and(|t| t == "defined"));
+            let defined_operand = super::dependencies::defined_operand(tokens, i);
             let literal = matches!(token.as_str(), "true" | "false")
                 || cpp && super::condition::cpp_operator(token) != token;
             if token.starts_with(|c: char| c == '_' || c.is_alphabetic())

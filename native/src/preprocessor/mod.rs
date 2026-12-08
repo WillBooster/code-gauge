@@ -1,5 +1,6 @@
 mod components;
 mod condition;
+mod dependencies;
 mod factor;
 mod macros;
 mod maxima;
@@ -58,14 +59,15 @@ pub fn visit(
     let Some(headers) = headers(source, language)? else {
         return Ok(None);
     };
+    let layout = source.declaration_layout(language == "csharp");
+    let structure = structure::Structure::read(&layout, &headers, language)?;
     let mut search = Search {
         code,
         language,
         headers: &headers,
+        live: dependencies::required(&headers, &structure),
         remaining: 256 * 1024 * 1024,
     };
-    let layout = source.declaration_layout(language == "csharp");
-    let structure = structure::Structure::read(&layout, &headers, language)?;
     let fixed = vec![None; headers.len()];
     let all = vec![0; headers.len()];
     let Solution::Sat(empty) = smtlite::Solver::new().check() else {
@@ -107,6 +109,7 @@ struct Search<'a> {
     code: &'a str,
     language: &'a str,
     headers: &'a [Header],
+    live: Vec<bool>,
     remaining: usize,
 }
 
@@ -132,8 +135,7 @@ impl Search<'_> {
                 ),
                 Solution::Sat(model) => {
                     if let Some(source) = project(
-                        self.code,
-                        self.headers,
+                        self,
                         &mut env,
                         (!first).then_some(&model),
                         &mut path,
@@ -226,95 +228,127 @@ fn defined_tokens(argument: &str, negative: bool) -> Result<Vec<String>, String>
 // code-gauge-allow functionNcss -- conditional selection and macro definitions share the active arm in source order
 // code-gauge-allow functionCognitiveComplexity -- conditional selection and macro definitions share the active arm in source order
 fn project(
-    code: &str,
-    headers: &[Header],
+    search: &Search<'_>,
     env: &mut Environment,
     model: Option<&Model>,
     path: &mut Vec<Bv>,
     component: Component,
 ) -> Result<Option<Projection>, String> {
+    let code = search.code;
     let mut conditions = Vec::new();
     let mut result = String::with_capacity(code.len());
-    let mut active = true;
-    let mut stack: Vec<Arm> = Vec::new();
-    let mut definitions = BTreeMap::new();
+    let mut state = Active {
+        active: true,
+        stack: Vec::new(),
+        definitions: BTreeMap::new(),
+    };
     let mut end = 0;
     let mut evaluated = BTreeMap::new();
-    for (i, (header, &owner)) in headers.iter().zip(component.owners).enumerate() {
+    for (i, (header, &owner)) in search.headers.iter().zip(component.owners).enumerate() {
         let mut ignored = Vec::new();
-        let (model, path) = if component.index == owner {
-            (model.unwrap_or(component.baseline[i]), &mut *path)
+        let model = if component.index == owner {
+            model.unwrap_or(component.baseline[i])
         } else {
-            (component.baseline[i], &mut ignored)
+            component.baseline[i]
         };
-        append(&mut result, &code[end..header.range.start], active);
-        let mut keep = false;
-        match &header.directive {
-            Directive::If(expr) => {
-                let selected = if active {
-                    let Some(value) =
-                        env.select(expr, &definitions, model, path, &mut evaluated)?
-                    else {
-                        return Ok(None);
-                    };
-                    value
-                } else {
-                    false
-                };
-                if active && env.csharp {
-                    conditions.push((header.range.start, selected));
-                }
-                stack.push(Arm {
-                    parent: active,
-                    taken: selected,
-                });
-                active = selected;
+        let mut skipped = BTreeMap::new();
+        let cache = if search.live[i] {
+            &mut evaluated
+        } else {
+            &mut skipped
+        };
+        let path = if search.live[i] && component.index == owner {
+            &mut *path
+        } else {
+            &mut ignored
+        };
+        append(&mut result, &code[end..header.range.start], state.active);
+        let select = |expr: &[String],
+                      defs: &macros::Definitions<'_>,
+                      enabled: bool|
+         -> Result<Option<bool>, String> {
+            if !enabled {
+                return Ok(Some(false));
             }
-            Directive::Elif(expr) => {
-                let group = stack.last_mut().unwrap();
-                active = if group.parent && !group.taken {
-                    let Some(value) =
-                        env.select(expr, &definitions, model, path, &mut evaluated)?
-                    else {
-                        return Ok(None);
-                    };
-                    value
-                } else {
-                    false
-                };
-                if group.parent && !group.taken && env.csharp {
-                    conditions.push((header.range.start, active));
-                }
-                group.taken |= active;
+            let selected = env.select(expr, defs, model, path, cache)?;
+            if let Some(value) = selected.filter(|_| env.csharp) {
+                conditions.push((header.range.start, value));
             }
-            Directive::Else => {
-                let group = stack.last_mut().unwrap();
-                active = group.parent && !group.taken;
-                group.taken = true;
-            }
-            Directive::End => active = stack.pop().unwrap().parent,
-            Directive::Define(definition) if active => {
-                definitions.insert(definition.name.as_str(), Some(definition));
-                keep = true;
-            }
-            Directive::Undef(key) if active => {
-                definitions.insert(key.as_str(), None);
-                keep = true;
-            }
-            Directive::Error if active => return Ok(None),
-            _ => {}
-        }
-        if component.fixed[i].is_some_and(|expected| expected != active) {
+            Ok(selected)
+        };
+        let Some(keep) = state.apply(&header.directive, select)? else {
+            return Ok(None);
+        };
+        if component.fixed[i].is_some_and(|expected| expected != state.active) {
             return Ok(None);
         }
         append(&mut result, &code[header.range.clone()], keep);
         end = header.range.end;
     }
-    append(&mut result, &code[end..], active);
+    append(&mut result, &code[end..], state.active);
     Ok(Some(Projection {
         text: result,
         conditions,
     }))
+}
+
+struct Active<'a> {
+    active: bool,
+    stack: Vec<Arm>,
+    definitions: macros::Definitions<'a>,
+}
+
+impl<'a> Active<'a> {
+    fn apply(
+        &mut self,
+        directive: &'a Directive,
+        mut select: impl FnMut(
+            &[String],
+            &macros::Definitions<'a>,
+            bool,
+        ) -> Result<Option<bool>, String>,
+    ) -> Result<Option<bool>, String> {
+        let mut keep = false;
+        match directive {
+            Directive::If(expr) => {
+                let Some(selected) = select(expr, &self.definitions, self.active)? else {
+                    return Ok(None);
+                };
+                self.stack.push(Arm {
+                    parent: self.active,
+                    taken: selected,
+                });
+                self.active = selected;
+            }
+            Directive::Elif(expr) => {
+                let group = self.stack.last_mut().unwrap();
+                let Some(selected) = select(expr, &self.definitions, group.parent && !group.taken)?
+                else {
+                    return Ok(None);
+                };
+                self.active = selected;
+                group.taken |= self.active;
+            }
+            Directive::Else => {
+                let group = self.stack.last_mut().unwrap();
+                self.active = group.parent && !group.taken;
+                group.taken = true;
+            }
+            Directive::End => self.active = self.stack.pop().unwrap().parent,
+            Directive::Define(definition) if self.active => {
+                self.definitions
+                    .insert(definition.name.as_str(), Some(definition));
+                keep = true;
+            }
+            Directive::Undef(key) if self.active => {
+                self.definitions.insert(key.as_str(), None);
+                keep = true;
+            }
+            Directive::Error if self.active => return Ok(None),
+            _ => {}
+        }
+        Ok(Some(keep))
+    }
 }
 
 fn append(result: &mut String, code: &str, active: bool) {

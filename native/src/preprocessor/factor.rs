@@ -39,6 +39,7 @@ impl Partition<'_> {
                 &self.structure.scopes,
                 fixed,
                 search.language == "cpp",
+                &search.live,
             )
         } else {
             vec![0; search.headers.len()]
@@ -135,7 +136,10 @@ impl Partition<'_> {
         for &id in &self.structure.gates {
             let group = &self.structure.groups[id];
             let opener = group.tests[0];
-            if component.owners[opener] != component.index || component.fixed[opener].is_some() {
+            if !search.live[opener]
+                || component.owners[opener] != component.index
+                || component.fixed[opener].is_some()
+            {
                 continue;
             }
             let ancestors = self.unfixed_ancestors(id, component);
@@ -151,10 +155,12 @@ impl Partition<'_> {
                 &self.structure.scopes,
                 &fixed,
                 search.language == "cpp",
+                &search.live,
             );
             let mut children = (opener + 1..group.end)
                 .filter(|&i| {
-                    component.owners[i] == component.index
+                    search.live[i]
+                        && component.owners[i] == component.index
                         && matches!(search.headers[i].directive, super::Directive::If(_))
                         && component.fixed[i].is_none()
                 })
