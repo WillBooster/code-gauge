@@ -328,7 +328,8 @@ pub fn collect_cross_file_data(
     language: &LanguageDefinition,
     min_tokens: usize,
 ) -> Result<CrossFileFileData, String> {
-    let (tree, source) = parse_source(code, language)?;
+    let code = normalize_line_endings(code, language.name);
+    let (tree, source) = parse_source(&code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
     let (_, code_line_numbers) = visit_nodes_and_classify_lines(&source, root, |_| {});
@@ -373,7 +374,8 @@ pub fn collect_function_token_sequences(
     code: &str,
     language: &LanguageDefinition,
 ) -> Result<Vec<Vec<i32>>, String> {
-    let (tree, source) = parse_source(code, language)?;
+    let code = normalize_line_endings(code, language.name);
+    let (tree, source) = parse_source(&code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
     let sets = LanguageSets::of(language);
