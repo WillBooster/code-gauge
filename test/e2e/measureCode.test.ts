@@ -753,6 +753,16 @@ describe('measureCode: grammar-specific token handling', () => {
     expect(metrics.cyclomaticComplexity).toBe(3);
   });
 
+  it('counts a single C# top-level body when independent guards enable multiple statements', () => {
+    const code = `#if FIRST
+if (a) Print(a);
+#endif
+#if SECOND
+if (b) Print(b);
+#endif`;
+    expect(measureCode(code, { language: 'csharp' }).cyclomaticComplexity).toBe(3);
+  });
+
   it.each(['c', 'cpp'])('measures alternative signatures with their shared body in %s', (language) => {
     const source = `#ifndef API_H
 #define API_H

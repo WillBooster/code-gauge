@@ -3,11 +3,21 @@ use smtlite::Model;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Totals(pub u64, pub u64);
+pub(crate) struct Totals {
+    pub decisions: u64,
+    pub script_statements: i64,
+    pub cognitive: u64,
+}
 
 impl Totals {
     fn max(self, other: Self) -> Self {
-        Self(self.0.max(other.0), self.1.max(other.1))
+        let (decisions, script_statements) = (self.decisions, self.script_statements)
+            .max((other.decisions, other.script_statements));
+        Self {
+            decisions,
+            script_statements,
+            cognitive: self.cognitive.max(other.cognitive),
+        }
     }
 }
 
@@ -47,7 +57,7 @@ impl Partition<'_> {
                 Ok(true)
             })?
             .ok_or("infeasible preprocessor baseline")?;
-        let mut gains = Totals::default();
+        let mut total = base;
         let indices: std::collections::BTreeSet<_> = owners
             .iter()
             .zip(focus)
@@ -63,10 +73,11 @@ impl Partition<'_> {
                 fixed,
             };
             let best = self.component_maximum(search, component, base, measure)?;
-            gains.0 += best.0 - base.0;
-            gains.1 += best.1 - base.1;
+            total.decisions += best.decisions - base.decisions;
+            total.script_statements += best.script_statements - base.script_statements;
+            total.cognitive += best.cognitive - base.cognitive;
         }
-        Ok(Totals(base.0 + gains.0, base.1 + gains.1))
+        Ok(total)
     }
 
     fn component_maximum(

@@ -22,12 +22,16 @@ pub(crate) fn apply(
         for function in configured.functions {
             record(&mut functions, function);
         }
-        Ok(super::factor::Totals(
-            configured.cyclomatic_complexity,
-            configured.cognitive_complexity,
-        ))
+        Ok(super::factor::Totals {
+            decisions: configured.cyclomatic_complexity
+                - u64::from(configured.global_statements > 0),
+            script_statements: configured.global_statements as i64,
+            cognitive: configured.cognitive_complexity,
+        })
     })?;
-    if let Some(super::factor::Totals(cyclomatic, cognitive)) = maximum {
+    if let Some(maximum) = maximum {
+        let cyclomatic = maximum.decisions + u64::from(maximum.script_statements > 0);
+        let cognitive = maximum.cognitive;
         merge_functions(physical_functions, functions);
         return Ok(Some((cyclomatic, cognitive, nesting)));
     }

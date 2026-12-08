@@ -127,6 +127,7 @@ fn measure_source<'a>(
 pub(crate) type PhysicalFunctions<'a> = FxHashMap<(usize, Option<String>), &'a FunctionMetrics>;
 
 pub(crate) struct Configuration {
+    pub global_statements: usize,
     pub functions: Vec<FunctionMetrics>,
     pub cyclomatic_complexity: u64,
     pub cognitive_complexity: u64,
@@ -182,9 +183,9 @@ fn measure_functions<'t>(
     include_tokens: bool,
 ) -> (Configuration, Option<HalsteadCounts>) {
     let sets = LanguageSets::of(language);
-    let initializer_block_count = count_initializer_blocks(&candidates);
     let functions: Vec<Node<'_>> = candidates
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|node| {
             sets.function_nodes.contains(*node)
                 && !is_lambda_body_block(*node)
@@ -279,15 +280,17 @@ fn measure_functions<'t>(
         })
         .collect();
 
+    let global_statements = module_statements(root, language);
     let cyclomatic_complexity = function_metrics
         .iter()
         .map(|function| function.cyclomatic_complexity)
         .sum::<u64>()
         + body_metrics.top_level_decisions
-        + u64::from(language.executes_top_level || has_top_level_statements(root, language))
-        + initializer_block_count;
+        + u64::from(global_statements > 0)
+        + count_initializer_blocks(&candidates);
     (
         Configuration {
+            global_statements,
             functions: function_metrics,
             cyclomatic_complexity,
             cognitive_complexity: body_metrics.cognitive_complexity,
@@ -327,7 +330,7 @@ fn count_initializer_blocks(candidates: &[Node<'_>]) -> u64 {
 
 /// Whether a C# or Kotlin file runs top-level code: C# top-level statements, or a Kotlin script's
 /// statements beside its declarations.
-fn has_top_level_statements(root: Node<'_>, language: &LanguageDefinition) -> bool {
+fn module_statements(root: Node<'_>, language: &LanguageDefinition) -> usize {
     const KOTLIN_DECLARATIONS: &[&str] = &[
         "package_header",
         "import",
@@ -339,21 +342,18 @@ fn has_top_level_statements(root: Node<'_>, language: &LanguageDefinition) -> bo
         "shebang",
         "file_annotation",
     ];
-    let children = named_children(root);
     match language.name {
-        "csharp" => children
-            .into_iter()
-            .any(|node| node.kind_name() == "global_statement"),
-        // Error recovery leaves residue at the top level, so a file with parse errors is never taken
-        // for a script.
-        "kotlin" => {
-            !root.has_error()
-                && children.iter().any(|child| {
-                    !KOTLIN_DECLARATIONS.contains(&child.kind_name())
-                        && !crate::ncss::COMMENT_NODE_TYPES.contains(&child.kind_name())
-                })
-        }
-        _ => false,
+        "csharp" => named_children(root)
+            .iter()
+            .filter(|n| n.kind_name() == "global_statement")
+            .count(),
+        "kotlin" if !root.has_error() => usize::from(
+            named_children(root).iter().any(|child| {
+                !KOTLIN_DECLARATIONS.contains(&child.kind_name())
+                    && !crate::ncss::COMMENT_NODE_TYPES.contains(&child.kind_name())
+            }) || language.executes_top_level,
+        ),
+        _ => usize::from(language.executes_top_level),
     }
 }
 
