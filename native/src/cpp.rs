@@ -174,11 +174,11 @@ pub(crate) fn omit_repeated_else(
     gaps: &mut Vec<Range<usize>>,
 ) {
     let mut arms = headers.windows(2).map(|h| h[0].end..h[1].start);
-    let Some(first) = arms.next().and_then(|range| else_prefix(&source[range])) else {
+    let Some(_) = arms.next().and_then(|range| else_seam_gaps(&source[range])) else {
         return;
     };
     for arm in arms {
-        if let Some(prefix) = else_prefix(&source[arm.clone()]).filter(|p| p.len() == first.len()) {
+        if let Some(prefix) = else_seam_gaps(&source[arm.clone()]) {
             gaps.extend(
                 prefix
                     .into_iter()
@@ -188,7 +188,7 @@ pub(crate) fn omit_repeated_else(
     }
 }
 
-fn else_prefix(arm: &str) -> Option<Vec<Range<usize>>> {
+fn else_seam_gaps(arm: &str) -> Option<Vec<Range<usize>>> {
     let mut words = Tokens::new(arm).filter(|(_, t)| !is_trivia(t)).peekable();
     let mut prefix = Vec::new();
     while let Some((start, token)) = words.next_if(|(_, t)| *t == "}") {
@@ -207,14 +207,12 @@ fn else_prefix(arm: &str) -> Option<Vec<Range<usize>>> {
         _ => return None,
     }
     let mut depth = 1;
-    for (_, t) in words {
-        match t {
+    for (start, token) in words {
+        match token {
             "{" => depth += 1,
+            "}" if depth == 0 => prefix.push(start..start + token.len()),
             "}" => depth -= 1,
             _ => {}
-        }
-        if depth < 0 {
-            return None;
         }
     }
     (depth == 0).then_some(prefix)
