@@ -9,6 +9,7 @@ mod names;
 mod search;
 mod spelling;
 mod structure;
+mod tokens;
 use crate::util::Source;
 use condition::Environment;
 use macros::Definition;
@@ -343,7 +344,7 @@ fn project(
                 header,
                 lookup: &lookup,
             };
-            let text = condition::condition_text(
+            let text = tokens::condition_text(
                 expr,
                 defs,
                 search.language == "cpp",

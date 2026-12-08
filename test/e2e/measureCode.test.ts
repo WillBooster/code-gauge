@@ -847,6 +847,20 @@ int check(int x) {
     expect(measureCode(source.replace(`1${suffix}`, `1u${suffix}`), { language }).cyclomaticComplexity).toBe(1);
   });
 
+  it('uses one configuration value for repeated scoped C++ attribute queries', () => {
+    const source = `#define ATTR gnu::always_inline
+int f(int x) {
+#if __has_cpp_attribute(ATTR)
+  if (x > 0) return 1;
+#endif
+#if !__has_cpp_attribute(gnu :: always_inline)
+  if (x < 0) return 2;
+#endif
+  return 0;
+}`;
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+  });
+
   it('keeps a C# symbol named defined consistent across methods', () => {
     const code = `class A {
       int F(int x) {

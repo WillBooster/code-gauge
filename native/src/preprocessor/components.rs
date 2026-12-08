@@ -141,7 +141,7 @@ impl<'a> Groups<'a> {
             return false;
         }
         let literal = language != "c" && matches!(token, "true" | "false")
-            || language == "cpp" && super::condition::cpp_operator(token) != token;
+            || language == "cpp" && super::tokens::cpp_operator(token) != token;
         defined_operand || !literal
     }
 
