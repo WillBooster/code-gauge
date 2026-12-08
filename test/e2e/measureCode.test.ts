@@ -827,6 +827,8 @@ int check(int x) {
     }`;
     expect(measureCode(code, { language: 'c' }).cyclomaticComplexity).toBe(1);
     expect(measureCode(code.replace('2100', '1100'), { language: 'c' }).cyclomaticComplexity).toBe(2);
+    const hex = code.replace('__LINE__ == 100 && JOIN(1, __LINE__) == 2100', 'JOIN(0x, __LINE__) == 0x123');
+    expect(measureCode(hex, { language: 'c' }).cyclomaticComplexity).toBe(2);
   });
 
   it('keeps macro-expanded conditions consistent inside a guarded C++ header', () => {

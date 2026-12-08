@@ -88,38 +88,5 @@ fn converted(line: &str, radix: u32) -> String {
     if radix == 10 {
         return line.to_owned();
     }
-    let mut value = Vec::new();
-    let mut valid = Vec::new();
-    for pos in 0..10 {
-        let place = u64::from(radix).pow(pos);
-        let high = decimal_quotient(line, pos + 1);
-        let low = decimal_quotient(line, pos);
-        let digit = format!("(({low}) - 10 * ({high}))");
-        value.push(format!("({digit} * {place})"));
-        if radix < 10 {
-            valid.push(format!("({digit} < {radix})"));
-        }
-    }
-    let result = format!("({})", value.join(" + "));
-    if valid.is_empty() {
-        result
-    } else {
-        format!("(({}) ? {result} : (1 / 0))", valid.join(" && "))
-    }
-}
-
-fn decimal_quotient(line: &str, power: u32) -> String {
-    let n = format!("(({line}) & 4294967295)");
-    if power == 0 {
-        return n;
-    }
-    if power == 10 {
-        return "0".into();
-    }
-    // After removing the factor 2^power the dividend fits in 32-power bits.
-    // Rounding this reciprocal up adds less than 1/divisor before truncation.
-    let divisor = 5u64.pow(power);
-    let shift = 32 - power + divisor.next_power_of_two().ilog2();
-    let multiplier = (1u64 << shift).div_ceil(divisor);
-    format!("((({n} >> {power}) * {multiplier}) >> {shift})")
+    format!("{radix}[{line}]")
 }

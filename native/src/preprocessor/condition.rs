@@ -10,6 +10,7 @@ enum Expression {
     Symbol(String),
     Defined(String),
     Multicharacter(String),
+    Radix(u32, String, Box<Self>),
     Unary(String, Box<Self>),
     Binary(String, Box<Self>, Box<Self>),
 }
@@ -17,6 +18,7 @@ enum Expression {
 pub(super) struct Environment {
     pub(super) solver: Solver,
     inputs: BTreeMap<String, Bv>,
+    digits: BTreeMap<String, Vec<Bv>>,
     pub(super) csharp: bool,
     cpp: bool,
     parser: Parser,
@@ -32,6 +34,7 @@ impl Environment {
         Ok(Self {
             solver: Solver::new().with_max_clauses(500_000),
             inputs: BTreeMap::new(),
+            digits: BTreeMap::new(),
             csharp: language == "csharp",
             cpp: language == "cpp",
             parser,
@@ -60,6 +63,40 @@ impl Environment {
             unsigned: defined.and(&self.symbol(&format!("unsigned {name}"), 1, model)),
             valid: Bv::val(1, 1),
         })
+    }
+
+    fn radix_value(&mut self, radix: u32, key: &str, line: Value) -> Value {
+        let digits = if let Some(number) = line.bits.as_const() {
+            (0..10)
+                .map(|i| Bv::val(number / 10u64.pow(i) % 10, 4))
+                .collect()
+        } else if let Some(digits) = self.digits.get(key) {
+            digits.clone()
+        } else {
+            let mut sum = Bv::val(0, 64);
+            let mut digits = Vec::new();
+            for i in 0..10 {
+                let digit = self.solver.var(&format!("decimal {i} {key}"), 4);
+                self.solver.assert(digit.ult(&Bv::val(10, 4)));
+                sum = sum.add(&digit.zext(64).mul(&Bv::val(10u64.pow(i), 64)));
+                digits.push(digit);
+            }
+            self.solver
+                .assert(sum.eq(&line.bits.extract(31, 0).zext(64)));
+            self.digits.insert(key.into(), digits.clone());
+            digits
+        };
+        let mut result = Value::new(Bv::val(0, 64), false);
+        result.valid = line.valid;
+        for (i, digit) in digits.iter().enumerate() {
+            if radix < 10 {
+                result.valid = result.valid.and(&digit.ult(&Bv::val(u64::from(radix), 4)));
+            }
+            result.bits = result
+                .bits
+                .add(&digit.zext(64).shl(i as u32 * radix.ilog2()));
+        }
+        result
     }
 
     fn symbol(&mut self, name: &str, width: u32, model: Option<&Model>) -> Bv {
@@ -123,6 +160,17 @@ impl Expression {
                 child("left")?,
                 child("right")?,
             ),
+            "subscript_expression" => {
+                let radix = text(node.child_by_field_name("argument")?).parse().ok()?;
+                if !matches!(radix, 2 | 8 | 16) {
+                    return None;
+                }
+                Self::Radix(
+                    radix,
+                    text(node.child_by_field_name("index")?).into(),
+                    child("index")?,
+                )
+            }
             "conditional_expression" => Self::Conditional(
                 child("condition")?,
                 child("consequence")?,
@@ -206,6 +254,10 @@ impl Expression {
                 env.symbol(&format!("defined {key}"), 1, model).zext(64),
                 false,
             )),
+            Self::Radix(radix, key, arg) => {
+                let arg = arg.value(env, model)?;
+                Ok(env.radix_value(*radix, key, arg))
+            }
             Self::Symbol(key) => env.identifier(key, model),
             Self::Unary(op, arg) => {
                 let mut arg = arg.value(env, model)?;
