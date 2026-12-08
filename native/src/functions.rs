@@ -1298,20 +1298,25 @@ fn declares_deduced_type(declarator: Node<'_>) -> bool {
 
 /// Unwraps a C/C++ declarator chain to the declared name.
 fn unwrap_declarator_name(declarator: Option<Node<'_>>, code: &Source<'_>) -> Option<String> {
+    let node = declarator_name_node(declarator)?;
+    if node.kind_name() == "operator_cast" {
+        let type_text = node
+            .child_by_field_name("type")
+            .map(|n| node_text(n, code))
+            .unwrap_or("");
+        Some(format!("operator {type_text}").trim_end().to_string())
+    } else {
+        Some(node_text(node, code).to_string())
+    }
+}
+
+pub(crate) fn declarator_name_node(declarator: Option<Node<'_>>) -> Option<Node<'_>> {
     let mut current = declarator;
     while let Some(node) = current {
         match node.kind_name() {
             "identifier" | "field_identifier" | "type_identifier" | "destructor_name"
-            | "operator_name" => {
-                return Some(node_text(node, code).to_string());
-            }
-            // A C++ conversion operator (`operator int()`) is its own declarator node.
-            "operator_cast" => {
-                let type_text = node
-                    .child_by_field_name("type")
-                    .map(|type_node| node_text(type_node, code))
-                    .unwrap_or("");
-                return Some(format!("operator {type_text}").trim_end().to_string());
+            | "operator_name" | "operator_cast" => {
+                return Some(node);
             }
             // Template specializations (`id<int>`) and qualified names both carry a `name` field.
             "template_function" | "qualified_identifier" => {

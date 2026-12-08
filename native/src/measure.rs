@@ -193,7 +193,9 @@ fn measure_functions<'t>(
             });
             let anchor = node
                 .child_by_field_name("name")
-                .or_else(|| node.child_by_field_name("declarator"))
+                .or_else(|| {
+                    crate::functions::declarator_name_node(node.child_by_field_name("declarator"))
+                })
                 .unwrap_or(*node)
                 .start_byte();
             let previous = original
