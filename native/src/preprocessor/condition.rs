@@ -477,7 +477,7 @@ pub(super) fn condition_text(
 ) -> Result<String, String> {
     let mut expanded = macros::expand(tokens, local, !cpp && !csharp, site)?
         .into_iter()
-        .map(super::spelling::Word::expression)
+        .map(|word| word.expression(cpp))
         .collect::<Result<Vec<_>, _>>()?;
     if cpp {
         for token in &mut expanded {

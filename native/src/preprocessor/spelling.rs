@@ -10,16 +10,23 @@ pub(super) enum Word {
 }
 
 impl Word {
-    pub fn expression(self) -> Result<String, String> {
+    pub fn expression(self, cpp: bool) -> Result<String, String> {
         match self {
-            Self::Text(text) => Ok(text),
-            Self::Pasted(parts) => render(parts),
+            Self::Text(text) => {
+                if text.starts_with(|c: char| c.is_ascii_digit()) {
+                    if let Some((digits, unsigned)) = modern_suffix(&text, cpp) {
+                        return Ok(format!("{digits}{}", if unsigned { "U" } else { "" }));
+                    }
+                }
+                Ok(text)
+            }
+            Self::Pasted(parts) => render(parts, cpp),
         }
     }
 }
 
-fn render(mut parts: Vec<Part>) -> Result<String, String> {
-    let (unsigned, radix) = integer_format(&mut parts);
+fn render(mut parts: Vec<Part>, cpp: bool) -> Result<String, String> {
+    let (unsigned, radix) = integer_format(&mut parts, cpp);
     let mut value = String::new();
     for part in parts {
         let (digits, factor) = match part {
@@ -52,10 +59,14 @@ fn render(mut parts: Vec<Part>) -> Result<String, String> {
     Ok(value)
 }
 
-fn integer_format(parts: &mut [Part]) -> (bool, u32) {
+fn integer_format(parts: &mut [Part], cpp: bool) -> (bool, u32) {
     let unsigned = if let Some(Part::Text(tail)) = parts.last_mut() {
-        let suffix = tail.trim_end_matches(['u', 'U', 'l', 'L', 'z', 'Z']).len();
-        let unsigned = tail[suffix..].contains(['u', 'U']);
+        let (suffix, unsigned) = modern_suffix(tail, cpp)
+            .map(|(digits, u)| (digits.len(), u))
+            .unwrap_or_else(|| {
+                let digits = tail.trim_end_matches(['u', 'U', 'l', 'L']).len();
+                (digits, tail[digits..].contains(['u', 'U']))
+            });
         tail.truncate(suffix);
         unsigned
     } else {
@@ -74,6 +85,22 @@ fn integer_format(parts: &mut [Part]) -> (bool, u32) {
         _ => 10,
     };
     (unsigned, radix)
+}
+
+fn modern_suffix(text: &str, cpp: bool) -> Option<(&str, bool)> {
+    let (rest, trailing_u) = text
+        .strip_suffix(['u', 'U'])
+        .map_or((text, false), |s| (s, true));
+    let digits = if cpp {
+        rest.strip_suffix(['z', 'Z'])?
+    } else {
+        rest.strip_suffix("wb")
+            .or_else(|| rest.strip_suffix("WB"))?
+    };
+    if let Some(number) = digits.strip_suffix(['u', 'U']) {
+        return (!trailing_u).then_some((number, true));
+    }
+    Some((digits, trailing_u))
 }
 
 fn width_factor(line: &str, radix: u32) -> String {

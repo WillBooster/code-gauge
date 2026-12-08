@@ -77,7 +77,7 @@ impl Mapping {
         let first = match first {
             super::spelling::Word::Text(text) => text,
             symbolic => {
-                let expr = symbolic.expression()?;
+                let expr = symbolic.expression(cpp)?;
                 let valid = format!("(({expr})>=1 && ({expr})<=2147483647)");
                 self.base = Base::External(expr, 0);
                 return Ok(Some(valid));

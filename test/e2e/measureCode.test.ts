@@ -833,6 +833,20 @@ int check(int x) {
     expect(measureCode(high, { language: 'c' }).cyclomaticComplexity).toBe(1);
   });
 
+  it.each([
+    ['c', 'wb'],
+    ['cpp', 'z'],
+  ] as const)('preserves the signedness of current integer suffixes in %s guards', (language, suffix) => {
+    const source = `int f(int x) {
+#if -1 < 1${suffix}
+      if (x) return x;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(source, { language }).cyclomaticComplexity).toBe(2);
+    expect(measureCode(source.replace(`1${suffix}`, `1u${suffix}`), { language }).cyclomaticComplexity).toBe(1);
+  });
+
   it('keeps a C# symbol named defined consistent across methods', () => {
     const code = `class A {
       int F(int x) {
