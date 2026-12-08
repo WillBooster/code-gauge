@@ -215,6 +215,9 @@ fn measure_functions<'t>(
                 });
             FunctionMetrics {
                 anchor,
+                body_span: node
+                    .child_by_field_name("body")
+                    .map(|b| code.utf8_offset(b.start_byte())..code.utf8_offset(b.end_byte())),
                 name,
                 container_name,
                 node_type: node.kind_name().to_string(),

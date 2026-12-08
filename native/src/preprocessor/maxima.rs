@@ -13,23 +13,46 @@ pub(crate) fn apply(
         .map(|f| ((f.anchor, f.name.clone()), f))
         .collect();
     let mut nesting = 0;
-    let mut maximum = 0;
-    let mut cognitive_maximum = 0;
+    let mut component_maxima = Vec::new();
+    let mut baseline = None;
     let mut functions = std::collections::BTreeMap::new();
-    let conditional = super::visit(code, language, &mut |source| {
-        let configured = measure(source, &originals)?;
-        nesting = nesting.max(configured.nesting_depth);
-        maximum = maximum.max(configured.cyclomatic_complexity);
-        cognitive_maximum = cognitive_maximum.max(configured.cognitive_complexity);
-        for function in configured.functions {
-            record(&mut functions, function);
-        }
-        Ok(())
-    })?;
+    let conditional = super::visit(
+        code,
+        language,
+        &metrics.functions,
+        &mut |component, source| {
+            let configured = measure(source, &originals)?;
+            nesting = nesting.max(configured.nesting_depth);
+            let values = (
+                configured.cyclomatic_complexity,
+                configured.cognitive_complexity,
+            );
+            baseline.get_or_insert(values);
+            if component == component_maxima.len() {
+                component_maxima.push(values);
+            }
+            let current = &mut component_maxima[component];
+            current.0 = current.0.max(values.0);
+            current.1 = current.1.max(values.1);
+            for function in configured.functions {
+                record(&mut functions, function);
+            }
+            Ok(())
+        },
+    )?;
     if conditional {
         metrics.nesting_depth = nesting;
-        metrics.cyclomatic_complexity = maximum;
-        metrics.cognitive_complexity = cognitive_maximum;
+        let baseline = baseline.expect("feasible configuration");
+        metrics.cyclomatic_complexity = baseline.0
+            + component_maxima
+                .iter()
+                .map(|v| v.0 - baseline.0)
+                .sum::<u64>();
+        metrics.cognitive_complexity = baseline.1
+            + component_maxima
+                .iter()
+                .map(|v| v.1 - baseline.1)
+                .sum::<u64>();
         metrics.functions.retain_mut(|f| {
             let Some(best) = functions.remove(&(f.anchor, f.name.clone())) else {
                 return false;

@@ -1,3 +1,4 @@
+mod components;
 mod condition;
 mod macros;
 mod maxima;
@@ -32,7 +33,8 @@ struct Arm {
 pub fn visit(
     source: &Source<'_>,
     language: &str,
-    measure: &mut impl FnMut(&str) -> Result<(), String>,
+    functions: &[crate::types::FunctionMetrics],
+    measure: &mut impl FnMut(usize, &str) -> Result<(), String>,
 ) -> Result<bool, String> {
     let code = source.code;
     if !matches!(language, "c" | "cpp" | "csharp") || !code.contains('#') {
@@ -41,12 +43,16 @@ pub fn visit(
     let Some(headers) = headers(source, language)? else {
         return Ok(false);
     };
-    let mut env = Environment::new(language)?;
-    let mut has_configuration = false;
+    let owners = components::components(&headers, functions);
     let mut remaining_work = 256 * 1024 * 1024_usize;
-    loop {
-        let model =
-            match env.solver.check() {
+    for component in 0..=owners.iter().copied().max().unwrap_or(0) {
+        let mut env = Environment::new(language)?;
+        let Solution::Sat(baseline) = env.solver.check() else {
+            return Err("no baseline preprocessor configuration".into());
+        };
+        let mut has_configuration = false;
+        loop {
+            let model = match env.solver.check_with_budget(100_000) {
                 Solution::Unsat => break,
                 Solution::Unknown => return Err(
                     "could not establish the maximum complexity across preprocessor configurations"
@@ -54,20 +60,23 @@ pub fn visit(
                 ),
                 Solution::Sat(model) => model,
             };
-        // Even independent switches can select exponentially many distinct source texts.
-        remaining_work = remaining_work.checked_sub(code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
-        let mut path = Vec::new();
-        if let Some(projected) = project(code, &headers, &mut env, &model, &mut path)? {
-            measure(&projected)?;
-            has_configuration = true;
+            // Even independent switches can select exponentially many distinct source texts.
+            remaining_work = remaining_work.checked_sub(code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
+            let mut path = Vec::new();
+            if let Some(projected) = project(
+                code, &headers, &mut env, &model, &mut path, &owners, component, &baseline,
+            )? {
+                measure(component, &projected)?;
+                has_configuration = true;
+            }
+            if path.is_empty() {
+                break;
+            }
+            env.solver.assert(exclude(path));
         }
-        if path.is_empty() {
-            break;
+        if !has_configuration {
+            return Err("no feasible preprocessor configuration".into());
         }
-        env.solver.assert(exclude(path));
-    }
-    if !has_configuration {
-        return Err("no feasible preprocessor configuration".into());
     }
     Ok(true)
 }
@@ -124,6 +133,9 @@ fn project(
     env: &mut Environment,
     model: &Model,
     path: &mut Vec<Bv>,
+    owners: &[usize],
+    component: usize,
+    baseline: &Model,
 ) -> Result<Option<String>, String> {
     let mut result = String::with_capacity(code.len());
     let mut active = true;
@@ -131,7 +143,13 @@ fn project(
     let mut definitions = BTreeMap::new();
     let mut end = 0;
     let mut evaluated = BTreeMap::new();
-    for header in headers {
+    for (header, &owner) in headers.iter().zip(owners) {
+        let mut ignored = Vec::new();
+        let (model, path) = if component == owner {
+            (model, &mut *path)
+        } else {
+            (baseline, &mut ignored)
+        };
         append(&mut result, &code[end..header.range.start], active);
         let mut keep = false;
         match &header.directive {
