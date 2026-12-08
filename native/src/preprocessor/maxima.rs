@@ -18,18 +18,30 @@ pub(crate) fn apply(
     let mut bodies = bodies::Bodies::default();
     let mut nesting = 0;
     let mut functions = std::collections::BTreeMap::new();
-    let maximum = super::visit(code, language, &mut |source| {
+    let maximum = super::visit(code, language, &mut |source, include_scores| {
         let configured = measure(source, &originals)?;
         nesting = nesting.max(configured.nesting_depth);
+        let mut scores = Vec::new();
         for function in configured.functions {
+            if include_scores {
+                scores.push((
+                    (function.anchor, function.name.clone()),
+                    function.cyclomatic_complexity,
+                    function.cognitive_complexity,
+                ));
+            }
             bodies.observe(&function);
             record(&mut functions, function);
         }
-        Ok(super::factor::Totals {
+        let totals = super::factor::Totals {
             decisions: configured.cyclomatic_complexity
                 - u64::from(configured.global_statements > 0),
             script_statements: configured.global_statements as i64,
             cognitive: configured.cognitive_complexity,
+        };
+        Ok(super::factor::Scores {
+            totals,
+            functions: scores,
         })
     })?;
     if let Some(maximum) = maximum {

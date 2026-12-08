@@ -136,13 +136,7 @@ fn split_paths(
         .values()
         .map(|groups| {
             let tests = groups.iter().flat_map(|g| g.tests.iter().copied());
-            if groups[0].statements.as_ref().is_some_and(|scope| {
-                groups.iter().all(|g| {
-                    g.statements
-                        .as_ref()
-                        .is_some_and(|s| s.function == scope.function)
-                })
-            }) {
+            if groups.iter().all(|g| g.statements.is_some()) {
                 return table_paths(tests.map(|i| statements[i]), 0);
             }
             let shared = tests

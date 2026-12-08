@@ -64,7 +64,7 @@ pub(crate) fn has_directive_marker(code: &str, language: &str) -> bool {
 pub fn visit(
     source: &Source<'_>,
     language: &str,
-    measure: &mut impl FnMut(&Projection) -> Result<factor::Totals, String>,
+    measure: &mut impl FnMut(&Projection, bool) -> Result<factor::Scores, String>,
 ) -> Result<Option<factor::Totals>, String> {
     let code = source.code;
     let Some(headers) = headers(source, language)? else {

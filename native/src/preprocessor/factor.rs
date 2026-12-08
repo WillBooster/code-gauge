@@ -3,6 +3,11 @@ mod statements;
 use super::{components, Component, Search};
 use smtlite::Model;
 
+pub(crate) struct Scores {
+    pub totals: Totals,
+    pub functions: Vec<((usize, Option<String>), u64, u64)>,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Totals {
     pub decisions: u64,
@@ -28,7 +33,7 @@ pub(super) fn prove(
     search: &mut Search,
     baseline: &Model,
     fixed: &[Option<bool>],
-    measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
+    measure: &mut impl FnMut(&super::Projection, bool) -> Result<Scores, String>,
 ) -> Result<Totals, String> {
     let models = vec![baseline; fixed.len()];
     let focus = vec![true; fixed.len()];
@@ -71,7 +76,7 @@ impl Partition<'_> {
         fixed: &[Option<bool>],
         models: &[&Model],
         focus: &[bool],
-        measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
+        measure: &mut impl FnMut(&super::Projection, bool) -> Result<Scores, String>,
     ) -> Result<Totals, String> {
         let owners = if self.structure.complete {
             components::components(
@@ -94,7 +99,7 @@ impl Partition<'_> {
         let mut base = Totals::default();
         search
             .explore(root, true, |source| {
-                base = measure(source)?;
+                base = measure(source, false)?.totals;
                 Ok(true)
             })?
             .ok_or("infeasible preprocessor baseline")?;
@@ -126,7 +131,7 @@ impl Partition<'_> {
         search: &mut Search<'_>,
         component: Component<'_>,
         mut best: Totals,
-        measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
+        measure: &mut impl FnMut(&super::Projection, bool) -> Result<Scores, String>,
     ) -> Result<Totals, String> {
         if let Some(total) = statements::maximum(self.structure, search, component, best, measure)?
         {
@@ -175,7 +180,7 @@ impl Partition<'_> {
         }
         let Some(tests) = gate else {
             search.explore(component, true, |source| {
-                best = best.max(measure(source)?);
+                best = best.max(measure(source, false)?.totals);
                 Ok(false)
             })?;
             return Ok(best);
@@ -199,7 +204,7 @@ impl Partition<'_> {
         &self,
         search: &mut Search,
         component: Component,
-        measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
+        measure: &mut impl FnMut(&super::Projection, bool) -> Result<Scores, String>,
     ) -> Result<Option<Totals>, String> {
         let Some((unchanged, assignment)) = search.explore(component, true, |_| Ok(true))? else {
             return Ok(None);

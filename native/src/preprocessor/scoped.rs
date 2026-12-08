@@ -21,7 +21,7 @@ pub(super) fn maximum(
     search: &mut Search,
     component: Component,
     split: Option<Split>,
-    measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
+    measure: &mut impl FnMut(&Projection, bool) -> Result<super::factor::Scores, String>,
 ) -> Result<Option<Totals>, String> {
     let Some(regions) = layout::regions(structure, layout, search, component, split) else {
         return Ok(None);
@@ -67,7 +67,7 @@ fn maximum_for(
     baseline: &Model,
     component: Component,
     regions: &layout::Regions,
-    measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
+    measure: &mut impl FnMut(&Projection, bool) -> Result<super::factor::Scores, String>,
 ) -> Result<Option<Totals>, String> {
     let mut env = Environment::new(search.language, &search.held)?;
     let view = project(
@@ -79,7 +79,7 @@ fn maximum_for(
         &[],
     )?;
     let Some(view) = view else { return Ok(None) };
-    let base = measure(&view)?;
+    let base = measure(&view, false)?.totals;
     let conditions: BTreeMap<_, _> = view.conditions.into_iter().collect();
     let common: Vec<_> = regions
         .owners
@@ -130,7 +130,7 @@ fn score_tables(
     component: Component,
     (plan, tables): (&Plan, Vec<Table>),
     base: Totals,
-    measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
+    measure: &mut impl FnMut(&Projection, bool) -> Result<super::factor::Scores, String>,
 ) -> Result<Option<Totals>, String> {
     let mut decisions = Objective::new(base.decisions);
     let mut cognitive = Objective::new(base.cognitive);
@@ -158,7 +158,7 @@ fn score_tables(
             else {
                 return Ok(None);
             };
-            let score = measure(&view)?;
+            let score = measure(&view, false)?.totals;
             if score.script_statements != base.script_statements {
                 return Ok(None);
             }

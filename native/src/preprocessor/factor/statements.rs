@@ -1,13 +1,17 @@
 use super::super::{components, structure::Structure, Component, Projection, Search};
 use super::Totals;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+type FunctionKey = (usize, Option<String>);
+type Choices = Rc<Vec<(usize, Option<bool>)>>;
 
 pub(super) fn maximum(
     layout: &Structure,
     search: &mut Search,
     component: Component,
     base: Totals,
-    measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
+    measure: &mut impl FnMut(&Projection, bool) -> Result<super::Scores, String>,
 ) -> Result<Option<Totals>, String> {
     let Some(tests) = siblings(layout, search, component) else {
         return Ok(None);
@@ -30,8 +34,14 @@ pub(super) fn maximum(
         return Ok(None);
     }
     let headers = search.headers;
-    let mut cyclomatic = component.fixed.to_vec();
-    let mut cognitive = cyclomatic.clone();
+    let mut cc = component.fixed.to_vec();
+    let mut cog = cc.clone();
+    let mut overrides: BTreeMap<(FunctionKey, bool), Vec<Choices>> = BTreeMap::new();
+    let mut enclosing = None;
+    let several_functions = active_groups(layout, search, component).any(|g| {
+        let current = &g.statements.as_ref().unwrap().function;
+        enclosing.replace(current).is_some_and(|old| old != current)
+    });
     for index in indices {
         let piece = Component {
             owners: &owners,
@@ -44,60 +54,46 @@ pub(super) fn maximum(
             .filter(|&i| owners[i] == index)
             .map(|i| (i, headers[i].range.start))
             .collect();
-        let mut best = None;
-        search.explore(piece, true, |view| {
-            let score = measure(view)?;
-            let (cc, cog) = best.get_or_insert((0, 0));
-            record(score.decisions, cc, &mut cyclomatic, &positions, view);
-            record(score.cognitive, cog, &mut cognitive, &positions, view);
-            Ok(false)
-        })?;
-        if best.is_none() {
+        let (file, functions) =
+            measure_piece(search, piece, &positions, several_functions, measure)?;
+        let [Some(file_cc), Some(file_cog)] = file.map(|best| best.choices) else {
             return Ok(None);
+        };
+        assign(&mut cc, &file_cc);
+        assign(&mut cog, &file_cog);
+        for (key, best) in functions {
+            for (cognitive, result) in best.into_iter().enumerate() {
+                let global = if cognitive == 0 { &file_cc } else { &file_cog };
+                if result.min < result.max {
+                    if let Some(local) = result.choices.filter(|choice| choice != global) {
+                        overrides
+                            .entry((key.clone(), cognitive == 1))
+                            .or_default()
+                            .push(local);
+                    }
+                }
+            }
         }
     }
-    combined(search, component, base, measure, &cyclomatic, &cognitive)
-}
-
-fn record(
-    score: u64,
-    best: &mut u64,
-    witness: &mut [Option<bool>],
-    positions: &[(usize, usize)],
-    view: &Projection,
-) {
-    if score < *best {
-        return;
+    let mut witnesses = BTreeSet::from([cc.clone(), cog.clone()]);
+    for ((_, cognitive), pieces) in overrides {
+        let mut choices = if cognitive { cog.clone() } else { cc.clone() };
+        for piece in pieces {
+            assign(&mut choices, &piece);
+        }
+        witnesses.insert(choices);
     }
-    *best = score;
-    for &(i, offset) in positions {
-        witness[i] = view
-            .conditions
-            .binary_search_by_key(&offset, |e| e.0)
-            .ok()
-            .map(|j| view.conditions[j].1);
-    }
-}
-
-fn combined(
-    search: &mut Search,
-    component: Component,
-    base: Totals,
-    measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
-    cyclomatic: &[Option<bool>],
-    cognitive: &[Option<bool>],
-) -> Result<Option<Totals>, String> {
     let mut total = base;
-    for choices in [cyclomatic, cognitive] {
+    for fixed in witnesses {
         if search
             .explore(
                 Component {
-                    fixed: choices,
+                    fixed: &fixed,
                     ..component
                 },
                 true,
                 |view| {
-                    total = total.max(measure(view)?);
+                    total = total.max(measure(view, false)?.totals);
                     Ok(true)
                 },
             )?
@@ -105,29 +101,82 @@ fn combined(
         {
             return Ok(None);
         }
-        if cyclomatic == cognitive {
-            break;
-        }
     }
     Ok(Some(total))
+}
+
+type FunctionBests = BTreeMap<FunctionKey, [Best; 2]>;
+
+fn measure_piece(
+    search: &mut Search,
+    piece: Component,
+    positions: &[(usize, usize)],
+    several_functions: bool,
+    measure: &mut impl FnMut(&Projection, bool) -> Result<super::Scores, String>,
+) -> Result<([Best; 2], FunctionBests), String> {
+    let mut file = [Best::default(), Best::default()];
+    let mut functions: BTreeMap<FunctionKey, [Best; 2]> = BTreeMap::new();
+    search.explore(piece, true, |view| {
+        let scores = measure(view, several_functions)?;
+        let choices = Rc::new(
+            positions
+                .iter()
+                .map(|&(i, offset)| {
+                    let selected = view
+                        .conditions
+                        .binary_search_by_key(&offset, |e| e.0)
+                        .ok()
+                        .map(|j| view.conditions[j].1);
+                    (i, selected)
+                })
+                .collect(),
+        );
+        file[0].record(scores.totals.decisions, &choices);
+        file[1].record(scores.totals.cognitive, &choices);
+        for (key, decisions, cognitive) in scores.functions {
+            let best = functions.entry(key).or_default();
+            best[0].record(decisions, &choices);
+            best[1].record(cognitive, &choices);
+        }
+        Ok(false)
+    })?;
+    Ok((file, functions))
+}
+
+#[derive(Default)]
+struct Best {
+    min: u64,
+    max: u64,
+    choices: Option<Choices>,
+}
+
+impl Best {
+    fn record(&mut self, score: u64, choices: &Choices) {
+        self.min = if self.choices.is_none() {
+            score
+        } else {
+            self.min.min(score)
+        };
+        if self.choices.is_none() || score >= self.max {
+            self.max = score;
+            self.choices = Some(choices.clone());
+        }
+    }
+}
+
+fn assign(witness: &mut [Option<bool>], choices: &Choices) {
+    for &(index, selected) in choices.iter() {
+        witness[index] = selected;
+    }
 }
 
 fn siblings(layout: &Structure, search: &Search, component: Component) -> Option<Vec<usize>> {
     if !layout.complete {
         return None;
     }
-
     let mut tests = Vec::new();
-    let mut function = None;
     for group in active_groups(layout, search, component) {
-        let enclosing = &group.statements.as_ref()?.function;
-        if function
-            .replace(enclosing)
-            .is_some_and(|old| old != enclosing)
-        {
-            return None;
-        }
-
+        group.statements.as_ref()?;
         tests.extend(group.tests.iter().copied());
     }
     (tests.len() > 1).then_some(tests)

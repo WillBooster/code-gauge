@@ -739,18 +739,24 @@ describe('measureCode: grammar-specific token handling', () => {
       '#if ENABLED(MODE)',
       '  if (x) return 1;',
       '#endif',
+      '#if defined(TRACE)',
+      '  if (x < 0) return 3;',
+      '#endif',
       '  return 0;',
       '}',
       'int second(int x) {',
       '#if MODE != 3',
       '  if (x) return 2;',
       '#endif',
+      '#if !defined(TRACE)',
+      '  if (x < 0) return 4;',
+      '#endif',
       '  return 0;',
       '}',
     ].join('\n');
     const metrics = measureCode(code, { language: 'c' });
-    expect(metrics.functions.map((fn) => fn.cyclomaticComplexity)).toEqual([2, 2]);
-    expect(metrics.cyclomaticComplexity).toBe(3);
+    expect(metrics.functions.map((fn) => fn.cyclomaticComplexity)).toEqual([3, 3]);
+    expect(metrics.cyclomaticComplexity).toBe(4);
   });
 
   it('counts a single C# top-level body when independent guards enable multiple statements', () => {
