@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::cpp::Tokens;
 
@@ -50,99 +50,123 @@ pub fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
-// code-gauge-allow functionNcss -- macro substitution must advance the same input cursor past function arguments
-pub fn expand(
-    input: &[String],
+#[derive(Clone)]
+struct Token {
+    text: String,
+    hidden: BTreeSet<String>,
+}
+
+impl Token {
+    fn new(text: String) -> Self {
+        Self {
+            text,
+            hidden: BTreeSet::new(),
+        }
+    }
+}
+
+pub fn expand(input: &[String], local: &Definitions<'_>) -> Result<Vec<String>, String> {
+    let mut work = 65_536;
+    let input = input.iter().cloned().map(Token::new).collect();
+    Ok(rescan(input, local, &mut work, 0)?
+        .into_iter()
+        .map(|t| t.text)
+        .collect())
+}
+
+fn rescan(
+    mut input: VecDeque<Token>,
     local: &Definitions<'_>,
-    disabled: &mut Vec<String>,
-) -> Result<Vec<String>, String> {
+    work: &mut usize,
+    depth: usize,
+) -> Result<Vec<Token>, String> {
+    if depth > 128 {
+        return Err("preprocessor macro expansion depth exceeded".into());
+    }
     let mut output = Vec::new();
-    let mut i = 0;
-    while let Some(token) = input.get(i) {
-        i += 1;
-        if token == "defined" {
-            expand_defined(input, &mut i, local, &mut output)?;
+    while let Some(token) = input.pop_front() {
+        *work = work
+            .checked_sub(1)
+            .ok_or("preprocessor macro expansion token limit exceeded")?;
+        if token.text == "defined" {
+            expand_defined(&mut input, local, &mut output)?;
             continue;
         }
-        let Some(definition) = local.get(token.as_str()) else {
-            output.push(token.clone());
+        let Some(def) = local.get(token.text.as_str()) else {
+            output.push(token);
             continue;
         };
-        let Some(definition) = definition.filter(|_| !disabled.contains(token)) else {
-            output.push("0".into());
+        let Some(def) = def.filter(|_| !token.hidden.contains(&token.text)) else {
+            output.push(Token::new("0".into()));
             continue;
         };
-        let replacement = if let Some(parameters) = &definition.parameters {
-            if !input.get(i).is_some_and(|s| s == "(") {
-                output.push("0".into());
+        let mut hidden = token.hidden;
+        let replacement = if let Some(params) = &def.parameters {
+            if !input.front().is_some_and(|t| t.text == "(") {
+                output.push(Token::new("0".into()));
                 continue;
             }
-            let (args, next) = arguments(input, i + 1)?;
-            i = next;
-            substitute(&definition.replacement, parameters, &args)?
+            input.pop_front();
+            let (args, close) = arguments(&mut input)?;
+            hidden.retain(|s| close.hidden.contains(s));
+            substitute(&def.replacement, params, &args, local, work, depth)?
         } else {
-            definition.replacement.clone()
+            def.replacement.iter().cloned().map(Token::new).collect()
         };
-        if disabled.len() >= 128 {
-            return Err("preprocessor macro expansion depth exceeded".into());
-        }
-        disabled.push(token.clone());
-        output.extend(expand(&replacement, local, disabled)?);
-        if output.len() > 65_536 {
+        hidden.insert(token.text);
+        if replacement.len() > *work {
             return Err("preprocessor macro expansion token limit exceeded".into());
         }
-        disabled.pop();
+        for mut token in replacement.into_iter().rev() {
+            token.hidden.extend(hidden.iter().cloned());
+            input.push_front(token);
+        }
     }
     Ok(output)
 }
 
-fn arguments(input: &[String], start: usize) -> Result<(Vec<Vec<String>>, usize), String> {
-    let mut args = Vec::new();
-    let mut current = Vec::new();
+fn arguments(input: &mut VecDeque<Token>) -> Result<(Vec<Vec<Token>>, Token), String> {
+    let mut args = vec![Vec::new()];
     let mut depth = 0;
-    for (i, t) in input.iter().enumerate().skip(start) {
-        match t.as_str() {
+    while let Some(t) = input.pop_front() {
+        match t.text.as_str() {
             "(" => depth += 1,
-            ")" if depth == 0 => {
-                args.push(current);
-                return Ok((args, i + 1));
-            }
+            ")" if depth == 0 => return Ok((args, t)),
             ")" => depth -= 1,
             "," if depth == 0 => {
-                args.push(std::mem::take(&mut current));
+                args.push(Vec::new());
                 continue;
             }
             _ => {}
         }
-        current.push(t.clone());
+        args.last_mut().unwrap().push(t);
     }
     Err("unterminated preprocessor macro invocation".into())
 }
 
 fn expand_defined(
-    input: &[String],
-    i: &mut usize,
+    input: &mut VecDeque<Token>,
     local: &Definitions,
-    output: &mut Vec<String>,
+    output: &mut Vec<Token>,
 ) -> Result<(), String> {
-    let parens = input.get(*i).is_some_and(|t| t == "(");
-    *i += usize::from(parens);
-    let name = input.get(*i).ok_or("missing identifier after defined")?;
-    *i += 1;
+    let parens = input.front().is_some_and(|t| t.text == "(");
     if parens {
-        if !input.get(*i).is_some_and(|t| t == ")") {
-            return Err("unterminated defined expression".into());
-        }
-        *i += 1;
+        input.pop_front();
     }
-    if let Some(definition) = local.get(name.as_str()) {
-        output.push(u8::from(definition.is_some()).to_string());
+    let name = input
+        .pop_front()
+        .ok_or("missing identifier after defined")?;
+    if parens && !input.pop_front().is_some_and(|t| t.text == ")") {
+        return Err("unterminated defined expression".into());
+    }
+    if let Some(def) = local.get(name.text.as_str()) {
+        output.push(Token::new(u8::from(def.is_some()).to_string()));
     } else {
         output.extend([
-            "defined".to_string(),
-            "(".to_string(),
-            name.clone(),
-            ")".to_string(),
+            Token::new("defined".into()),
+            Token::new("(".into()),
+            name,
+            Token::new(")".into()),
         ]);
     }
     Ok(())
@@ -150,21 +174,55 @@ fn expand_defined(
 
 fn substitute(
     body: &[String],
-    parameters: &[String],
-    args: &[Vec<String>],
-) -> Result<Vec<String>, String> {
-    let mut replacement = Vec::new();
-    for t in body {
-        if let Some(n) = parameters.iter().position(|p| p == t) {
-            replacement.extend(
-                args.get(n)
-                    .ok_or("missing preprocessor macro argument")?
-                    .iter()
-                    .cloned(),
-            );
+    params: &[String],
+    args: &[Vec<Token>],
+    local: &Definitions,
+    work: &mut usize,
+    depth: usize,
+) -> Result<Vec<Token>, String> {
+    let mut output: Vec<Token> = Vec::new();
+    let mut paste = false;
+    let mut expanded = BTreeMap::new();
+    for (i, word) in body.iter().enumerate() {
+        if word == "##" {
+            paste = true;
+            continue;
+        }
+        let adjacent = paste || body.get(i + 1).is_some_and(|t| t == "##");
+        let mut replacement = if let Some(n) = params.iter().position(|p| p == word) {
+            let raw = args.get(n).ok_or("missing preprocessor macro argument")?;
+            if adjacent {
+                raw.clone()
+            } else {
+                if let std::collections::btree_map::Entry::Vacant(entry) = expanded.entry(n) {
+                    entry.insert(rescan(
+                        raw.iter().cloned().collect(),
+                        local,
+                        work,
+                        depth + 1,
+                    )?);
+                }
+                expanded[&n].clone()
+            }
         } else {
-            replacement.push(t.clone());
+            vec![Token::new(word.clone())]
+        };
+        if adjacent && replacement.is_empty() {
+            replacement.push(Token::new(String::new()));
+        }
+        let mut replacement = replacement.into_iter();
+        if paste {
+            let lhs = output.last_mut().ok_or("missing left token at ##")?;
+            let rhs = replacement.next().ok_or("missing right token at ##")?;
+            lhs.text.push_str(&rhs.text);
+            lhs.hidden.retain(|s| rhs.hidden.contains(s));
+            paste = false;
+        }
+        output.extend(replacement);
+        if output.len() > *work {
+            return Err("preprocessor macro expansion token limit exceeded".into());
         }
     }
-    Ok(replacement)
+    output.retain(|t| !t.text.is_empty());
+    Ok(output)
 }

@@ -130,7 +130,7 @@ impl Environment {
         path: &mut Vec<Bv>,
         evaluated: &mut BTreeMap<String, bool>,
     ) -> Result<Option<bool>, String> {
-        let expanded = macros::expand(tokens, local, &mut Vec::new())?;
+        let expanded = macros::expand(tokens, local)?;
         let text = expanded
             .iter()
             .map(|token| {
