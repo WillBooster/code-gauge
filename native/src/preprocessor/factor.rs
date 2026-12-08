@@ -11,7 +11,7 @@ pub(crate) struct Totals {
 }
 
 impl Totals {
-    fn max(self, other: Self) -> Self {
+    pub(super) fn max(self, other: Self) -> Self {
         let (decisions, script_statements) = (self.decisions, self.script_statements)
             .max((other.decisions, other.script_statements));
         Self {

@@ -1,3 +1,4 @@
+mod choices;
 mod layout;
 use super::{
     factor::Totals, project, search::Paths, structure::Structure, Component, Environment,
@@ -31,6 +32,39 @@ pub(super) fn maximum(
         fixed: &fixed,
         baseline: &models,
     };
+    if regions.shared.is_empty() {
+        return maximum_for(search, baseline, component, &regions, measure);
+    }
+    let Some(choices) = choices::shared(search, component, &regions)? else {
+        return Ok(None);
+    };
+    let mut best: Option<Totals> = None;
+    for (fixed, seed) in choices {
+        let seeds = vec![&seed; count];
+        let part = Component {
+            fixed: &fixed,
+            baseline: &seeds,
+            ..component
+        };
+        let Some((unchanged, model)) = search.explore(part, true, |_| Ok(true))? else {
+            continue;
+        };
+        let witness = if unchanged { &seed } else { &model };
+        let Some(score) = maximum_for(search, witness, part, &regions, measure)? else {
+            return Ok(None);
+        };
+        best = Some(best.unwrap_or_default().max(score));
+    }
+    Ok(best)
+}
+
+fn maximum_for(
+    search: &mut Search,
+    baseline: &Model,
+    component: Component,
+    regions: &layout::Regions,
+    measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
+) -> Result<Option<Totals>, String> {
     let mut env = Environment::new(search.language, &search.held)?;
     let view = project(
         search,
@@ -65,9 +99,12 @@ fn tables(
     let mut tables = Vec::new();
     for &scope in &plan.regions.indices {
         let pinned = plan.pin_others(scope);
-        let Some(cells) = enumerate(search, env, component, &pinned)? else {
+        let mut cells = Vec::new();
+        if !enumerate(search, env, component, &pinned, |_, path, _| {
+            cells.push(path.iter().fold(Bv::val(1, 1), |all, term| all.and(term)));
+        })? {
             return Ok(None);
-        };
+        }
         tables.push(Table {
             scope,
             paths: cells,
@@ -138,12 +175,12 @@ fn score_tables(
     }))
 }
 
-struct Plan {
-    regions: layout::Regions,
+struct Plan<'a> {
+    regions: &'a layout::Regions,
     common: Vec<Option<bool>>,
 }
 
-impl Plan {
+impl Plan<'_> {
     fn pin_others(&self, scope: usize) -> Vec<Option<bool>> {
         self.common
             .iter()
@@ -158,9 +195,9 @@ fn enumerate(
     env: &mut Environment,
     component: Component,
     pinned: &[Option<bool>],
-) -> Result<Option<Vec<Bv>>, String> {
+    mut visit: impl FnMut(Projection, &[Bv], Model),
+) -> Result<bool, String> {
     let mut paths = Paths::default();
-    let mut cells = Vec::new();
     loop {
         search.charge_projection()?;
         let mut path = Vec::new();
@@ -168,17 +205,18 @@ fn enumerate(
             .solver
             .check_assumptions_with_budget(&paths.assumptions, 100_000)
         {
-            Solution::Unknown => return Ok(None),
+            Solution::Unknown => return Ok(false),
             Solution::Unsat => {}
             Solution::Sat(model) => {
-                if project(search, env, Some(&model), &mut path, component, pinned)?.is_some() {
-                    let constraint = path.iter().fold(Bv::val(1, 1), |all, term| all.and(term));
-                    cells.push(constraint);
+                if let Some(view) =
+                    project(search, env, Some(&model), &mut path, component, pinned)?
+                {
+                    visit(view, &path, model);
                 }
             }
         }
         if !paths.advance(path) {
-            return Ok(Some(cells));
+            return Ok(true);
         }
     }
 }
