@@ -68,6 +68,7 @@ impl Environment {
         Ok(Value {
             bits,
             unsigned: defined.and(&self.symbol(&format!("unsigned {name}"), 1, model)),
+            expanded: Bv::val(1, 1),
             valid: Bv::val(1, 1),
         })
     }
@@ -95,6 +96,7 @@ impl Environment {
         };
         let mut result = Value::new(Bv::val(0, 64), false);
         result.valid = line.valid;
+        result.expanded = line.expanded;
         for (i, digit) in digits.iter().enumerate() {
             if radix < 10 {
                 result.valid = result.valid.and(&digit.ult(&Bv::val(u64::from(radix), 4)));
@@ -224,16 +226,18 @@ impl Environment {
         let expr = self.expressions[&text].clone();
         let symbolic = expr.value(self, None)?;
         let concrete = expr.value(self, Some(model))?;
-        if symbolic.valid.as_const() != Some(1) {
+        let valid_condition = symbolic.expanded.and(&symbolic.valid);
+        if valid_condition.as_const() != Some(1) {
             let valid = concrete
-                .valid
+                .expanded
+                .and(&concrete.valid)
                 .as_const()
                 .ok_or("could not evaluate preprocessor arithmetic")?
                 != 0;
             path.push(if valid {
-                symbolic.valid
+                valid_condition
             } else {
-                symbolic.valid.not()
+                valid_condition.not()
             });
             if !valid {
                 return Ok(None);
@@ -275,7 +279,7 @@ impl Expression {
             }
             Self::ExternalCall(name, key) => {
                 let mut value = env.identifier(key, model)?;
-                value.valid = env.symbol(&format!("defined {name}"), 1, model);
+                value.expanded = env.symbol(&format!("defined {name}"), 1, model);
                 Ok(value)
             }
             Self::Header(key) => Ok(Value::new(env.symbol(key, 1, model).zext(64), false)),
@@ -303,6 +307,7 @@ impl Expression {
                 Ok(Value {
                     bits: Bv::ite(&condition, &yes.bits, &no.bits),
                     unsigned: yes.unsigned.or(&no.unsigned),
+                    expanded: test.expanded.and(&yes.expanded).and(&no.expanded),
                     valid: test.valid.and(&Bv::ite(&condition, &yes.valid, &no.valid)),
                 })
             }
@@ -316,6 +321,7 @@ impl Expression {
 struct Value {
     bits: Bv,
     unsigned: Bv,
+    expanded: Bv,
     valid: Bv,
 }
 
@@ -324,6 +330,7 @@ impl Value {
         Self {
             bits,
             unsigned: Bv::val(u64::from(unsigned), 1),
+            expanded: Bv::val(1, 1),
             valid: Bv::val(1, 1),
         }
     }
@@ -338,6 +345,7 @@ impl Value {
         };
         Self {
             bits: bits.zext(64),
+            expanded: self.expanded.and(&rhs.expanded),
             valid: self.valid.and(&required.implies(&rhs.valid)),
             unsigned: Bv::val(0, 1),
         }
@@ -391,6 +399,7 @@ impl Value {
         Ok(Self {
             bits: bits.zext(64),
             unsigned: sign,
+            expanded: self.expanded.and(&rhs.expanded),
             valid,
         })
     }
