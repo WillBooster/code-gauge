@@ -260,6 +260,7 @@ fn measure_functions<'t>(
                     Vec::new()
                 },
                 anchor,
+                end_offset: node.end_byte(),
                 name,
                 container_name,
                 node_type: node.kind_name().to_string(),

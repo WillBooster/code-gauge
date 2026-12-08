@@ -77,18 +77,24 @@ impl PhysicalArms {
         let mut declarations = FxHashMap::default();
         for function in functions {
             if let Some(arm) = self.arm_at(source.utf8_offset(function.anchor)) {
+                let end = self.arm_at(source.utf8_offset(function.end_offset).saturating_sub(1));
                 declarations
-                    .entry(arm)
+                    .entry((arm, end))
                     .or_insert_with(FxHashMap::default)
-                    .insert((function.anchor, function.name.clone()), function);
+                    .insert(
+                        (function.anchor, function.end_offset, function.name.clone()),
+                        function,
+                    );
             }
         }
-        for (arm, mut targets) in declarations {
-            let Some(view) = self.declaration_view(source.code, arm) else {
+        for ((start, end), mut targets) in declarations {
+            let Some(view) = self.declaration_view(source.code, start, end) else {
                 continue;
             };
             for function in measure(&view)? {
-                if let Some(target) = targets.remove(&(function.anchor, function.name)) {
+                if let Some(target) =
+                    targets.remove(&(function.anchor, function.end_offset, function.name))
+                {
                     target.ncss = function.ncss;
                     target.halstead_counts = function.halstead_counts;
                 }
@@ -106,8 +112,11 @@ impl PhysicalArms {
             .and_then(|(span, arm)| span.contains(&offset).then_some(*arm))
     }
 
-    fn declaration_view(&self, code: &str, arm: Arm) -> Option<String> {
-        let mut gaps = self.excluded(arm)?;
+    fn declaration_view(&self, code: &str, start: Arm, end: Option<Arm>) -> Option<String> {
+        let mut gaps = self.excluded(start)?;
+        if let Some(end) = end.filter(|end| *end != start) {
+            gaps.extend(self.excluded(end)?);
+        }
         gaps.sort_unstable_by_key(|range| range.start);
         let mut result = String::with_capacity(code.len());
         let mut end = 0;
