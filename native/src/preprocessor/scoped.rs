@@ -7,6 +7,7 @@ use super::{
     structure::Structure,
     Component, Environment, Projection, Search,
 };
+pub(super) use layout::choose_split;
 use smtlite::{Bv, Model, Solution};
 use std::collections::BTreeMap;
 
@@ -17,13 +18,12 @@ struct Table {
 
 pub(super) fn maximum(
     structure: &Structure,
-    layout: &str,
     search: &mut Search,
     component: Component,
     split: Option<Split>,
     measure: &mut impl FnMut(&Projection, bool) -> Result<super::factor::Scores, String>,
 ) -> Result<Option<Totals>, String> {
-    let Some(regions) = layout::regions(structure, layout, search, component, split) else {
+    let Some(regions) = layout::regions(structure, search, component, split) else {
         return Ok(None);
     };
     search.used_regions = true;

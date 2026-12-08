@@ -1,4 +1,4 @@
-use super::super::{components, factor::Split, structure::Structure, Component, Directive, Search};
+use super::super::{components, factor::Split, structure::Structure, Component, Search};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Regions {
@@ -7,9 +7,28 @@ pub(super) struct Regions {
     pub shared: Vec<usize>,
 }
 
+pub(in crate::preprocessor) fn choose_split<'a>(
+    structure: &Structure,
+    search: &Search,
+    component: Component,
+    candidates: &[Option<Split<'a>>],
+) -> Option<Split<'a>> {
+    let mut plans = candidates.iter().flatten().copied();
+    let first = plans.next()?;
+    let Some(next) = plans.next() else {
+        return Some(first);
+    };
+    let Some(regions) = regions(structure, search, component, None) else {
+        return Some(first);
+    };
+    [first, next]
+        .into_iter()
+        .chain(plans)
+        .min_by_key(|&s| split_paths(structure, search, component, &regions, s))
+}
+
 pub(super) fn regions(
     structure: &Structure,
-    text: &str,
     search: &Search,
     component: Component,
     split: Option<Split>,
@@ -29,11 +48,10 @@ pub(super) fn regions(
             continue;
         }
         let span = headers[first].range.start..headers[group.end].range.end;
-        let changes_environment = headers[first..group.end].iter().any(changes_environment);
-        if !changes_environment && text[span.clone()].trim().is_empty() {
+        if group.neutral {
             continue;
         }
-        let scope = single_scope(structure, span).filter(|_| !changes_environment);
+        let scope = single_scope(structure, span).filter(|_| !group.changes_environment);
         for &i in &group.tests {
             owners[i] = scope;
         }
@@ -70,13 +88,6 @@ pub(super) fn regions(
     Some(regions)
 }
 
-fn changes_environment(header: &super::super::Header) -> bool {
-    matches!(
-        header.directive,
-        Directive::Define(_) | Directive::Undef(_) | Directive::Line(_) | Directive::Error
-    )
-}
-
 fn single_scope(structure: &Structure, span: std::ops::Range<usize>) -> Option<usize> {
     let scopes = &structure.scopes;
     let i = scopes.partition_point(|r| r.end <= span.start);
@@ -101,6 +112,17 @@ fn split_paths(
         Split::Symbols(names) => {
             held.extend(names.iter().map(|name| (name.clone(), false)));
             combinations(names.len())
+        }
+        Split::Residual(groups) => {
+            for &tests in groups {
+                for &i in tests {
+                    fixed[i] = Some(false);
+                }
+            }
+            groups
+                .iter()
+                .map(|tests| tests.len() + 1)
+                .fold(1_usize, usize::saturating_mul)
         }
         Split::Arms(tests) => {
             for &i in tests {
@@ -136,7 +158,7 @@ fn split_paths(
         .values()
         .map(|groups| {
             let tests = groups.iter().flat_map(|g| g.tests.iter().copied());
-            if groups.iter().all(|g| g.statements.is_some()) {
+            if groups.iter().all(|g| g.statements.is_some() || g.neutral) {
                 return table_paths(tests.map(|i| statements[i]), 0);
             }
             let shared = tests

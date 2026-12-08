@@ -10,6 +10,8 @@ pub(super) struct Group {
     arms: Vec<Arm>,
     width: usize,
     pub statements: Option<StatementRegion>,
+    pub neutral: bool,
+    pub changes_environment: bool,
     splittable: bool,
 }
 
@@ -65,8 +67,12 @@ impl Structure {
         merge_ranges(&mut result.scopes);
         merge_ranges(&mut effects);
         result.relevant = affected(headers, code.len(), &effects);
-        for (id, group) in result.groups.iter().enumerate() {
+        let effects = group_effects(code, headers);
+        for (id, group) in result.groups.iter_mut().enumerate() {
             let span = headers[group.tests[0]].range.start..headers[group.end].range.end;
+            let (before, after) = (effects[group.tests[0]], effects[group.end]);
+            group.changes_environment = before.0 != after.0;
+            group.neutral = !group.changes_environment && before.1 == after.1;
             if !crosses(&result.scopes, span) {
                 result.gates.push(id);
             }
@@ -150,6 +156,30 @@ impl Structure {
     }
 }
 
+fn group_effects(code: &str, headers: &[Header]) -> Vec<(usize, usize)> {
+    let mut environment = 0;
+    let mut content = 0;
+    headers
+        .iter()
+        .enumerate()
+        .map(|(i, header)| {
+            let before = (environment, content);
+            if matches!(
+                header.directive,
+                Directive::Define(_) | Directive::Undef(_) | Directive::Line(_) | Directive::Error
+            ) {
+                environment += 1;
+            }
+            if let Some(next) = headers.get(i + 1) {
+                if !code[header.range.end..next.range.start].trim().is_empty() {
+                    content += 1;
+                }
+            }
+            before
+        })
+        .collect()
+}
+
 fn uncertain_or_measured(
     node: tree_sitter::Node<'_>,
     sets: &LanguageSets,
@@ -207,6 +237,8 @@ impl Group {
         Self {
             parent,
             statements: None,
+            neutral: false,
+            changes_environment: false,
             splittable: true,
             tests: vec![opener],
             end: opener,

@@ -99,7 +99,7 @@ pub fn visit(
             |_| Ok(true),
         )?
         .ok_or("no feasible preprocessor configuration")?;
-    factor::prove(&structure, &layout, &mut search, &baseline, &fixed, measure).map(Some)
+    factor::prove(&structure, &mut search, &baseline, &fixed, measure).map(Some)
 }
 
 pub(crate) struct Projection {

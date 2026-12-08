@@ -29,7 +29,6 @@ impl Totals {
 
 pub(super) fn prove(
     structure: &super::structure::Structure,
-    layout: &str,
     search: &mut Search,
     baseline: &Model,
     fixed: &[Option<bool>],
@@ -40,7 +39,6 @@ pub(super) fn prove(
     let budget = search.remaining;
     let mut partition = Partition {
         structure,
-        layout,
         prefer_splits: false,
     };
     let result = partition.maximize(search, fixed, &models, &focus, measure);
@@ -61,11 +59,11 @@ pub(super) fn prove(
 pub(super) enum Split<'a> {
     Symbols(&'a [String]),
     Arms(&'a [usize]),
+    Residual(&'a [&'a [usize]]),
 }
 
 struct Partition<'a> {
     structure: &'a super::structure::Structure,
-    layout: &'a str,
     prefer_splits: bool,
 }
 
@@ -140,25 +138,20 @@ impl Partition<'_> {
         let separator = shared::separator(self.structure, search, component);
         let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
         let gate = can_partition
-            .then(|| {
-                self.gate(search, component)
-                    .or_else(|| statements::residual(self.structure, search, component))
-            })
+            .then(|| self.gate(search, component))
             .flatten();
-        let split = separator
-            .as_deref()
-            .map(Split::Symbols)
-            .or_else(|| gate.map(Split::Arms));
+        let residual = can_partition
+            .then(|| statements::residual(self.structure, search, component))
+            .flatten();
+        let candidates = [
+            separator.as_deref().map(Split::Symbols),
+            gate.map(Split::Arms),
+            residual.as_deref().map(Split::Residual),
+        ];
+        let split = super::scoped::choose_split(self.structure, search, component, &candidates);
         if !self.prefer_splits || split.is_none() {
             let budget = search.remaining;
-            match super::scoped::maximum(
-                self.structure,
-                self.layout,
-                search,
-                component,
-                split,
-                measure,
-            ) {
+            match super::scoped::maximum(self.structure, search, component, split, measure) {
                 Ok(Some(total)) => return Ok(total),
                 Ok(None) => {}
                 Err(error) if self.prefer_splits && error == super::WORK_LIMIT => {
@@ -167,7 +160,8 @@ impl Partition<'_> {
                 Err(error) => return Err(error),
             }
         }
-        if let Some(symbol) = separator.as_ref().and_then(|names| names.first()) {
+        if let Some(Split::Symbols(symbols)) = split {
+            let symbol = &symbols[0];
             for value in [false, true] {
                 search.held.insert(symbol.clone(), value);
                 best = best.max(
@@ -178,7 +172,12 @@ impl Partition<'_> {
             search.held.remove(symbol);
             return Ok(best);
         }
-        let Some(tests) = gate else {
+        let tests = match split {
+            Some(Split::Residual(groups)) => Some(groups[0]),
+            Some(Split::Arms(tests)) => Some(tests),
+            _ => None,
+        };
+        let Some(tests) = tests else {
             search.explore(component, true, |source| {
                 best = best.max(measure(source, false)?.totals);
                 Ok(false)

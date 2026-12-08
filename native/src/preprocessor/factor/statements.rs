@@ -39,7 +39,9 @@ pub(super) fn maximum(
     let mut overrides: BTreeMap<(FunctionKey, bool), Vec<Choices>> = BTreeMap::new();
     let mut enclosing = None;
     let several_functions = active_groups(layout, search, component).any(|g| {
-        let current = &g.statements.as_ref().unwrap().function;
+        let Some(current) = g.statements.as_ref().map(|s| &s.function) else {
+            return false;
+        };
         enclosing.replace(current).is_some_and(|old| old != current)
     });
     for index in indices {
@@ -176,7 +178,9 @@ fn siblings(layout: &Structure, search: &Search, component: Component) -> Option
     }
     let mut tests = Vec::new();
     for group in active_groups(layout, search, component) {
-        group.statements.as_ref()?;
+        if !group.neutral {
+            group.statements.as_ref()?;
+        }
         tests.extend(group.tests.iter().copied());
     }
     (tests.len() > 1).then_some(tests)
@@ -186,20 +190,20 @@ pub(super) fn residual<'a>(
     layout: &'a Structure,
     search: &Search,
     component: Component,
-) -> Option<&'a [usize]> {
+) -> Option<Vec<&'a [usize]>> {
     if !layout.complete {
         return None;
     }
     let mut complete = 0;
-    let mut residual = None;
+    let mut residual = Vec::new();
     for group in active_groups(layout, search, component) {
         if group.statements.is_some() {
             complete += 1;
-        } else if residual.is_none() {
-            residual = Some(group.tests.as_slice());
+        } else if !group.neutral {
+            residual.push(group.tests.as_slice());
         }
     }
-    residual.filter(|_| complete > 1)
+    (complete > 1 && !residual.is_empty()).then_some(residual)
 }
 
 fn active_groups<'a, 's>(
