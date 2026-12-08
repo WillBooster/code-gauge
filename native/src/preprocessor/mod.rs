@@ -2,6 +2,7 @@ mod components;
 mod condition;
 mod macros;
 mod maxima;
+mod search;
 use crate::util::Source;
 use condition::Environment;
 use macros::Definition;
@@ -25,6 +26,7 @@ struct Header {
     directive: Directive,
 }
 
+#[derive(Clone, Copy)]
 struct Component<'a> {
     owners: &'a [usize],
     index: usize,
@@ -54,74 +56,98 @@ pub fn visit(
     let Some(headers) = headers(source, language)? else {
         return Ok(false);
     };
-    let owners = components::components(&headers, functions);
-    let mut remaining_work = 256 * 1024 * 1024_usize;
-    for component in 0..=owners.iter().copied().max().unwrap_or(0) {
-        visit_component(
-            code,
-            language,
-            &headers,
-            &owners,
-            component,
-            &mut remaining_work,
-            measure,
+    let owners = components::components(code, &headers, functions);
+    let mut search = Search {
+        code,
+        language,
+        headers: &headers,
+        remaining: 256 * 1024 * 1024,
+    };
+    let all = vec![0; headers.len()];
+    let baseline = search.baseline(&all)?;
+    for index in 0..=owners.iter().copied().max().unwrap_or(0) {
+        search.explore(
+            Component {
+                owners: &owners,
+                index,
+                baseline: &baseline,
+            },
+            |s| {
+                measure(index, s)?;
+                Ok(false)
+            },
         )?;
     }
     Ok(true)
 }
 
-// code-gauge-allow functionParameterCount -- each component shares the source, directives, work budget, and result collector
-fn visit_component(
-    code: &str,
-    language: &str,
-    headers: &[Header],
-    owners: &[usize],
-    component: usize,
-    remaining_work: &mut usize,
-    measure: &mut impl FnMut(usize, &str) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut env = Environment::new(language)?;
-    let Solution::Sat(baseline) = env.solver.check() else {
-        return Err("no baseline preprocessor configuration".into());
-    };
-    let mut has_configuration = false;
-    loop {
-        let model =
-            match env.solver.check_with_budget(100_000) {
-                Solution::Unsat => break,
+struct Search<'a> {
+    code: &'a str,
+    language: &'a str,
+    headers: &'a [Header],
+    remaining: usize,
+}
+
+impl Search<'_> {
+    fn baseline(&mut self, owners: &[usize]) -> Result<Model, String> {
+        let solver = smtlite::Solver::new();
+        let Solution::Sat(empty) = solver.check() else {
+            return Err("no baseline preprocessor configuration".into());
+        };
+        self.explore(
+            Component {
+                owners,
+                index: 0,
+                baseline: &empty,
+            },
+            |_| Ok(true),
+        )?
+        .ok_or_else(|| "no feasible preprocessor configuration".into())
+    }
+
+    // code-gauge-allow functionCognitiveComplexity -- each feasible solver assignment can stop the search or provide its next unexplored branch
+    fn explore(
+        &mut self,
+        component: Component<'_>,
+        mut visit: impl FnMut(&str) -> Result<bool, String>,
+    ) -> Result<Option<Model>, String> {
+        let mut env = Environment::new(self.language)?;
+        let mut paths = search::Paths::default();
+        let mut first = true;
+        loop {
+            self.remaining=self.remaining.checked_sub(self.code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
+            let mut path = Vec::new();
+            let answer = env
+                .solver
+                .check_assumptions_with_budget(&paths.assumptions, 100_000);
+            match answer {
                 Solution::Unknown => return Err(
                     "could not establish the maximum complexity across preprocessor configurations"
                         .into(),
                 ),
-                Solution::Sat(model) => model,
-            };
-        // Even independent switches can select exponentially many distinct source texts.
-        *remaining_work = remaining_work.checked_sub(code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
-        let mut path = Vec::new();
-        if let Some(projected) = project(
-            code,
-            headers,
-            &mut env,
-            &model,
-            &mut path,
-            Component {
-                owners,
-                index: component,
-                baseline: &baseline,
-            },
-        )? {
-            measure(component, &projected)?;
-            has_configuration = true;
+                Solution::Sat(model) => {
+                    let assignment = if first { component.baseline } else { &model };
+                    if let Some(source) = project(
+                        self.code,
+                        self.headers,
+                        &mut env,
+                        assignment,
+                        &mut path,
+                        component,
+                    )? {
+                        if visit(&source)? {
+                            return Ok(Some(model));
+                        }
+                    }
+                }
+                Solution::Unsat => {}
+            }
+            first = false;
+            if !paths.advance(path) {
+                return Ok(None);
+            }
         }
-        if path.is_empty() {
-            break;
-        }
-        env.solver.assert(exclude(path));
     }
-    if !has_configuration {
-        return Err("no feasible preprocessor configuration".into());
-    }
-    Ok(())
 }
 
 // code-gauge-allow functionNcss -- the directive match validates nesting while preserving source offsets
@@ -286,20 +312,4 @@ fn append(result: &mut String, code: &str, active: bool) {
             }
         }
     }
-}
-
-fn exclude(mut path: Vec<Bv>) -> Bv {
-    while path.len() > 1 {
-        path = path
-            .chunks(2)
-            .map(|p| {
-                if p.len() == 1 {
-                    p[0].clone()
-                } else {
-                    p[0].and(&p[1])
-                }
-            })
-            .collect();
-    }
-    path.pop().unwrap().not()
 }

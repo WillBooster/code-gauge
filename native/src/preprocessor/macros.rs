@@ -5,7 +5,7 @@ use crate::cpp::Tokens;
 pub struct Definition {
     pub name: String,
     parameters: Option<Vec<String>>,
-    replacement: Vec<String>,
+    pub(super) replacement: Vec<String>,
 }
 
 pub type Definitions<'a> = BTreeMap<&'a str, Option<&'a Definition>>;
