@@ -9,6 +9,7 @@ enum Expression {
     Conditional(Box<Self>, Box<Self>, Box<Self>),
     Symbol(String),
     Defined(String),
+    Multicharacter(String),
     Unary(String, Box<Self>),
     Binary(String, Box<Self>, Box<Self>),
 }
@@ -90,9 +91,7 @@ impl Expression {
                 "false" => Self::Literal(0, false),
                 key => Self::Symbol(key.into()),
             },
-            "char_literal" => {
-                return character_literal(text(node)).map(|v| Self::Literal(v, false))
-            }
+            "char_literal" => return character_literal(text(node)),
             "number_literal" => return number_literal(text(node)),
             "preproc_defined" => Self::Defined(text(node.named_child(0)?).into()),
             "parenthesized_expression" => return Self::read(node.named_child(0)?, code),
@@ -187,6 +186,7 @@ impl Expression {
         let zero = Bv::val(0, 64);
         match self {
             Self::Literal(value, unsigned) => Ok(Value::new(Bv::val(*value, 64), *unsigned)),
+            Self::Multicharacter(key) => Ok(Value::new(env.symbol(key, 64, model), false)),
             Self::Defined(key) => Ok(Value::new(
                 env.symbol(&format!("defined {key}"), 1, model).zext(64),
                 false,
@@ -365,16 +365,46 @@ fn number_literal(text: &str) -> Option<Expression> {
     ))
 }
 
-fn character_literal(token: &str) -> Option<u64> {
-    let (_, quoted) = token.split_once('\'')?;
-    let content = quoted.strip_suffix('\'')?;
-    if let Some(escaped) = content.strip_prefix('\\') {
-        return escape_value(escaped);
+fn character_literal(token: &str) -> Option<Expression> {
+    let (prefix, quoted) = token.split_once('\'')?;
+    let mut content = quoted.strip_suffix('\'')?;
+    let mut values = Vec::new();
+    while let Some(c) = content.chars().next() {
+        content = &content[c.len_utf8()..];
+        let value = if c == '\\' {
+            let end = escape_length(content)?;
+            let (escape, rest) = content.split_at(end);
+            content = rest;
+            escape_value(escape)?
+        } else {
+            u64::from(c)
+        };
+        values.push(value);
     }
-    let mut chars = content.chars();
-    let value = u64::from(chars.next()?);
-    chars.next().is_none().then_some(value)
+    match values.as_slice() {
+        [] => None,
+        [value] => Some(Expression::Literal(*value, false)),
+        _ => Some(Expression::Multicharacter(format!(
+            "multichar {prefix} {values:?}"
+        ))),
+    }
 }
+
+fn escape_length(s: &str) -> Option<usize> {
+    let first = s.chars().next()?;
+    Some(match first {
+        'u' => s.get(..5)?.len(),
+        'U' => s.get(..9)?.len(),
+        'x' => 1 + s[1..].bytes().take_while(u8::is_ascii_hexdigit).count(),
+        '0'..='7' => s
+            .bytes()
+            .take(3)
+            .take_while(|c| matches!(c, b'0'..=b'7'))
+            .count(),
+        c => c.len_utf8(),
+    })
+}
+
 fn cpp_operator(token: &str) -> &str {
     match token {
         "and" => "&&",
