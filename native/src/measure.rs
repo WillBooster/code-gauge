@@ -34,10 +34,12 @@ pub fn measure(
         include_cross_file_data,
         duplication_settings,
     )?;
-    crate::preprocessor::apply_maxima(&mut metrics, &physical, language.name, |source| {
-        measure_source(source, language, false, false, duplication_settings)
-            .map(|(metrics, _)| metrics)
-    })?;
+    crate::preprocessor::apply_maxima(
+        &mut metrics,
+        &physical,
+        language.name,
+        |source, original| measure_projection(source, language, original),
+    )?;
     Ok(metrics)
 }
 
@@ -73,6 +75,83 @@ fn measure_source<'a>(
             candidates.push(node);
         }
     });
+    let (configured, halstead_counts) = measure_functions(root, code, language, candidates, None);
+    let function_metrics = configured.functions;
+    let tokenized = tokenize(root, code);
+
+    let metrics = NativeMetrics {
+        language: language.name.to_string(),
+        bytes: code.code.len(),
+        lines,
+        code_line_numbers: {
+            let mut sorted: Vec<usize> = code_line_numbers.iter().copied().collect();
+            sorted.sort_unstable();
+            sorted
+        },
+        // McCabe's v = e - n + 2p over the file's components: every function, every initializer
+        // block, and the module body when the file runs top-level code; decisions outside functions
+        // belong to the file.
+        cyclomatic_complexity: configured.cyclomatic_complexity,
+        cognitive_complexity: configured.cognitive_complexity,
+        max_cognitive_complexity: function_metrics
+            .iter()
+            .map(|function| function.cognitive_complexity)
+            .max()
+            .unwrap_or(0),
+        nesting_depth: configured.nesting_depth,
+        ncss_count: configured.ncss,
+        duplication: measure_duplication(&tokenized, &code_line_numbers, duplication_settings),
+        cross_file_data: include_cross_file_data.then(|| {
+            to_cross_file_data(
+                &tokenized,
+                &code_line_numbers,
+                duplication_settings.min_tokens,
+            )
+        }),
+        halstead_counts: halstead_counts.expect("physical file measures Halstead counts"),
+        functions: function_metrics,
+        syntax_tree: include_syntax_tree.then(|| root.to_sexp()),
+    };
+    drop(tokenized);
+    Ok((metrics, source))
+}
+
+pub(crate) type PhysicalFunctions<'a> = FxHashMap<(usize, Option<String>), &'a FunctionMetrics>;
+
+pub(crate) struct Configuration {
+    pub functions: Vec<FunctionMetrics>,
+    pub cyclomatic_complexity: u64,
+    pub cognitive_complexity: u64,
+    pub nesting_depth: u64,
+    ncss: u64,
+}
+
+fn measure_projection(
+    code: &str,
+    language: &LanguageDefinition,
+    original: &PhysicalFunctions<'_>,
+) -> Result<Configuration, String> {
+    let (tree, source) = parse_source(code, language)?;
+    let _index = TreeIndex::new(&tree, language)?;
+    let root = tree.root_node();
+    let sets = LanguageSets::of(language);
+    let mut candidates = Vec::new();
+    visit_named_nodes(root, |node| {
+        if sets.function_nodes.contains(node) || INITIALIZER_KINDS.contains(node) {
+            candidates.push(node);
+        }
+    });
+    Ok(measure_functions(root, &source, language, candidates, Some(original)).0)
+}
+
+fn measure_functions<'t>(
+    root: Node<'t>,
+    code: &Source<'_>,
+    language: &LanguageDefinition,
+    candidates: Vec<Node<'t>>,
+    original: Option<&PhysicalFunctions<'_>>,
+) -> (Configuration, Option<HalsteadCounts>) {
+    let sets = LanguageSets::of(language);
     let initializer_block_count = count_initializer_blocks(&candidates);
     let functions: Vec<Node<'_>> = candidates
         .into_iter()
@@ -84,9 +163,16 @@ fn measure_source<'a>(
         .collect();
 
     let body_metrics = measure_function_body_metrics(root, sets, code);
-    let (halstead_counts, mut halstead_counts_by_function) =
-        measure_halstead(root, &functions, code);
-    let dep_degrees = measure_dep_degrees(root, &functions, code, &sets.function_nodes);
+    let (file_counts, mut halstead, dep_degrees) = if original.is_none() {
+        let (file_counts, halstead) = measure_halstead(root, &functions, code);
+        (
+            Some(file_counts),
+            halstead,
+            measure_dep_degrees(root, &functions, code, &sets.function_nodes),
+        )
+    } else {
+        (None, FxHashMap::default(), FxHashMap::default())
+    };
     let inline_namespaces = crate::container::find_inline_namespaces(root, code);
     let function_metrics: Vec<FunctionMetrics> = functions
         .iter()
@@ -105,7 +191,30 @@ fn measure_source<'a>(
                     &inline_namespaces,
                 )
             });
+            let anchor = node
+                .child_by_field_name("name")
+                .or_else(|| node.child_by_field_name("declarator"))
+                .unwrap_or(*node)
+                .start_byte();
+            let previous = original
+                .and_then(|m| m.get(&(anchor, name.clone())))
+                .filter(|f| {
+                    (f.end_line, f.end_column)
+                        == (node.end_position().row + 1, node.end_position().column / 2)
+                });
+            let halstead_counts = halstead
+                .remove(&node.id())
+                .or_else(|| previous.map(|f| f.halstead_counts.clone()))
+                .unwrap_or_else(|| count_halstead(*node, &FxHashSet::default(), code).0);
+            let dep_degree = dep_degrees
+                .get(&node.id())
+                .copied()
+                .or_else(|| previous.map(|f| f.dep_degree))
+                .unwrap_or_else(|| {
+                    measure_dep_degrees(*node, &[*node], code, &sets.function_nodes)[&node.id()]
+                });
             FunctionMetrics {
+                anchor,
                 name,
                 container_name,
                 node_type: node.kind_name().to_string(),
@@ -124,57 +233,29 @@ fn measure_source<'a>(
                 nesting_depth: body_metrics.nesting_depth,
                 ncss: body_metrics.ncss,
                 parameter_count: count_parameters(*node, code),
-                halstead_counts: halstead_counts_by_function
-                    .remove(&node.id())
-                    .expect("every function's Halstead counts are measured"),
-                dep_degree: dep_degrees[&node.id()],
+                halstead_counts,
+                dep_degree,
             }
         })
         .collect();
 
-    let tokenized = tokenize(root, code);
-
-    let metrics = NativeMetrics {
-        language: language.name.to_string(),
-        bytes: code.code.len(),
-        lines,
-        code_line_numbers: {
-            let mut sorted: Vec<usize> = code_line_numbers.iter().copied().collect();
-            sorted.sort_unstable();
-            sorted
+    let cyclomatic_complexity = function_metrics
+        .iter()
+        .map(|function| function.cyclomatic_complexity)
+        .sum::<u64>()
+        + body_metrics.top_level_decisions
+        + u64::from(language.executes_top_level || has_top_level_statements(root, language))
+        + initializer_block_count;
+    (
+        Configuration {
+            functions: function_metrics,
+            cyclomatic_complexity,
+            cognitive_complexity: body_metrics.cognitive_complexity,
+            nesting_depth: body_metrics.nesting_depth,
+            ncss: body_metrics.ncss,
         },
-        // McCabe's v = e - n + 2p over the file's components: every function, every initializer
-        // block, and the module body when the file runs top-level code; decisions outside functions
-        // belong to the file.
-        cyclomatic_complexity: function_metrics
-            .iter()
-            .map(|function| function.cyclomatic_complexity)
-            .sum::<u64>()
-            + body_metrics.top_level_decisions
-            + u64::from(language.executes_top_level || has_top_level_statements(root, language))
-            + initializer_block_count,
-        cognitive_complexity: body_metrics.cognitive_complexity,
-        max_cognitive_complexity: function_metrics
-            .iter()
-            .map(|function| function.cognitive_complexity)
-            .max()
-            .unwrap_or(0),
-        nesting_depth: body_metrics.nesting_depth,
-        ncss_count: body_metrics.ncss,
-        duplication: measure_duplication(&tokenized, &code_line_numbers, duplication_settings),
-        cross_file_data: include_cross_file_data.then(|| {
-            to_cross_file_data(
-                &tokenized,
-                &code_line_numbers,
-                duplication_settings.min_tokens,
-            )
-        }),
-        halstead_counts,
-        functions: function_metrics,
-        syntax_tree: include_syntax_tree.then(|| root.to_sexp()),
-    };
-    drop(tokenized);
-    Ok((metrics, source))
+        file_counts,
+    )
 }
 
 /// Initializer blocks run code of their own, so each is a component like a function: Java static

@@ -39,6 +39,8 @@ pub struct LineMetrics {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FunctionMetrics {
+    #[serde(skip)]
+    pub anchor: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The class-like declaration the function is a member of.
@@ -157,7 +159,7 @@ pub struct CrossFileTokenRange {
     pub end_line: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HalsteadCounts {
     pub distinct_operators: usize,
