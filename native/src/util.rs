@@ -230,6 +230,7 @@ fn compatible_csharp_context(
 
 pub fn csharp_conditional(line: &str) -> Option<&str> {
     let name = line
+        .trim_start_matches('\u{feff}')
         .trim_start()
         .strip_prefix('#')?
         .trim_start()

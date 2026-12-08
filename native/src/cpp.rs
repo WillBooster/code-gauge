@@ -14,7 +14,7 @@ pub fn adjustments(source: &str) -> Adjustments {
     let mut result = Adjustments::default();
     let mut open: Vec<Guard> = Vec::new();
     let mut condition = Condition::default();
-    let mut tokens = Tokens { source, offset: 0 };
+    let mut tokens = Tokens::file(source);
     let mut line_start = true;
     let mut after_if = false;
     let mut specifier = None;
@@ -238,12 +238,16 @@ impl<'a> Tokens<'a> {
         Self { source, offset: 0 }
     }
 
+    fn file(source: &'a str) -> Self {
+        Self {
+            source,
+            offset: source.len() - source.trim_start_matches('\u{feff}').len(),
+        }
+    }
+
     pub fn directives(code: &str, csharp: bool) -> Vec<(Range<usize>, String, String)> {
         let mut result = Vec::new();
-        let mut tokens = Tokens {
-            source: code,
-            offset: code.len() - code.strip_prefix('\u{feff}').unwrap_or(code).len(),
-        };
+        let mut tokens = Tokens::file(code);
         let mut line_start = true;
         while let Some((start, token)) = tokens.next() {
             if csharp && tokens.skip_csharp_string(start) {
