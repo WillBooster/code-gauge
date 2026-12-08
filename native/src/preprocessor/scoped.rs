@@ -165,11 +165,13 @@ fn score_tables(
             cc.push((constraint.clone(), score.decisions));
             cog.push((constraint, score.cognitive));
         }
-        decisions.add(&cc, base.decisions);
-        cognitive.add(&cog, base.cognitive);
+        decisions.add(cc);
+        cognitive.add(cog);
     }
-    let (Some(decisions), Some(cognitive)) = (decisions.maximum(env), cognitive.maximum(env))
-    else {
+    let Some(decisions) = decisions.maximum(env) else {
+        return Ok(None);
+    };
+    let Some(cognitive) = cognitive.maximum(env) else {
         return Ok(None);
     };
     Ok(Some(Totals {
@@ -226,38 +228,65 @@ fn enumerate(
 }
 
 struct Objective {
-    value: Bv,
-    lower: u64,
+    base: u64,
     upper: u64,
+    regions: Vec<BTreeMap<u64, Bv>>,
 }
 
 impl Objective {
     fn new(base: u64) -> Self {
         Self {
-            value: Bv::val(base, 64),
-            lower: base,
+            base,
             upper: base,
+            regions: Vec::new(),
         }
     }
-    fn add(&mut self, cells: &[(Bv, u64)], base: u64) {
-        let mut delta = Bv::val(0, 64);
-        let mut best = base;
+
+    fn add(&mut self, cells: Vec<(Bv, u64)>) {
+        let mut scores = BTreeMap::<u64, Bv>::new();
+        let mut best = self.base;
         for (constraint, score) in cells {
-            if *score != base {
-                delta = Bv::ite(constraint, &Bv::val(score.wrapping_sub(base), 64), &delta);
-            }
-            best = best.max(*score);
+            best = best.max(score);
+            scores
+                .entry(score)
+                .and_modify(|old| *old = old.or(&constraint))
+                .or_insert(constraint);
         }
-        self.value = self.value.add(&delta);
-        self.upper += best - base;
+        self.upper += best - self.base;
+        if scores.len() != 1 || !scores.contains_key(&self.base) {
+            self.regions.push(scores);
+        }
     }
+
     fn maximum(self, env: &Environment) -> Option<u64> {
-        let (mut lo, mut hi) = (self.lower, self.upper);
+        let (mut lo, mut hi) = (self.base, self.upper);
+        if lo == hi {
+            return Some(lo);
+        }
+        if let Some(best) = self.maximum_from_scores(env) {
+            return Some(best);
+        }
+        let width = u64::BITS - hi.leading_zeros();
+        let mut value = Bv::val(self.base, width);
+        for region in self.regions {
+            let mut delta = Bv::val(0, width);
+            for (score, predicate) in region {
+                if score == self.base {
+                    continue;
+                }
+                delta = Bv::ite(
+                    &predicate,
+                    &Bv::val(score.wrapping_sub(self.base), width),
+                    &delta,
+                );
+            }
+            value = value.add(&delta);
+        }
         while lo < hi {
             let mid = lo + (hi - lo).div_ceil(2);
             match env
                 .solver
-                .check_assumptions_with_budget(&[self.value.uge(&Bv::val(mid, 64))], 100_000)
+                .check_assumptions_with_budget(&[value.uge(&Bv::val(mid, width))], 100_000)
             {
                 Solution::Unknown => return None,
                 Solution::Sat(_) => lo = mid,
@@ -265,5 +294,35 @@ impl Objective {
             }
         }
         Some(lo)
+    }
+    fn maximum_from_scores(&self, env: &Environment) -> Option<u64> {
+        let mut paths = vec![(i128::from(self.base), Bv::val(1, 1))];
+        for region in &self.regions {
+            if paths.len().saturating_mul(region.len()) > 128 {
+                return None;
+            }
+            let mut next = Vec::new();
+            for (total, path) in paths {
+                for (&score, condition) in region {
+                    next.push((
+                        total + i128::from(score) - i128::from(self.base),
+                        path.and(condition),
+                    ));
+                }
+            }
+            paths = next;
+        }
+        paths.sort_unstable_by_key(|(score, _)| std::cmp::Reverse(*score));
+        for (score, path) in paths {
+            if score <= i128::from(self.base) {
+                break;
+            }
+            match env.solver.check_assumptions_with_budget(&[path], 2048) {
+                Solution::Sat(_) => return u64::try_from(score).ok(),
+                Solution::Unsat => {}
+                Solution::Unknown => return None,
+            }
+        }
+        Some(self.base)
     }
 }
