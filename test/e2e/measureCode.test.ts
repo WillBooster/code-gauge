@@ -108,6 +108,15 @@ const languageCases: LanguageCase[] = [
 ];
 
 describe('measureCode: per-language parsing', () => {
+  it('counts C++ implementations whose bodies are visible in the source', () => {
+    const code = `struct Reader {
+      int read() FORWARD_BODY(value)
+      int value;
+      void reset() REQUIRES(lock) {}
+    };`;
+    expect(measureCode(code, { language: 'cpp' }).functions.map((fn) => fn.name)).toEqual(['reset']);
+  });
+
   for (const testCase of languageCases) {
     it(`measures ${testCase.name} code from the syntax tree`, () => {
       const code = readFixture(testCase.fixture);
