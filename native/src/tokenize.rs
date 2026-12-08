@@ -522,11 +522,11 @@ fn collect_arm_tokens<'a>(
         }
         if start < clip.start || end > clip.end {
             collect_arm_tokens(child, clip, code, tokens, structure);
-        } else {
-            let range = collect_node_tokens(child, code, tokens, structure, &mut Vec::new());
-            if is_statement_container(node) && is_run_statement(child, code) {
-                statements.push(range);
-            }
+            continue;
+        }
+        let range = collect_node_tokens(child, code, tokens, structure, &mut Vec::new());
+        if is_statement_container(node) && is_run_statement(child, code) {
+            statements.push(range);
         }
     }
     record_statement_run(statements, false, structure);
