@@ -42,6 +42,10 @@ pub struct FunctionMetrics {
     #[serde(skip)]
     pub anchor: usize,
     #[serde(skip)]
+    pub body_anchor: Option<usize>,
+    #[serde(skip)]
+    pub alternate_anchors: Vec<usize>,
+    #[serde(skip)]
     pub tokens: Vec<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

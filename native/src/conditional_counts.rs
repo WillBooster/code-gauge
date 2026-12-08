@@ -20,6 +20,7 @@ struct Guard {
 
 #[derive(Default)]
 struct Occurrences {
+    declaration: u64,
     clauses: FxHashSet<usize>,
     statements: FxHashMap<(usize, u16), u64>,
     tokens: FxHashMap<usize, (bool, String)>,
@@ -92,7 +93,7 @@ impl<'a> ConditionalCounts<'a> {
             .or_default();
         entry.conditional |=
             section.contains(&span.start) || self.sections[next - 1].end >= span.end;
-        entry.record(node, function.anchor, code, sets);
+        entry.record(node, code, sets);
         for &(at, selected) in selections {
             if self
                 .guards
@@ -107,14 +108,21 @@ impl<'a> ConditionalCounts<'a> {
     pub fn apply(mut self, functions: &mut [FunctionMetrics]) {
         let mut guards = FxHashMap::default();
         for f in functions {
-            let Some(mut events) = self
+            let mut events = self
                 .functions
                 .remove(&(f.anchor, f.name.clone()))
-                .filter(|e| e.conditional)
-            else {
+                .unwrap_or_default();
+            for &anchor in &f.alternate_anchors {
+                if let Some(other) = self.functions.remove(&(anchor, f.name.clone())) {
+                    events.merge(other);
+                }
+            }
+            if !events.conditional {
                 continue;
-            };
-            f.ncss = events.statements.values().sum::<u64>() + events.clauses.len() as u64;
+            }
+            f.ncss = events.declaration
+                + events.statements.values().sum::<u64>()
+                + events.clauses.len() as u64;
             let mut totals = TokenCounts::default();
             for (_, (op, text)) in events.tokens {
                 totals.add(op, &text);
@@ -133,7 +141,21 @@ impl<'a> ConditionalCounts<'a> {
 }
 
 impl Occurrences {
-    fn record(&mut self, root: Node<'_>, anchor: usize, code: &Source<'_>, sets: &LanguageSets) {
+    fn merge(&mut self, other: Self) {
+        self.declaration = self.declaration.max(other.declaration);
+        self.conditional |= other.conditional;
+        self.clauses.extend(other.clauses);
+        self.tokens.extend(other.tokens);
+        for (key, n) in other.statements {
+            let count = self.statements.entry(key).or_default();
+            *count = (*count).max(n);
+        }
+        for (at, state) in other.guards {
+            *self.guards.entry(at).or_default() |= state;
+        }
+    }
+
+    fn record(&mut self, root: Node<'_>, code: &Source<'_>, sets: &LanguageSets) {
         let mut pending = vec![(root, true)];
         while let Some((node, visit_tokens)) = pending.pop() {
             let own = crate::ncss::visit_ncss(
@@ -151,17 +173,14 @@ impl Occurrences {
                         .insert(keyword.unwrap_or(alternative).start_byte());
                 },
             );
-            if own > 0 || node == root {
-                let position = if node == root {
-                    anchor
-                } else {
-                    node.start_byte()
-                };
+            if node == root {
+                self.declaration = self.declaration.max(own.max(1));
+            } else if own > 0 {
                 let count = self
                     .statements
-                    .entry((position, node.kind_id()))
+                    .entry((node.start_byte(), node.kind_id()))
                     .or_default();
-                *count = (*count).max(own.max(u64::from(node == root)));
+                *count = (*count).max(own);
             }
             let descend = visit_tokens
                 && visit_halstead_token(node, code, |op, text| {
