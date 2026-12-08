@@ -21,7 +21,7 @@ pub(super) fn expand(
         if !direct {
             arg = rescan(arg, local, work, depth + 1, site)?.into();
         }
-        return Ok(Some(header_query(name, &arg)));
+        return Ok(Some(header_query(name, &arg, site)?));
     }
     if matches!(name, "__has_c_attribute" | "__has_cpp_attribute")
         || !crate::cpp::identifier(name)
@@ -47,46 +47,48 @@ fn external_key(
     site: Option<&Site>,
 ) -> Result<String, String> {
     let mut key = String::from(name);
-    for t in &arg {
-        write!(key, " {}:{}", t.source().len(), t.source()).unwrap();
-    }
+    append_tokens(&mut key, &arg);
     if arg
         .iter()
         .any(|t| local.contains_key(t.text.as_str()) || t.text == "__LINE__")
     {
         let expanded = rescan(arg, local, work, depth + 1, site)?;
         key.push('|');
-        append_expansion(&mut key, expanded);
+        append_tokens(&mut key, &expanded);
     }
     Ok(key)
 }
 
-fn append_expansion(key: &mut String, expanded: Vec<Token>) {
-    for t in expanded {
-        match t.spelling {
-            Some(parts) => {
-                for part in parts {
-                    let (kind, text) = match part {
-                        super::Part::Decimal(expr) => ("line", expr),
-                        super::Part::Text(text) => ("text", text),
-                    };
-                    write!(key, " {kind}{}:{text}", text.len()).unwrap();
-                }
-            }
-            None => write!(key, " text{}:{}", t.text.len(), t.text).unwrap(),
+fn append_tokens<'a>(key: &mut String, tokens: impl IntoIterator<Item = &'a Token>) {
+    for token in tokens {
+        key.push('[');
+        for part in token.source_parts().iter() {
+            let (kind, text) = match part {
+                super::Part::Decimal(expr) => ("line", expr),
+                super::Part::Text(text) => ("text", text),
+            };
+            write!(key, "{kind}{}:{text}", text.len()).unwrap();
         }
+        key.push(']');
     }
 }
 
-fn header_query(name: &str, arg: &VecDeque<Token>) -> Token {
+fn header_query(name: &str, arg: &VecDeque<Token>, site: Option<&Site>) -> Result<Token, String> {
     let mut spelling = String::from(name);
     for (i, t) in arg.iter().enumerate() {
         if i != 0 && t.spaced {
             spelling.push(' ');
         }
-        spelling.push_str(t.source());
+        match t.original.as_deref() {
+            Some([super::Part::Text(text)]) => spelling.push_str(text),
+            Some(parts) if let Some(site) = site => spelling.push_str(&(site.lookup)(parts)?),
+            _ => spelling.push_str(&t.text),
+        }
     }
-    Token::new(format!(r#""header available"("{}")"#, hex(&spelling)))
+    Ok(Token::new(format!(
+        r#""header available"("{}")"#,
+        hex(&spelling)
+    )))
 }
 
 fn hex(text: &str) -> String {

@@ -116,7 +116,7 @@ pub(super) fn spacing(text: &str) -> Vec<bool> {
 #[derive(Clone)]
 struct Token {
     text: String,
-    original: Option<String>,
+    original: Option<Vec<Part>>,
     hidden: BTreeSet<String>,
     spaced: bool,
     line: usize,
@@ -158,13 +158,16 @@ impl Token {
         }
     }
 
-    fn source(&self) -> &str {
-        self.original.as_deref().unwrap_or(&self.text)
+    fn source_parts(&self) -> Cow<'_, [Part]> {
+        match self.original.as_ref().or(self.spelling.as_ref()) {
+            Some(parts) => Cow::Borrowed(parts),
+            None => Cow::Owned(vec![Part::Text(self.text.clone())]),
+        }
     }
 
     fn new(source: String) -> Self {
         let (text, original) = match identifier_value(&source) {
-            Cow::Owned(value) => (value, Some(source)),
+            Cow::Owned(value) => (value, Some(vec![Part::Text(source)])),
             Cow::Borrowed(_) => (source, None),
         };
         Self {
@@ -527,20 +530,14 @@ fn stringify(tokens: &[Token]) -> Token {
             text.push(' ');
         }
         let escape = token.text.contains(['"', '\'']);
-        if let Some(raw) = &token.original {
-            append_quoted(&mut text, raw, escape);
-        } else if let Some(spelling) = &token.spelling {
-            for part in spelling {
-                match part {
-                    Part::Text(s) => append_quoted(&mut text, s, escape),
-                    Part::Decimal(_) => {
-                        parts.push(Part::Text(std::mem::take(&mut text)));
-                        parts.push(part.clone());
-                    }
+        for part in token.source_parts().iter() {
+            match part {
+                Part::Text(s) => append_quoted(&mut text, s, escape),
+                Part::Decimal(_) => {
+                    parts.push(Part::Text(std::mem::take(&mut text)));
+                    parts.push(part.clone());
                 }
             }
-        } else {
-            append_quoted(&mut text, &token.text, escape);
         }
     }
     text.push('"');
@@ -605,21 +602,19 @@ fn paste_pair(output: &mut [Token], rhs: Option<Token>) -> Result<(), String> {
     let lhs = output.last_mut().ok_or("missing left token at ##")?;
     let rhs = rhs.ok_or("missing right token at ##")?;
     if lhs.original.is_some() || rhs.original.is_some() {
-        lhs.original = Some(format!("{}{}", lhs.source(), rhs.source()));
+        let mut parts = lhs.source_parts().into_owned();
+        append_parts(&mut parts, rhs.source_parts().into_owned());
+        lhs.original = Some(parts);
     }
     if lhs.spelling.is_some() || rhs.spelling.is_some() {
         let parts = lhs
             .spelling
             .get_or_insert_with(|| vec![Part::Text(lhs.text.clone())]);
-        for part in rhs
-            .spelling
-            .unwrap_or_else(|| vec![Part::Text(rhs.text.clone())])
-        {
-            match (parts.last_mut(), part) {
-                (Some(Part::Text(previous)), Part::Text(text)) => previous.push_str(&text),
-                (_, part) => parts.push(part),
-            }
-        }
+        append_parts(
+            parts,
+            rhs.spelling
+                .unwrap_or_else(|| vec![Part::Text(rhs.text.clone())]),
+        );
     }
     lhs.text.push_str(&rhs.text);
     if lhs.spelling.is_none() && crate::cpp::identifier(&lhs.text) {
@@ -627,4 +622,13 @@ fn paste_pair(output: &mut [Token], rhs: Option<Token>) -> Result<(), String> {
     }
     lhs.hidden.retain(|s| rhs.hidden.contains(s));
     Ok(())
+}
+
+fn append_parts(parts: &mut Vec<Part>, suffix: Vec<Part>) {
+    for part in suffix {
+        match (parts.last_mut(), part) {
+            (Some(Part::Text(previous)), Part::Text(text)) => previous.push_str(&text),
+            (_, part) => parts.push(part),
+        }
+    }
 }
