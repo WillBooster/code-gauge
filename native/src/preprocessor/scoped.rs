@@ -17,9 +17,10 @@ pub(super) fn maximum(
     layout: &str,
     search: &mut Search,
     component: Component,
+    has_split: bool,
     measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
 ) -> Result<Option<Totals>, String> {
-    let Some(regions) = layout::regions(structure, layout, search, component) else {
+    let Some(regions) = layout::regions(structure, layout, search, component, has_split) else {
         return Ok(None);
     };
     search.used_regions = true;

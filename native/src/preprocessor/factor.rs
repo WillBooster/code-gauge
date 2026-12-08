@@ -124,14 +124,28 @@ impl Partition<'_> {
         {
             return Ok(total);
         }
+        let separator = shared::separator(self.structure, search, component);
+        let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
+        let gate = can_partition
+            .then(|| {
+                self.gate(search, component)
+                    .or_else(|| statements::residual(self.structure, search, component))
+            })
+            .flatten();
         if let Some(layout) = self.layout {
-            if let Some(total) =
-                super::scoped::maximum(self.structure, layout, search, component, measure)?
-            {
+            let has_split = separator.is_some() || gate.is_some();
+            if let Some(total) = super::scoped::maximum(
+                self.structure,
+                layout,
+                search,
+                component,
+                has_split,
+                measure,
+            )? {
                 return Ok(total);
             }
         }
-        if let Some(symbol) = shared::separator(self.structure, search, component) {
+        if let Some(symbol) = separator {
             for value in [false, true] {
                 search.held.insert(symbol.clone(), value);
                 best = best.max(
@@ -142,13 +156,6 @@ impl Partition<'_> {
             search.held.remove(&symbol);
             return Ok(best);
         }
-        let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
-        let gate = can_partition
-            .then(|| {
-                self.gate(search, component)
-                    .or_else(|| statements::residual(self.structure, search, component))
-            })
-            .flatten();
         let Some(tests) = gate else {
             search.explore(component, true, |source| {
                 best = best.max(measure(source)?);

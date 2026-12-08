@@ -12,6 +12,7 @@ pub(super) fn regions(
     text: &str,
     search: &Search,
     component: Component,
+    has_split: bool,
 ) -> Option<Regions> {
     if !structure.complete || structure.scopes.len() < 2 {
         return None;
@@ -41,7 +42,7 @@ pub(super) fn regions(
         }
     }
     let indices: BTreeSet<_> = owners.iter().flatten().copied().collect();
-    (indices.len() > 1 && economical(&owners, shared.len())).then_some(Regions {
+    (indices.len() > 1 && (!has_split || economical(&owners, shared.len()))).then_some(Regions {
         owners,
         indices,
         shared,
