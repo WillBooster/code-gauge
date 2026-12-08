@@ -20,6 +20,7 @@ impl Default for Mapping {
 }
 
 pub(super) struct Site<'a> {
+    pub cpp: bool,
     pub lookup: &'a super::names::Lookup<'a>,
     pub mapping: &'a Mapping,
     pub header: &'a Header,
@@ -64,6 +65,7 @@ impl Mapping {
             defs,
             !cpp,
             Some(&Site {
+                cpp,
                 mapping: self,
                 lookup,
                 header,

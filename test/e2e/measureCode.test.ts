@@ -861,6 +861,19 @@ int f(int x) {
     expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
   });
 
+  it('keeps repeated external macro calls with token-fragment arguments consistent', () => {
+    const source = `int f(int x) {
+#if CHECK(VERSION, < 5)
+  if (x > 0) return 1;
+#endif
+#if !CHECK(VERSION, < 5)
+  if (x < 0) return 2;
+#endif
+  return 0;
+}`;
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+  });
+
   it('uses the same header availability for an expanded stringified path and a literal', () => {
     const source = `#define QUOTE_(x) #x
 #define QUOTE(x) QUOTE_(x)

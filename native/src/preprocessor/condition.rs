@@ -10,6 +10,7 @@ enum Expression {
     Symbol(String),
     Defined(String),
     Attribute(String),
+    ExternalCall(String, String),
     Header(String),
     Multicharacter(String),
     PastedInteger(Box<Self>),
@@ -180,6 +181,10 @@ impl Expression {
         let arg = args.named_child(0);
         Some(match function {
             "defined" => Self::Defined(text(arg?).into()),
+            r#""external macro""# => Self::ExternalCall(
+                text(arg?).into(),
+                format!("external call {}", text(args.named_child(1)?)),
+            ),
             r#""header available""# => Self::Header(text(arg?).into()),
             r#""attribute support""# => Self::Attribute(text(arg?).into()),
             r#""pasted integer""# => Self::PastedInteger(Box::new(Self::read(arg?, code)?)),
@@ -261,6 +266,11 @@ impl Expression {
             Self::Radix(radix, key, arg) => {
                 let arg = arg.value(env, model)?;
                 Ok(env.radix_value(*radix, key, arg))
+            }
+            Self::ExternalCall(name, key) => {
+                let mut value = env.identifier(key, model)?;
+                value.valid = env.symbol(&format!("defined {name}"), 1, model);
+                Ok(value)
             }
             Self::Header(key) => Ok(Value::new(env.symbol(key, 1, model).zext(64), false)),
             Self::Attribute(key) => Ok(Value::new(env.symbol(key, 63, model).zext(64), false)),

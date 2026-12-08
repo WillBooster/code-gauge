@@ -1,4 +1,4 @@
-mod include;
+mod invocation;
 
 use super::{
     location::Site,
@@ -216,7 +216,7 @@ fn rescan(
             expand_defined(&mut input, local, &mut output, site)?;
             continue;
         }
-        if let Some(query) = include::expand(&token, &mut input, local, work, depth, site)? {
+        if let Some(query) = invocation::expand(&token, &mut input, local, work, depth, site)? {
             output.push(query);
             continue;
         }

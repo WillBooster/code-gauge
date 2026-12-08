@@ -353,6 +353,7 @@ fn project(
                 return Ok(Some(false));
             }
             let site = location::Site {
+                cpp: search.language == "cpp",
                 mapping: &mapping,
                 header,
                 lookup: &lookup,
