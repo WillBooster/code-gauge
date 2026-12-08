@@ -211,7 +211,7 @@ fn measure_functions<'t>(
                 .copied()
                 .or_else(|| previous.map(|f| f.dep_degree))
                 .unwrap_or_else(|| {
-                    measure_dep_degrees(*node, &[*node], code, &sets.function_nodes)[&node.id()]
+                    measure_dep_degrees(root, &[*node], code, &sets.function_nodes)[&node.id()]
                 });
             FunctionMetrics {
                 anchor,
@@ -479,7 +479,7 @@ fn parse_metric_input<'a>(
         && code.contains('#')
         && code
             .lines()
-            .any(|line| matches!(crate::util::csharp_conditional(line), Some("elif" | "else")));
+            .any(|line| matches!(crate::util::csharp_conditional(line), Some("if")));
     let c_adjustments = matches!(language.name, "c" | "cpp")
         && (code.contains("\\\n")
             || code.contains("\\\r")

@@ -31,6 +31,9 @@ pub fn adjustments(source: &str) -> Adjustments {
             line_start = true;
             after_if = false;
             specifier = None;
+        } else if is_comment(token) {
+            result.comments.push(start..start + token.len());
+            line_start |= token.contains('\n');
         } else if token == "\n" {
             line_start = true;
         } else if !is_trivia(token) {
@@ -150,12 +153,9 @@ fn record_guard(
             let optional = group.headers.len() == 2;
             let split_block = optional && (group.braces > 0 || group.closes_outer_block);
             if group.else_seam || group.boolean_continuation || split_block {
-                // Select one arm for the source tree. Two alternative closing braces can
-                // terminate the enclosing function before its unconditional statements.
-                gaps.push(group.headers[0].clone());
-                gaps.push(group.headers[1].start..group.headers.last().unwrap().end);
+                gaps.extend(group.headers.iter().cloned());
                 if let Some(parent) = open.last_mut() {
-                    parent.else_seam |= group.else_seam || split_block;
+                    parent.else_seam |= group.else_seam;
                     parent.boolean_continuation |= parent.condition && group.boolean_continuation;
                 }
             }

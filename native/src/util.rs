@@ -119,7 +119,7 @@ impl<'a> Source<'a> {
                 group.push(span);
                 if word == "endif" {
                     let (first, group) = open.pop().unwrap();
-                    if group.len() > 2
+                    if group.len() >= 2
                         && compatible_csharp_context(first, parent, self, group.last().unwrap().end)
                     {
                         groups.push(group);
