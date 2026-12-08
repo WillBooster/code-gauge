@@ -1,6 +1,6 @@
 use super::{components, Component, Search};
-use crate::types::FunctionMetrics;
 use smtlite::Model;
+use std::ops::Range;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Totals(pub u64, pub u64);
@@ -12,7 +12,9 @@ impl Totals {
 }
 
 pub(super) struct Partition<'a> {
-    pub functions: &'a [FunctionMetrics],
+    pub layout: &'a str,
+    pub relevant: &'a [bool],
+    pub bodies: &'a [Range<usize>],
     pub gates: &'a [Vec<usize>],
 }
 
@@ -26,9 +28,9 @@ impl Partition<'_> {
         measure: &mut impl FnMut(&str) -> Result<Totals, String>,
     ) -> Result<Totals, String> {
         let owners = components::components(
-            search.code,
+            self.layout,
             search.headers,
-            self.functions,
+            self.bodies,
             fixed,
             search.language == "cpp",
         );
@@ -49,8 +51,9 @@ impl Partition<'_> {
         let indices: std::collections::BTreeSet<_> = owners
             .iter()
             .zip(focus)
-            .filter(|(_, enabled)| **enabled)
-            .map(|(&owner, _)| owner)
+            .zip(self.relevant)
+            .filter(|((_, enabled), relevant)| **enabled && **relevant)
+            .map(|((&owner, _), _)| owner)
             .collect();
         for index in indices {
             let component = Component {
@@ -74,11 +77,15 @@ impl Partition<'_> {
         measure: &mut impl FnMut(&str) -> Result<Totals, String>,
     ) -> Result<Totals, String> {
         let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
-        let gate = self.gates.iter().find(|g| {
-            can_partition
-                && component.owners[g[0]] == component.index
-                && component.fixed[g[0]].is_none()
-        });
+        let gate = can_partition
+            .then(|| {
+                self.gates.iter().find(|g| {
+                    component.owners[g[0]] == component.index
+                        && component.fixed[g[0]].is_none()
+                        && self.splits(search, component, g)
+                })
+            })
+            .flatten();
         let Some(tests) = gate else {
             search.explore(component, true, |source| {
                 best = best.max(measure(source)?);
@@ -119,5 +126,29 @@ impl Partition<'_> {
             best = best.max(self.maximize(search, &choices, &selected, &members, measure)?);
         }
         Ok(best)
+    }
+    fn splits(&self, search: &Search<'_>, component: Component<'_>, gate: &[usize]) -> bool {
+        let mut fixed = component.fixed.to_vec();
+        fixed[gate[0]] = Some(true);
+        let split = components::components(
+            self.layout,
+            search.headers,
+            self.bodies,
+            &fixed,
+            search.language == "cpp",
+        );
+        let mut inner = search.headers.iter().enumerate().filter_map(|(i, h)| {
+            (component.owners[i] == component.index
+                && fixed[i].is_none()
+                && !gate.contains(&i)
+                && matches!(
+                    h.directive,
+                    super::Directive::If(_) | super::Directive::Elif(_)
+                ))
+            .then_some(split[i])
+        });
+        inner
+            .next()
+            .is_some_and(|first| inner.any(|other| other != first))
     }
 }

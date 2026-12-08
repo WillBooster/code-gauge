@@ -6,15 +6,14 @@ use std::ops::Range;
 pub(super) fn components(
     code: &str,
     headers: &[Header],
-    functions: &[FunctionMetrics],
+    outer: &[Range<usize>],
     fixed: &[Option<bool>],
     cpp: bool,
 ) -> Vec<usize> {
-    let outer = outer_bodies(functions);
     let mut groups = Groups::new(outer.len() + headers.len() + 1);
     let mut owners = Vec::with_capacity(headers.len());
     let mut enclosing: Vec<(usize, usize)> = Vec::new();
-    let mut top_start = None;
+    let mut declaration_groups = Vec::new();
     for (i, header) in headers.iter().enumerate() {
         let body = outer
             .partition_point(|b| b.start < header.range.start)
@@ -24,9 +23,6 @@ pub(super) fn components(
         let parent = enclosing.last().copied();
         let surrounding = parent.filter(|_| !starts).map(|(_, owner)| owner);
         let owner = body.or(surrounding).unwrap_or(outer.len() + 1 + i);
-        if enclosing.is_empty() && body.is_none() && starts {
-            top_start = Some(header.range.end);
-        }
         if let Some((_, parent)) = parent.filter(|(opener, _)| fixed[*opener].is_none() || !starts)
         {
             groups.join(owner, parent);
@@ -34,17 +30,19 @@ pub(super) fn components(
         owners.push(owner);
         groups.link_inputs(owner, &header.directive, cpp);
         match header.directive {
-            Directive::If(_) => enclosing.push((i, owner)),
+            Directive::If(_) => {
+                declaration_groups.push(body.is_none().then_some(header.range.end));
+                enclosing.push((i, owner));
+            }
             Directive::End => {
                 enclosing.pop();
-                if let Some(start) = top_start.filter(|_| enclosing.is_empty()) {
-                    top_start = None;
+                if let Some(start) = declaration_groups.pop().flatten() {
                     groups.link_fragment(
                         code,
                         start..header.range.start,
                         header.range.end,
                         owner,
-                        &outer,
+                        outer,
                     );
                 }
             }
@@ -54,10 +52,14 @@ pub(super) fn components(
     groups.number_conditions(headers, owners)
 }
 
-fn outer_bodies(functions: &[FunctionMetrics]) -> Vec<Range<usize>> {
+pub(super) fn outer_bodies(
+    functions: &[FunctionMetrics],
+    recovered: &[Range<usize>],
+) -> Vec<Range<usize>> {
     let mut bodies: Vec<_> = functions
         .iter()
         .filter_map(|f| f.body_span.clone())
+        .chain(recovered.iter().cloned())
         .collect();
     bodies.sort_unstable_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
     let mut outer = Vec::new();
@@ -74,32 +76,36 @@ fn outer_bodies(functions: &[FunctionMetrics]) -> Vec<Range<usize>> {
 
 fn complete_declarations(text: &str) -> bool {
     let mut depth = 0i32;
-    let mut last = "";
-    for line in text
-        .lines()
-        .filter(|line| !line.trim_start().starts_with(['#', '%']))
-    {
-        for (_, word) in crate::cpp::Tokens::new(line)
-            .filter(|(_, w)| !w.trim().is_empty() && !w.starts_with("//") && !w.starts_with("/*"))
-        {
-            match word {
-                "{" => depth += 1,
-                "}" => depth -= 1,
-                _ => {}
-            }
-            if depth < 0 {
-                return false;
-            }
-            last = word;
+    let mut last: &str = "";
+    let mut standalone_macro = false;
+    let mut previous_end = 0;
+    for (start, word) in crate::cpp::Tokens::new(text).filter(|(_, w)| !trivia(w)) {
+        match word {
+            "{" => depth += 1,
+            "}" => depth -= 1,
+            _ => {}
         }
+        if depth < 0 {
+            return false;
+        }
+        let boundary = matches!(last, ";" | "}") || standalone_macro;
+        standalone_macro = boundary
+            && word.bytes().any(|b| b.is_ascii_uppercase())
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            && (last.is_empty() || text[previous_end..start].contains('\n'));
+        previous_end = start + word.len();
+        last = word;
     }
-    depth == 0 && matches!(last, "" | ";" | "}")
+    depth == 0 && (matches!(last, "" | ";" | "}") || standalone_macro)
 }
 
 struct Groups<'a> {
     parents: Vec<usize>,
     symbols: BTreeMap<&'a str, usize>,
-    pasted: Vec<(usize, &'a str)>,
+    pasted: std::collections::BTreeSet<&'a str>,
+    expansions: BTreeMap<&'a str, Vec<&'a str>>,
     reads: std::collections::BTreeSet<&'a str>,
 }
 
@@ -108,7 +114,8 @@ impl<'a> Groups<'a> {
         Self {
             parents: (0..count).collect(),
             symbols: BTreeMap::new(),
-            pasted: Vec::new(),
+            pasted: Default::default(),
+            expansions: Default::default(),
             reads: Default::default(),
         }
     }
@@ -136,31 +143,58 @@ impl<'a> Groups<'a> {
     }
     fn link_inputs(&mut self, owner: usize, directive: &'a Directive, cpp: bool) {
         match directive {
-            Directive::If(tokens) | Directive::Elif(tokens) => self.link_tokens(owner, tokens, cpp),
+            Directive::If(tokens) | Directive::Elif(tokens) => {
+                let names = self.link_tokens(owner, tokens, cpp);
+                self.reads.extend(names);
+            }
             Directive::Define(def) => {
                 self.link(owner, &def.name);
-                self.link_tokens(owner, &def.replacement, cpp);
+                let names = self.link_tokens(owner, &def.replacement, cpp);
+                self.expansions.entry(&def.name).or_default().extend(names);
                 if def.replacement.iter().any(|t| t == "##") {
-                    self.pasted.push((owner, &def.name));
+                    self.pasted.insert(&def.name);
                 }
             }
             Directive::Undef(name) => self.link(owner, name),
             _ => {}
         }
     }
-    fn link_tokens(&mut self, owner: usize, tokens: &'a [String], cpp: bool) {
-        for token in tokens {
+    fn link_tokens(&mut self, owner: usize, tokens: &'a [String], cpp: bool) -> Vec<&'a str> {
+        let mut names = Vec::new();
+        for (i, token) in tokens.iter().enumerate() {
             if token.starts_with(|c: char| c == '_' || c.is_alphabetic())
                 && !matches!(token.as_str(), "defined" | "true" | "false")
                 && !(cpp && super::condition::cpp_operator(token) != token)
             {
-                self.reads.insert(token);
+                let before = &tokens[..i];
+                if !before.last().is_some_and(|t| t == "defined")
+                    && !(before.last().is_some_and(|t| t == "(")
+                        && before.iter().rev().nth(1).is_some_and(|t| t == "defined"))
+                {
+                    names.push(token.as_str());
+                }
                 self.link(owner, token);
             } else if token.contains('\'') {
                 self.link(owner, "character encoding");
             }
         }
+        names
     }
+
+    fn expands_paste(&self) -> bool {
+        let mut pending: Vec<_> = self.reads.iter().copied().collect();
+        let mut visited = std::collections::BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if self.pasted.contains(name) {
+                return true;
+            }
+            if visited.insert(name) {
+                pending.extend(self.expansions.get(name).into_iter().flatten().copied());
+            }
+        }
+        false
+    }
+
     fn link(&mut self, owner: usize, name: &'a str) {
         if let Some(other) = self.symbols.insert(name, owner) {
             self.join(owner, other);
@@ -179,11 +213,7 @@ impl<'a> Groups<'a> {
         i
     }
     fn number_conditions(mut self, headers: &[Header], owners: Vec<usize>) -> Vec<usize> {
-        if self
-            .pasted
-            .iter()
-            .any(|(_, name)| self.reads.contains(name))
-        {
+        if self.expands_paste() {
             // A pasted name can refer to any input, including an otherwise unrelated external macro.
             return vec![0; owners.len()];
         }
@@ -203,12 +233,7 @@ impl<'a> Groups<'a> {
 
 // A whole-declaration conditional can be held at one arm while its children vary independently.
 // code-gauge-allow functionCognitiveComplexity -- matching arm boundaries share a nesting stack and an eligibility check
-pub(super) fn gates(
-    code: &str,
-    headers: &[Header],
-    functions: &[FunctionMetrics],
-) -> Vec<Vec<usize>> {
-    let bodies = outer_bodies(functions);
+pub(super) fn gates(code: &str, headers: &[Header], bodies: &[Range<usize>]) -> Vec<Vec<usize>> {
     let mut stack: Vec<(Vec<usize>, usize, bool)> = Vec::new();
     let mut result = Vec::new();
     for (i, h) in headers.iter().enumerate() {
@@ -241,4 +266,50 @@ pub(super) fn gates(
     }
     result.sort_unstable_by_key(|g| g[0]);
     result
+}
+
+fn trivia(word: &str) -> bool {
+    word.trim().is_empty() || word.starts_with("//") || word.starts_with("/*")
+}
+
+// A plain typedef contributes no structural metric. Partial declarations and executable syntax
+// remain relevant because projecting them can change a neighboring function.
+pub(super) fn relevant_headers(code: &str, headers: &[Header], language: &str) -> Vec<bool> {
+    let mut relevant = vec![false; headers.len()];
+    let mut enclosing = Vec::new();
+    for (i, header) in headers.iter().enumerate() {
+        match header.directive {
+            Directive::If(_) => enclosing.push(i),
+            Directive::End => {
+                enclosing.pop();
+            }
+            _ => {}
+        }
+        if let Some(&opener) = enclosing.last() {
+            let end = headers
+                .get(i + 1)
+                .map_or(code.len(), |next| next.range.start);
+            if !metric_free(&code[header.range.end..end], language) {
+                relevant[opener] = true;
+            }
+        }
+    }
+    relevant
+}
+
+fn metric_free(code: &str, language: &str) -> bool {
+    let mut in_typedef = false;
+    for (_, word) in crate::cpp::Tokens::new(code).filter(|(_, w)| !trivia(w)) {
+        if !in_typedef {
+            if language == "csharp" || word != "typedef" {
+                return false;
+            }
+            in_typedef = true;
+        } else if word == ";" {
+            in_typedef = false;
+        } else if word != "*" && !word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return false;
+        }
+    }
+    !in_typedef
 }

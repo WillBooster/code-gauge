@@ -64,7 +64,9 @@ pub fn visit(
         headers: &headers,
         remaining: 256 * 1024 * 1024,
     };
-    let gates = components::gates(code, &headers, functions);
+    let layout = source.declaration_layout(language == "csharp");
+    let bodies = components::outer_bodies(functions, &source.compound_bodies);
+    let gates = components::gates(&layout, &headers, &bodies);
     let fixed = vec![None; headers.len()];
     let all = vec![0; headers.len()];
     let Solution::Sat(empty) = smtlite::Solver::new().check() else {
@@ -85,7 +87,9 @@ pub fn visit(
         .ok_or("no feasible preprocessor configuration")?;
     let models = vec![&baseline; headers.len()];
     factor::Partition {
-        functions,
+        relevant: &components::relevant_headers(&layout, &headers, language),
+        layout: &layout,
+        bodies: &bodies,
         gates: &gates,
     }
     .maximize(

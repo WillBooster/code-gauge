@@ -507,7 +507,11 @@ fn parse_source<'a>(
         if utf16.capacity() > MAX_RETAINED_UTF16 {
             *utf16 = Vec::new();
         }
-        result
+        let (tree, mut source) = result?;
+        if crate::preprocessor::has_directive_marker(code, language.name) {
+            source.record_compound_bodies(tree.root_node());
+        }
+        Ok((tree, source))
     })
 }
 

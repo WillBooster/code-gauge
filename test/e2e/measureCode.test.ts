@@ -753,6 +753,29 @@ describe('measureCode: grammar-specific token handling', () => {
     expect(metrics.cyclomaticComplexity).toBe(3);
   });
 
+  it.each(['c', 'cpp'])('measures alternative signatures with their shared body in %s', (language) => {
+    const source = `#ifndef API_H
+#define API_H
+#ifdef WIDE
+int wide_sum(long n)
+#else
+int narrow_sum(int n)
+#endif
+{
+#ifdef CHECKED
+  if (n) return n;
+#endif
+  return 0;
+}
+#endif`;
+    const metrics = measureCode(source, { language });
+    expect(metrics.functions.map((fn) => [fn.name, fn.cyclomaticComplexity])).toEqual([
+      ['wide_sum', 2],
+      ['narrow_sum', 2],
+    ]);
+    expect(metrics.cyclomaticComplexity).toBe(2);
+  });
+
   it('keeps macro-expanded conditions consistent inside a guarded C++ header', () => {
     const source = String.raw`#ifndef EXAMPLE_H
 #define EXAMPLE_H

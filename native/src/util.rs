@@ -74,6 +74,7 @@ impl SplicedCText {
 /// node "byte" offsets and columns are UTF-16 code units x 2; this maps them back to UTF-8 slices
 /// of the original string without allocating per node.
 pub struct Source<'a> {
+    pub compound_bodies: Vec<std::ops::Range<usize>>,
     pub csharp_arms: Option<std::cell::OnceCell<crate::csharp_arms::PhysicalArms>>,
     pub header_comments: Vec<std::ops::Range<usize>>,
     pub code: &'a str,
@@ -87,6 +88,7 @@ impl<'a> Source<'a> {
     pub fn plain(code: &'a str) -> Self {
         Self {
             code,
+            compound_bodies: Vec::new(),
             csharp_arms: None,
             header_comments: Vec::new(),
             utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
@@ -109,6 +111,40 @@ impl<'a> Source<'a> {
             }
         }
         headers
+    }
+
+    pub fn record_compound_bodies(&mut self, root: Node<'_>) {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if matches!(node.kind(), "compound_statement" | "block") {
+                self.compound_bodies
+                    .push(self.utf8_offset(node.start_byte())..self.utf8_offset(node.end_byte()));
+            } else {
+                pending.extend(node.named_children(&mut node.walk()));
+            }
+        }
+    }
+
+    pub fn declaration_layout(&self, csharp: bool) -> String {
+        let mut bytes = self.code.as_bytes().to_vec();
+        let mut mask = |range: std::ops::Range<usize>| {
+            for b in &mut bytes[range] {
+                if !matches!(*b, b'\n' | b'\r') {
+                    *b = b' ';
+                }
+            }
+        };
+        for (range, _, _) in self.directives(csharp) {
+            mask(range);
+        }
+        let logical = self.spliced.as_ref().map_or(self.code, |s| &s.joined);
+        for (offset, token) in crate::cpp::Tokens::new(logical) {
+            if token.starts_with("//") || token.starts_with("/*") {
+                let physical = |at| self.spliced.as_ref().map_or(at, |s| s.physical_offset(at));
+                mask(physical(offset)..physical(offset + token.len()));
+            }
+        }
+        String::from_utf8(bytes).unwrap()
     }
 
     pub fn csharp_groups(&self, root: Node<'_>) -> Vec<Vec<std::ops::Range<usize>>> {
