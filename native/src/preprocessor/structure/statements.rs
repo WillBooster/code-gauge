@@ -40,9 +40,6 @@ pub(super) fn record(
 }
 
 fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Option<Range<usize>> {
-    if root.has_error() {
-        return None;
-    }
     let mut node = root.descendant_for_byte_range(span.start, span.start + 1)?;
     loop {
         let parent = node.parent()?;
@@ -55,8 +52,9 @@ fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Optio
         return None;
     }
     let parent = node.parent()?;
-    if !std::iter::successors(Some(parent), |n| n.parent()).any(|n| sets.function_nodes.contains(n))
-    {
+    let function = std::iter::successors(Some(parent), |n| n.parent())
+        .find(|&n| sets.function_nodes.contains(n))?;
+    if function.has_error() {
         return None;
     }
     loop {
@@ -71,13 +69,20 @@ fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Optio
 }
 
 fn is_statement(node: Node, sets: &LanguageSets) -> bool {
-    if !node.is_extra() && !node.kind().ends_with("_statement") && node.kind() != "block" {
+    if !node.is_extra()
+        && !node.kind().ends_with("_statement")
+        && !matches!(node.kind(), "block" | "declaration")
+    {
         return false;
     }
     let mut nodes = vec![node];
     while let Some(n) = nodes.pop() {
         if sets.function_nodes.contains(n)
-            || n.kind().contains("declaration")
+            || (n.kind().contains("declaration")
+                && !matches!(
+                    n.kind(),
+                    "declaration" | "local_declaration_statement" | "variable_declaration"
+                ))
             || n.kind().contains("lambda")
         {
             return false;

@@ -107,7 +107,10 @@ impl Partition<'_> {
         }
         let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
         let gate = can_partition
-            .then(|| self.gate(search, component))
+            .then(|| {
+                self.gate(search, component)
+                    .or_else(|| statements::residual(self.structure, search, component))
+            })
             .flatten();
         let Some(tests) = gate else {
             search.explore(component, true, |source| {
