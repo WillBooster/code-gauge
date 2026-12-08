@@ -98,6 +98,17 @@ impl<'a> Source<'a> {
         source
     }
 
+    pub fn directives(&self, csharp: bool) -> Vec<(std::ops::Range<usize>, String, String)> {
+        let text = self.spliced.as_ref().map_or(self.code, |s| &s.joined);
+        let mut headers = crate::cpp::Tokens::directives(text, csharp);
+        if let Some(s) = &self.spliced {
+            for (range, _, _) in &mut headers {
+                *range = s.physical_offset(range.start)..s.physical_offset(range.end);
+            }
+        }
+        headers
+    }
+
     pub fn csharp_groups(&self, root: Node<'_>) -> Vec<Vec<std::ops::Range<usize>>> {
         let mut open = Vec::new();
         let mut groups = Vec::new();

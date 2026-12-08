@@ -194,7 +194,7 @@ impl<'a> Tokens<'a> {
         let mut result = Vec::new();
         let mut tokens = Tokens {
             source: code,
-            offset: 0,
+            offset: code.len() - code.strip_prefix('\u{feff}').unwrap_or(code).len(),
         };
         let mut line_start = true;
         while let Some((start, token)) = tokens.next() {
@@ -209,7 +209,7 @@ impl<'a> Tokens<'a> {
                 }
             }
             if token == "#" && line_start {
-                result.push(tokens.header(start, csharp));
+                result.push(tokens.header(start));
                 line_start = true;
             } else if token.contains('\n') && is_trivia(token) {
                 line_start = true;
@@ -219,20 +219,11 @@ impl<'a> Tokens<'a> {
         }
         result
     }
-    fn header(&mut self, start: usize, csharp: bool) -> (Range<usize>, String, String) {
+    fn header(&mut self, start: usize) -> (Range<usize>, String, String) {
         let mut parts = String::new();
         while let Some((_, part)) = self.next() {
             if part == "\n" {
                 break;
-            }
-            if !csharp && part == "\\" {
-                if let Some(newline) = ["\r\n", "\n", "\r"]
-                    .into_iter()
-                    .find(|s| self.source[self.offset..].starts_with(s))
-                {
-                    self.offset += newline.len();
-                    continue;
-                }
             }
             parts.push_str(if is_comment(part) { " " } else { part });
         }

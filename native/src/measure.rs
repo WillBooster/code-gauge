@@ -25,26 +25,42 @@ pub fn measure(
     include_cross_file_data: bool,
     duplication_settings: &DuplicationSettings,
 ) -> Result<NativeMetrics, String> {
-    let mut metrics = measure_source(
+    let normalized = normalize_line_endings(code, language.name);
+    let code = normalized.as_ref();
+    let (mut metrics, physical) = measure_source(
         code,
         language,
         include_syntax_tree,
         include_cross_file_data,
         duplication_settings,
     )?;
-    crate::preprocessor::apply_maxima(&mut metrics, code, language.name, |source| {
+    crate::preprocessor::apply_maxima(&mut metrics, &physical, language.name, |source| {
         measure_source(source, language, false, false, duplication_settings)
+            .map(|(metrics, _)| metrics)
     })?;
     Ok(metrics)
 }
 
-fn measure_source(
-    code: &str,
+fn normalize_line_endings<'a>(code: &'a str, language: &str) -> std::borrow::Cow<'a, str> {
+    if !matches!(language, "c" | "cpp" | "csharp") {
+        return code.into();
+    }
+    let mut normalized = std::borrow::Cow::Borrowed(code);
+    for (pos, _) in code.match_indices('\r') {
+        if code.as_bytes().get(pos + 1) != Some(&b'\n') {
+            normalized.to_mut().replace_range(pos..pos + 1, "\n");
+        }
+    }
+    normalized
+}
+
+fn measure_source<'a>(
+    code: &'a str,
     language: &LanguageDefinition,
     include_syntax_tree: bool,
     include_cross_file_data: bool,
     duplication_settings: &DuplicationSettings,
-) -> Result<NativeMetrics, String> {
+) -> Result<(NativeMetrics, Source<'a>), String> {
     let (tree, source) = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
@@ -118,7 +134,7 @@ fn measure_source(
 
     let tokenized = tokenize(root, code);
 
-    Ok(NativeMetrics {
+    let metrics = NativeMetrics {
         language: language.name.to_string(),
         bytes: code.code.len(),
         lines,
@@ -156,7 +172,9 @@ fn measure_source(
         halstead_counts,
         functions: function_metrics,
         syntax_tree: include_syntax_tree.then(|| root.to_sexp()),
-    })
+    };
+    drop(tokenized);
+    Ok((metrics, source))
 }
 
 /// Initializer blocks run code of their own, so each is a component like a function: Java static

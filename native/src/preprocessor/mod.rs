@@ -1,7 +1,7 @@
 mod condition;
 mod macros;
 mod maxima;
-use crate::cpp::Tokens;
+use crate::util::Source;
 use condition::Environment;
 use macros::Definition;
 pub(crate) use maxima::apply as apply_maxima;
@@ -30,14 +30,15 @@ struct Arm {
 }
 
 pub fn visit(
-    code: &str,
+    source: &Source<'_>,
     language: &str,
     measure: &mut impl FnMut(&str) -> Result<(), String>,
 ) -> Result<bool, String> {
+    let code = source.code;
     if !matches!(language, "c" | "cpp" | "csharp") || !code.contains('#') {
         return Ok(false);
     }
-    let Some(headers) = headers(code, language)? else {
+    let Some(headers) = headers(source, language)? else {
         return Ok(false);
     };
     let mut env = Environment::new(language == "csharp")?;
@@ -72,12 +73,12 @@ pub fn visit(
 }
 
 // code-gauge-allow functionNcss -- the directive match validates nesting while preserving source offsets
-fn headers(code: &str, language: &str) -> Result<Option<Vec<Header>>, String> {
+fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, String> {
     let mut headers = Vec::new();
 
     let mut depth = 0_usize;
     let mut conditional = false;
-    for (range, name, argument) in Tokens::directives(code, language == "csharp") {
+    for (range, name, argument) in source.directives(language == "csharp") {
         let name = name.as_str();
         let argument = argument.trim();
         let directive = match name {

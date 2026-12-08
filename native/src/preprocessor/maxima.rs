@@ -2,7 +2,7 @@ use crate::types::{FunctionMetrics, NativeMetrics};
 type FunctionKey = (usize, usize, Option<String>);
 pub(crate) fn apply(
     metrics: &mut NativeMetrics,
-    code: &str,
+    code: &crate::util::Source<'_>,
     language: &str,
     mut measure: impl FnMut(&str) -> Result<NativeMetrics, String>,
 ) -> Result<(), String> {
