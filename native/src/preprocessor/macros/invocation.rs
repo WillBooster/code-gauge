@@ -10,8 +10,9 @@ pub(super) fn expand(
     depth: usize,
     site: Option<&Site>,
 ) -> Result<Option<Token>, String> {
+    let Some(site) = site else { return Ok(None) };
     let name = token.text.as_str();
-    if !input.front().is_some_and(|t| t.text == "(") || local.contains_key(name) || site.is_none() {
+    if !input.front().is_some_and(|t| t.text == "(") || local.contains_key(name) {
         return Ok(None);
     }
     if matches!(name, "__has_include" | "__has_include_next") {
@@ -19,13 +20,13 @@ pub(super) fn expand(
         let direct = input.front().is_some_and(|t| t.text == "<");
         let mut arg = operand(input, direct)?;
         if !direct {
-            arg = rescan(arg, local, work, depth + 1, site)?.into();
+            arg = rescan(arg, local, work, depth + 1, Some(site))?.into();
         }
         return Ok(Some(header_query(name, &arg, site)?));
     }
     if matches!(name, "__has_c_attribute" | "__has_cpp_attribute")
         || !crate::cpp::identifier(name)
-        || site.is_some_and(|s| s.cpp && super::super::tokens::cpp_operator(name) != name)
+        || (site.cpp && super::super::tokens::cpp_operator(name) != name)
     {
         return Ok(None);
     }
@@ -44,47 +45,50 @@ fn external_key(
     local: &Definitions,
     work: &mut usize,
     depth: usize,
-    site: Option<&Site>,
+    site: &Site,
 ) -> Result<String, String> {
-    let mut key = String::from(name);
-    append_tokens(&mut key, &arg);
+    let raw = argument_key(&arg, site)?;
+    let mut key = format!("{name}|{raw}");
     if arg
         .iter()
         .any(|t| local.contains_key(t.text.as_str()) || t.text == "__LINE__")
     {
-        let expanded = rescan(arg, local, work, depth + 1, site)?;
-        key.push('|');
-        append_tokens(&mut key, &expanded);
+        let expanded = rescan(arg, local, work, depth + 1, Some(site))?;
+        let after = argument_key(&expanded, site)?;
+        if after != raw {
+            key.push('|');
+            key.push_str(&after);
+        }
     }
     Ok(key)
 }
 
-fn append_tokens<'a>(key: &mut String, tokens: impl IntoIterator<Item = &'a Token>) {
-    for token in tokens {
-        key.push('[');
-        for part in token.source_parts().iter() {
-            let (kind, text) = match part {
-                super::Part::Decimal(expr) => ("line", expr),
-                super::Part::Text(text) => ("text", text),
-            };
-            write!(key, "{kind}{}:{text}", text.len()).unwrap();
+fn argument_key<'a>(
+    tokens: impl IntoIterator<Item = &'a Token>,
+    site: &Site,
+) -> Result<String, String> {
+    let mut key = String::new();
+    for (i, t) in tokens.into_iter().enumerate() {
+        if i != 0 && t.spaced {
+            key.push(' ');
         }
-        key.push(']');
+        let mut parts = vec![super::Part::Text("\0argument".into())];
+        super::append_parts(&mut parts, t.source_parts().into_owned());
+        let text = (site.lookup)(&parts)?;
+        write!(key, "{}:{text}", text.len()).unwrap();
     }
+    Ok(key)
 }
 
-fn header_query(name: &str, arg: &VecDeque<Token>, site: Option<&Site>) -> Result<Token, String> {
-    let mut spelling = String::from(name);
+fn header_query(name: &str, arg: &VecDeque<Token>, site: &Site) -> Result<Token, String> {
+    let mut parts = vec![super::Part::Text(format!("\0{name}"))];
     for (i, t) in arg.iter().enumerate() {
         if i != 0 && t.spaced {
-            spelling.push(' ');
+            super::append_parts(&mut parts, vec![super::Part::Text(" ".into())]);
         }
-        match t.original.as_deref() {
-            Some([super::Part::Text(text)]) => spelling.push_str(text),
-            Some(parts) if let Some(site) = site => spelling.push_str(&(site.lookup)(parts)?),
-            _ => spelling.push_str(&t.text),
-        }
+        super::append_parts(&mut parts, t.source_parts().into_owned());
     }
+    let spelling = (site.lookup)(&parts)?;
     Ok(Token::new(format!(
         r#""header available"("{}")"#,
         hex(&spelling)

@@ -8,6 +8,7 @@ type Test<'a> = dyn FnMut(String) -> Result<bool, String> + 'a;
 #[derive(Default)]
 pub(super) struct Names<'a> {
     known: Option<BTreeSet<&'a str>>,
+    literals: BTreeSet<String>,
     generated: Vec<(Vec<Part>, String)>,
 }
 
@@ -19,16 +20,23 @@ impl<'a> Names<'a> {
         test: &mut Test<'_>,
     ) -> Result<String, String> {
         if let [Part::Text(name)] = parts {
+            if self.literals.contains(name) {
+                return Ok(name.clone());
+            }
             for (other, representative) in &self.generated {
                 if matches_name(other, name, test)? {
                     return Ok(representative.clone());
                 }
             }
-            self.generated.push((parts.to_vec(), name.clone()));
+            self.literals.insert(name.clone());
             return Ok(name.clone());
         }
         let known = self.known.get_or_insert_with(|| known_names(headers));
-        for &candidate in known.iter() {
+        for candidate in known
+            .iter()
+            .copied()
+            .chain(self.literals.iter().map(String::as_str))
+        {
             if matches_name(parts, candidate, test)? {
                 return Ok(candidate.into());
             }
