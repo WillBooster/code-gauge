@@ -17,12 +17,13 @@ pub(super) struct Environment {
     pub(super) solver: Solver,
     inputs: BTreeMap<String, Bv>,
     csharp: bool,
+    cpp: bool,
     parser: Parser,
     expressions: BTreeMap<String, Expression>,
 }
 
 impl Environment {
-    pub(super) fn new(csharp: bool) -> Result<Self, String> {
+    pub(super) fn new(language: &str) -> Result<Self, String> {
         let mut parser = Parser::new();
         parser
             .set_language(&tree_sitter_c::LANGUAGE.into())
@@ -30,7 +31,8 @@ impl Environment {
         Ok(Self {
             solver: Solver::new().with_max_clauses(500_000),
             inputs: BTreeMap::new(),
-            csharp,
+            csharp: language == "csharp",
+            cpp: language == "cpp",
             parser,
             expressions: BTreeMap::new(),
         })
@@ -56,7 +58,7 @@ fn expression(parser: &mut Parser, text: &str) -> Result<Expression, String> {
         .named_child(0)
         .and_then(|n| n.child_by_field_name("condition"));
     if let Some(result) = condition
-        .filter(|n| !n.has_error())
+        .filter(|_| !tree.root_node().has_error())
         .and_then(|n| Expression::read(n, &code))
     {
         return Ok(result);
@@ -87,6 +89,9 @@ impl Expression {
                 "false" => Self::Literal(0, false),
                 key => Self::Symbol(key.into()),
             },
+            "char_literal" => {
+                return character_literal(text(node)).map(|v| Self::Literal(v, false))
+            }
             "number_literal" => return number_literal(text(node)),
             "preproc_defined" => Self::Defined(text(node.named_child(0)?).into()),
             "parenthesized_expression" => return Self::read(node.named_child(0)?, code),
@@ -125,7 +130,28 @@ impl Environment {
         path: &mut Vec<Bv>,
         evaluated: &mut BTreeMap<String, bool>,
     ) -> Result<Option<bool>, String> {
-        let text = macros::expand(tokens, local, &mut Vec::new())?.join(" ");
+        let expanded = macros::expand(tokens, local, &mut Vec::new())?;
+        let text = expanded
+            .iter()
+            .map(|token| {
+                if self.cpp {
+                    match token.as_str() {
+                        "and" => "&&",
+                        "or" => "||",
+                        "not" => "!",
+                        "not_eq" => "!=",
+                        "compl" => "~",
+                        "bitand" => "&",
+                        "bitor" => "|",
+                        "xor" => "^",
+                        other => other,
+                    }
+                } else {
+                    token.as_str()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
         if let Some(result) = evaluated.get(&text) {
             return Ok(Some(*result));
         }
@@ -337,4 +363,28 @@ fn number_literal(text: &str) -> Option<Expression> {
         value,
         text.contains(['u', 'U']) || value > i64::MAX as u64,
     ))
+}
+
+fn character_literal(token: &str) -> Option<u64> {
+    let (_, quoted) = token.split_once('\'')?;
+    let content = quoted.strip_suffix('\'')?;
+    if let Some(escaped) = content.strip_prefix('\\') {
+        let value = match escaped {
+            "a" => 7,
+            "b" => 8,
+            "t" => 9,
+            "n" => 10,
+            "v" => 11,
+            "f" => 12,
+            "r" => 13,
+            "\\" | "'" | "\"" | "?" => u64::from(escaped.as_bytes()[0]),
+            s if s.starts_with(['x', 'u', 'U']) => u64::from_str_radix(&s[1..], 16).ok()?,
+            s if s.len() <= 3 => u64::from_str_radix(s, 8).ok()?,
+            _ => return None,
+        };
+        return Some(value);
+    }
+    let mut chars = content.chars();
+    let value = u64::from(chars.next()?);
+    chars.next().is_none().then_some(value)
 }

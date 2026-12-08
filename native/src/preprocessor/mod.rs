@@ -41,7 +41,7 @@ pub fn visit(
     let Some(headers) = headers(source, language)? else {
         return Ok(false);
     };
-    let mut env = Environment::new(language == "csharp")?;
+    let mut env = Environment::new(language)?;
     let mut has_configuration = false;
     let mut remaining_work = 256 * 1024 * 1024_usize;
     loop {
