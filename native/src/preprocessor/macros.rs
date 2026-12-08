@@ -20,10 +20,11 @@ pub type Definitions<'a> = BTreeMap<&'a str, Option<&'a Definition>>;
 
 impl Definition {
     pub fn parse(text: &str, csharp: bool) -> Result<Self, String> {
-        let end = text
-            .find(|c: char| !c.is_alphanumeric() && c != '_')
-            .unwrap_or(text.len());
-        let (name, rest) = text.split_at(end);
+        let (_, name) = Tokens::new(text)
+            .next()
+            .filter(|(_, word)| crate::cpp::identifier(word))
+            .ok_or("missing macro name in preprocessor definition")?;
+        let rest = &text[name.len()..];
         let (mut parameters, body) = if let Some(rest) = rest.strip_prefix('(') {
             let (parameters, body) = rest
                 .split_once(')')

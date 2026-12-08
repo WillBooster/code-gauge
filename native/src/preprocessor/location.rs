@@ -89,9 +89,7 @@ impl Mapping {
             self.base = Base::Known(u64::from(n));
             return Ok((n > i32::MAX as u32).then(|| "0".to_owned()));
         }
-        if first.starts_with(|c: char| c == '_' || c.is_alphabetic())
-            && first.chars().all(|c| c == '_' || c.is_alphanumeric())
-        {
+        if crate::cpp::identifier(&first) {
             self.base = Base::External(first.clone(), 0);
             return Ok(Some(format!(
                 "defined({first}) && (-1 < ({first} - {first})) && ({first} >= 1) && ({first} <= 2147483647)"

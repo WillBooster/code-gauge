@@ -47,10 +47,7 @@ fn attribute_queries(tokens: &[String], query: &str) -> Vec<String> {
 }
 
 fn attribute_name(tokens: &[String]) -> Option<(String, usize)> {
-    let identifier = |s: &str| {
-        s.starts_with(|c: char| c == '_' || c.is_alphabetic())
-            && s.chars().all(|c| c == '_' || c.is_alphanumeric())
-    };
+    use crate::cpp::identifier;
     match tokens {
         [open, scope, separator, name, close, ..]
             if open == "("

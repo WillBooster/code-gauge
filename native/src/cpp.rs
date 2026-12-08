@@ -241,6 +241,12 @@ pub(crate) struct Tokens<'a> {
     offset: usize,
 }
 
+pub(crate) fn identifier(token: &str) -> bool {
+    static IDENTIFIER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A[_\p{XID_Start}]\p{XID_Continue}*\z").unwrap());
+    IDENTIFIER.is_match(token)
+}
+
 impl<'a> Tokens<'a> {
     pub fn new(source: &'a str) -> Self {
         Self { source, offset: 0 }
