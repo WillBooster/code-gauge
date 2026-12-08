@@ -8,6 +8,8 @@ pub struct Adjustments {
     pub comments: Vec<Range<usize>>,
 }
 
+// code-gauge-allow functionCognitiveComplexity -- logical tokens update guard, condition, and macro state in source order
+// code-gauge-allow functionNcss -- logical tokens update guard, condition, and macro state in source order
 pub fn adjustments(source: &str, cpp: bool) -> Adjustments {
     let mut result = Adjustments::default();
     let mut open: Vec<Guard> = Vec::new();
@@ -121,6 +123,7 @@ impl Guard {
     }
 }
 
+// code-gauge-allow functionCognitiveComplexity -- opener, alternative, and closing directives share one nesting stack
 fn record_guard(
     open: &mut Vec<Guard>,
     gaps: &mut Vec<Range<usize>>,
@@ -155,7 +158,10 @@ fn record_guard(
                 || (cpp || optional) && group.boolean_continuation
                 || split_block
             {
-                gaps.extend(group.headers);
+                // Select one arm for the source tree. Two alternative closing braces can
+                // terminate the enclosing function before its unconditional statements.
+                gaps.push(group.headers[0].clone());
+                gaps.push(group.headers[1].start..group.headers.last().unwrap().end);
                 if let Some(parent) = open.last_mut() {
                     parent.else_seam |= group.else_seam || split_block;
                     parent.boolean_continuation |= parent.condition && group.boolean_continuation;
@@ -174,9 +180,97 @@ fn is_trivia(token: &str) -> bool {
     token.as_bytes()[0].is_ascii_whitespace() || is_comment(token)
 }
 
-struct Tokens<'a> {
+pub(crate) struct Tokens<'a> {
     source: &'a str,
     offset: usize,
+}
+
+impl<'a> Tokens<'a> {
+    pub fn new(source: &'a str) -> Self {
+        Self { source, offset: 0 }
+    }
+
+    pub fn directives(code: &str, csharp: bool) -> Vec<(Range<usize>, String, String)> {
+        let mut result = Vec::new();
+        let mut tokens = Tokens {
+            source: code,
+            offset: 0,
+        };
+        let mut line_start = true;
+        while let Some((start, token)) = tokens.next() {
+            if csharp
+                && (token == "@" && code[tokens.offset..].starts_with('"')
+                    || token.starts_with('"'))
+            {
+                if let Some(end) = csharp_string_end(code, start) {
+                    tokens.offset = end;
+                    line_start = false;
+                    continue;
+                }
+            }
+            if token == "#" && line_start {
+                result.push(tokens.header(start, csharp));
+                line_start = true;
+            } else if token.contains('\n') && is_trivia(token) {
+                line_start = true;
+            } else if !is_trivia(token) {
+                line_start = false;
+            }
+        }
+        result
+    }
+    fn header(&mut self, start: usize, csharp: bool) -> (Range<usize>, String, String) {
+        let mut parts = String::new();
+        while let Some((_, part)) = self.next() {
+            if part == "\n" {
+                break;
+            }
+            if !csharp && part == "\\" {
+                if let Some(newline) = ["\r\n", "\n", "\r"]
+                    .into_iter()
+                    .find(|s| self.source[self.offset..].starts_with(s))
+                {
+                    self.offset += newline.len();
+                    continue;
+                }
+            }
+            parts.push_str(if is_comment(part) { " " } else { part });
+        }
+        let parts = parts.trim_start();
+        let end = parts
+            .find(|c: char| !c.is_alphanumeric() && c != '_')
+            .unwrap_or(parts.len());
+        (
+            start..self.offset,
+            parts[..end].to_owned(),
+            parts[end..].trim().to_owned(),
+        )
+    }
+}
+
+fn csharp_string_end(code: &str, start: usize) -> Option<usize> {
+    let tail = &code[start..];
+    if let Some(mut rest) = tail.strip_prefix("@\"") {
+        while let Some(quote) = rest.find('"') {
+            rest = &rest[quote + 1..];
+            if let Some(after) = rest.strip_prefix('"') {
+                rest = after;
+            } else {
+                return Some(code.len() - rest.len());
+            }
+        }
+        return Some(code.len());
+    }
+    let quotes = tail.bytes().take_while(|c| *c == b'"').count();
+    if quotes < 3 {
+        return None;
+    }
+    let delimiter = &tail[..quotes];
+    Some(
+        tail[quotes..]
+            .find(delimiter)
+            .map_or(code.len(), |end| start + 2 * quotes + end),
+    )
 }
 
 impl<'a> Iterator for Tokens<'a> {
@@ -185,7 +279,7 @@ impl<'a> Iterator for Tokens<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | '(?: \\. | [^'\\\n] )* '? | && | \|\| | [0-9][\w'.]* | [\w]+ | [\x20\t\r\x0B\x0C]+ | . )"#
+            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | '(?: \\. | [^'\\\n] )* '? | && | \|\| | == | != | >= | <= | << | >> | \#\# | [0-9][\w'.]* | [\w]+ | [\x20\t\r\x0B\x0C]+ | . )"#
         ).unwrap()
         });
         let text = self.source.get(self.offset..)?;

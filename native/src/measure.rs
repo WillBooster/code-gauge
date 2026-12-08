@@ -25,6 +25,26 @@ pub fn measure(
     include_cross_file_data: bool,
     duplication_settings: &DuplicationSettings,
 ) -> Result<NativeMetrics, String> {
+    let mut metrics = measure_source(
+        code,
+        language,
+        include_syntax_tree,
+        include_cross_file_data,
+        duplication_settings,
+    )?;
+    crate::preprocessor::apply_maxima(&mut metrics, code, language.name, |source| {
+        measure_source(source, language, false, false, duplication_settings)
+    })?;
+    Ok(metrics)
+}
+
+fn measure_source(
+    code: &str,
+    language: &LanguageDefinition,
+    include_syntax_tree: bool,
+    include_cross_file_data: bool,
+    duplication_settings: &DuplicationSettings,
+) -> Result<NativeMetrics, String> {
     let (tree, source) = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();

@@ -18,6 +18,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da"
 
 [[package]]
+name = "bumpalo"
+version = "3.20.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
 name = "cc"
 version = "1.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -45,6 +51,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
+ "smtlite",
  "willbooster-tree-sitter",
  "willbooster-tree-sitter-c",
  "willbooster-tree-sitter-c-sharp",
@@ -394,6 +401,15 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "smtlite"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fae128b8bfd9b8dbfaac4fbab5a3a287c1044f7a7dcf7e657b727c857128cb4e"
+dependencies = [
+ "bumpalo",
+]
 
 [[package]]
 name = "syn"

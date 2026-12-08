@@ -15,6 +15,7 @@ mod napi;
 mod ncss;
 mod near_miss;
 mod near_miss_groups;
+mod preprocessor;
 mod tokenize;
 mod tree_index;
 mod types;

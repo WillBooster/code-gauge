@@ -518,7 +518,9 @@ The `duplication` section tunes how clones are detected:
 
 ## Metrics
 
-C# metrics include alternative branches when each arm forms complete declarations or statements. For conditional fragments such as alternative method signatures sharing a body, metrics follow the branch selected by the grammar. The input is source text without project build symbols.
+For C, C++, and C#, function and file complexity use the maximum over preprocessor configurations allowed by the supplied source. Each configuration assigns a consistent value to each external symbol throughout the file and applies local definitions in source order. A file maximum can be lower than the sum of its function maxima when different configurations maximize different functions. Function locations use the original source lines, including declarations present in only one configuration. Physical line counts and duplication still describe the submitted source.
+
+The input is one file without build flags or included header contents. External conditions can therefore vary. When the analysis reaches its work limit before establishing a maximum, it reports a measurement error. To measure a particular build, supply its preprocessed source.
 
 `measureCode` reports, per file:
 

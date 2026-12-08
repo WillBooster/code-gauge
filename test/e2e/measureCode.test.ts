@@ -709,6 +709,69 @@ describe('measureCode: grammar-specific token handling', () => {
     ]);
   });
 
+  it.each(['c', 'cpp', 'csharp'])('takes the largest feasible function complexity in %s', (language) => {
+    const source = [
+      'int f(int x) {',
+      '#if FEATURE',
+      '  if (x > 1) return 1;',
+      '  if (x > 2) return 2;',
+      '#else',
+      '  if (x > 3) return 3;',
+      '#endif',
+      '#if !FEATURE',
+      '  if (x > 4) return 4;',
+      '  if (x > 5) return 5;',
+      '  if (x > 6) return 6;',
+      '#endif',
+      '  return 0;',
+      '}',
+    ].join('\n');
+    const code = language === 'csharp' ? `class Example {\n${source}\n}` : source;
+    const metrics = measureCode(code, { language });
+    expect(metrics.cyclomaticComplexity).toBe(5);
+    expect(metrics.functions).toMatchObject([{ name: 'f', cyclomaticComplexity: 5 }]);
+  });
+
+  it('measures the file under a consistent configuration when different functions peak in different builds', () => {
+    const code = [
+      '#define ENABLED(value) ((value) == 3)',
+      'int first(int x) {',
+      '#if ENABLED(MODE)',
+      '  if (x) return 1;',
+      '#endif',
+      '  return 0;',
+      '}',
+      'int second(int x) {',
+      '#if MODE != 3',
+      '  if (x) return 2;',
+      '#endif',
+      '  return 0;',
+      '}',
+    ].join('\n');
+    const metrics = measureCode(code, { language: 'c' });
+    expect(metrics.functions.map((fn) => fn.cyclomaticComplexity)).toEqual([2, 2]);
+    expect(metrics.cyclomaticComplexity).toBe(3);
+  });
+
+  it('includes decisions after mutually exclusive C++ closing braces', () => {
+    const guarded = [
+      'int f(int x) {',
+      '  if (x) {',
+      '    x++;',
+      '#ifdef FEATURE',
+      '  } else { x--; }',
+      '#else',
+      '  } else { x *= 2; }',
+      '#endif',
+      '  while (x > 0) --x;',
+      '  return x;',
+      '}',
+    ].join('\n');
+    expect(measureCode(guarded, { language: 'cpp' }).functions).toMatchObject([
+      { name: 'f', cyclomaticComplexity: 3, endLine: 11 },
+    ]);
+  });
+
   it('retains statements from compatible C# conditional arms inside a method', () => {
     const body = 'class A { void Run() {\n#if FEATURE\nOne();\n#else\nTwo();\n#endif\n} }';
     expect(measureCode(body, { language: 'csharp' }).functions[0]?.ncss).toBe(3);

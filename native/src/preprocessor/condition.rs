@@ -1,0 +1,340 @@
+use super::macros::{self, Definitions};
+use smtlite::{Bv, Model, Solver};
+use std::collections::BTreeMap;
+use tree_sitter::{Node, Parser};
+
+#[derive(Clone)]
+enum Expression {
+    Literal(u64, bool),
+    Conditional(Box<Self>, Box<Self>, Box<Self>),
+    Symbol(String),
+    Defined(String),
+    Unary(String, Box<Self>),
+    Binary(String, Box<Self>, Box<Self>),
+}
+
+pub(super) struct Environment {
+    pub(super) solver: Solver,
+    inputs: BTreeMap<String, Bv>,
+    csharp: bool,
+    parser: Parser,
+    expressions: BTreeMap<String, Expression>,
+}
+
+impl Environment {
+    pub(super) fn new(csharp: bool) -> Result<Self, String> {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_c::LANGUAGE.into())
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            solver: Solver::new().with_max_clauses(500_000),
+            inputs: BTreeMap::new(),
+            csharp,
+            parser,
+            expressions: BTreeMap::new(),
+        })
+    }
+    fn symbol(&mut self, name: &str, width: u32, model: Option<&Model>) -> Bv {
+        if let Some(model) = model {
+            return Bv::val(model.get(name).unwrap_or(0), width);
+        }
+        self.inputs
+            .entry(name.to_owned())
+            .or_insert_with(|| self.solver.var(name, width))
+            .clone()
+    }
+}
+
+fn expression(parser: &mut Parser, text: &str) -> Result<Expression, String> {
+    let code = format!("#if {text}\n#endif\n");
+    let tree = parser
+        .parse(code.as_bytes())
+        .ok_or("conditional expression parse failed")?;
+    let condition = tree
+        .root_node()
+        .named_child(0)
+        .and_then(|n| n.child_by_field_name("condition"));
+    if let Some(result) = condition
+        .filter(|n| !n.has_error())
+        .and_then(|n| Expression::read(n, &code))
+    {
+        return Ok(result);
+    }
+    let code = format!("int f(void) {{ return {text}; }}");
+    let tree = parser
+        .parse(code.as_bytes())
+        .ok_or("conditional expression parse failed")?;
+    let result = tree
+        .root_node()
+        .named_child(0)
+        .and_then(|n| n.child_by_field_name("body"))
+        .and_then(|n| n.named_child(0))
+        .and_then(|n| n.named_child(0));
+    result
+        .filter(|_| !tree.root_node().has_error())
+        .and_then(|node| Expression::read(node, &code))
+        .ok_or_else(|| format!("unsupported preprocessor expression: {text}"))
+}
+
+impl Expression {
+    fn read(node: Node<'_>, code: &str) -> Option<Self> {
+        let text = |n: Node<'_>| &code[n.start_byte()..n.end_byte()];
+        let child = |field: &str| Self::read(node.child_by_field_name(field)?, code).map(Box::new);
+        Some(match node.kind() {
+            "identifier" => match text(node) {
+                "true" => Self::Literal(1, false),
+                "false" => Self::Literal(0, false),
+                key => Self::Symbol(key.into()),
+            },
+            "number_literal" => return number_literal(text(node)),
+            "preproc_defined" => Self::Defined(text(node.named_child(0)?).into()),
+            "parenthesized_expression" => return Self::read(node.named_child(0)?, code),
+            "unary_expression" => Self::Unary(
+                text(node.child_by_field_name("operator")?).into(),
+                child("argument")?,
+            ),
+            "binary_expression" => Self::Binary(
+                text(node.child_by_field_name("operator")?).into(),
+                child("left")?,
+                child("right")?,
+            ),
+            "conditional_expression" => Self::Conditional(
+                child("condition")?,
+                child("consequence")?,
+                child("alternative")?,
+            ),
+            "call_expression"
+                if node
+                    .child_by_field_name("function")
+                    .is_some_and(|n| text(n) == "defined") =>
+            {
+                Self::Defined(text(node.child_by_field_name("arguments")?.named_child(0)?).into())
+            }
+            "call_expression" => Self::Symbol(text(node).into()),
+            _ => return None,
+        })
+    }
+}
+impl Environment {
+    pub(super) fn select(
+        &mut self,
+        tokens: &[String],
+        local: &Definitions<'_>,
+        model: &Model,
+        path: &mut Vec<Bv>,
+        evaluated: &mut BTreeMap<String, bool>,
+    ) -> Result<Option<bool>, String> {
+        let text = macros::expand(tokens, local, &mut Vec::new())?.join(" ");
+        if let Some(result) = evaluated.get(&text) {
+            return Ok(Some(*result));
+        }
+        if !self.expressions.contains_key(&text) {
+            self.expressions
+                .insert(text.clone(), expression(&mut self.parser, &text)?);
+        }
+        let expr = self.expressions[&text].clone();
+        let symbolic = expr.value(self, None)?;
+        let concrete = expr.value(self, Some(model))?;
+        if symbolic.valid.as_const() != Some(1) {
+            let valid = concrete
+                .valid
+                .as_const()
+                .ok_or("could not evaluate preprocessor arithmetic")?
+                != 0;
+            path.push(if valid {
+                symbolic.valid
+            } else {
+                symbolic.valid.not()
+            });
+            if !valid {
+                return Ok(None);
+            }
+        }
+        let symbolic = symbolic.bits.ne(&Bv::val(0, 64));
+        if let Some(value) = symbolic.as_const() {
+            return Ok(Some(value != 0));
+        }
+        let concrete = concrete
+            .bits
+            .as_const()
+            .ok_or("could not evaluate preprocessor condition")?
+            != 0;
+        path.push(if concrete { symbolic } else { symbolic.not() });
+        evaluated.insert(text, concrete);
+        Ok(Some(concrete))
+    }
+}
+impl Expression {
+    // code-gauge-allow functionNcss -- each expression variant constructs its value and validity constraint together
+    fn value(&self, env: &mut Environment, model: Option<&Model>) -> Result<Value, String> {
+        let zero = Bv::val(0, 64);
+        match self {
+            Self::Literal(value, unsigned) => Ok(Value::new(Bv::val(*value, 64), *unsigned)),
+            Self::Defined(key) => Ok(Value::new(
+                env.symbol(&format!("defined {key}"), 1, model).zext(64),
+                false,
+            )),
+            Self::Symbol(key) => {
+                let defined = env.symbol(&format!("defined {key}"), 1, model);
+                let bits = if env.csharp {
+                    defined.zext(64)
+                } else {
+                    Bv::ite(&defined, &env.symbol(key, 64, model), &zero)
+                };
+                Ok(Value::new(bits, false))
+            }
+            Self::Unary(op, arg) => {
+                let mut arg = arg.value(env, model)?;
+                arg.bits = match op.as_str() {
+                    "!" => {
+                        arg.unsigned = false;
+                        arg.bits.eq(&zero).zext(64)
+                    }
+                    "~" => arg.bits.not(),
+                    "-" => arg.bits.neg(),
+                    "+" => arg.bits,
+                    _ => return Err(format!("unsupported preprocessor operator {op}")),
+                };
+                Ok(arg)
+            }
+            Self::Conditional(test, yes, no) => {
+                let test = test.value(env, model)?;
+                let yes = yes.value(env, model)?;
+                let no = no.value(env, model)?;
+                let condition = test.bits.ne(&zero);
+                Ok(Value {
+                    bits: Bv::ite(&condition, &yes.bits, &no.bits),
+                    unsigned: yes.unsigned || no.unsigned,
+                    valid: test.valid.and(&Bv::ite(&condition, &yes.valid, &no.valid)),
+                })
+            }
+            Self::Binary(op, left, right) => {
+                left.value(env, model)?.binary(op, right.value(env, model)?)
+            }
+        }
+    }
+}
+
+struct Value {
+    bits: Bv,
+    unsigned: bool,
+    valid: Bv,
+}
+
+impl Value {
+    fn new(bits: Bv, unsigned: bool) -> Self {
+        Self {
+            bits,
+            unsigned,
+            valid: Bv::val(1, 1),
+        }
+    }
+    fn logical(self, op: &str, rhs: Self) -> Self {
+        let zero = Bv::val(0, 64);
+        let a = self.bits.ne(&zero);
+        let b = rhs.bits.ne(&zero);
+        let (bits, required) = if op == "&&" {
+            (a.and(&b), a)
+        } else {
+            (a.or(&b), a.not())
+        };
+        Self {
+            bits: bits.zext(64),
+            valid: self.valid.and(&required.implies(&rhs.valid)),
+            unsigned: false,
+        }
+    }
+    // code-gauge-allow functionNcss -- each integer operator selects its signedness, result, and validity together
+    fn binary(self, op: &str, rhs: Self) -> Result<Self, String> {
+        if matches!(op, "&&" | "||") {
+            return Ok(self.logical(op, rhs));
+        }
+        let (a, b) = (self.bits, rhs.bits);
+        let zero = Bv::val(0, 64);
+        let unsigned = self.unsigned || rhs.unsigned;
+        let mut valid = self.valid.and(&rhs.valid);
+        let bits = match op {
+            "==" | "!=" | ">" | ">=" | "<" | "<=" => compare(op, &a, &b, unsigned),
+            "+" => a.add(&b),
+            "-" => a.sub(&b),
+            "*" => a.mul(&b),
+            "/" | "%" => {
+                valid = valid.and(&b.ne(&zero));
+                match (op, unsigned) {
+                    ("/", true) => a.udiv(&b),
+                    ("/", false) => a.sdiv(&b),
+                    (_, true) => a.urem(&b),
+                    (_, false) => a.srem(&b),
+                }
+            }
+            "&" => a.and(&b),
+            "|" => a.or(&b),
+            "^" => a.xor(&b),
+            "<<" | ">>" => {
+                valid = valid.and(&b.ult(&Bv::val(64, 64)));
+                if op == "<<" {
+                    a.shl_var(&b)
+                } else if self.unsigned {
+                    a.lshr_var(&b)
+                } else {
+                    a.ashr_var(&b)
+                }
+            }
+            _ => return Err(format!("unsupported preprocessor operator {op}")),
+        };
+        let sign = if bits.width() == 1 {
+            false
+        } else if matches!(op, "<<" | ">>") {
+            self.unsigned
+        } else {
+            unsigned
+        };
+        Ok(Self {
+            bits: bits.zext(64),
+            unsigned: sign,
+            valid,
+        })
+    }
+}
+
+fn compare(op: &str, a: &Bv, b: &Bv, unsigned: bool) -> Bv {
+    match (op, unsigned) {
+        ("==", _) => a.eq(b),
+        ("!=", _) => a.ne(b),
+        (">", true) => a.ugt(b),
+        (">", false) => a.sgt(b),
+        (">=", true) => a.uge(b),
+        (">=", false) => a.sge(b),
+        ("<", true) => a.ult(b),
+        ("<", false) => a.slt(b),
+        ("<=", true) => a.ule(b),
+        ("<=", false) => a.sle(b),
+        _ => unreachable!("comparison operator"),
+    }
+}
+
+fn number_literal(text: &str) -> Option<Expression> {
+    let number = text
+        .trim_end_matches(['u', 'U', 'l', 'L'])
+        .replace('\'', "");
+    let value = if let Some(hex) = number
+        .strip_prefix("0x")
+        .or_else(|| number.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex, 16).ok()?
+    } else if let Some(bin) = number
+        .strip_prefix("0b")
+        .or_else(|| number.strip_prefix("0B"))
+    {
+        u64::from_str_radix(bin, 2).ok()?
+    } else if number.starts_with('0') && number.len() > 1 {
+        u64::from_str_radix(&number, 8).ok()?
+    } else {
+        number.parse().ok()?
+    };
+    Some(Expression::Literal(
+        value,
+        text.contains(['u', 'U']) || value > i64::MAX as u64,
+    ))
+}
