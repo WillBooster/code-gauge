@@ -64,15 +64,14 @@ fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Optio
                 function: function.byte_range(),
             });
         }
-        node = node.next_named_sibling()?;
+        node = node.next_sibling()?;
     }
 }
 
 fn is_statement(node: Node, sets: &LanguageSets) -> bool {
     if node.has_error()
-        || !(node.is_extra()
-            || node.kind().ends_with("_statement")
-            || matches!(node.kind(), "block" | "declaration"))
+        || (!node.is_named() && node.kind() != ";")
+        || node.kind().starts_with("preproc_")
     {
         return false;
     }
