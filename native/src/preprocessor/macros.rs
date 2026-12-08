@@ -1,3 +1,4 @@
+use super::location::Site;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::cpp::Tokens;
@@ -78,21 +79,56 @@ pub fn tokens(text: &str) -> Vec<String> {
 struct Token {
     text: String,
     hidden: BTreeSet<String>,
+    line: usize,
 }
 
 impl Token {
+    fn at_invocation(&mut self, line: usize, hidden: &BTreeSet<String>) {
+        if self.line == 0 {
+            self.line = line;
+        }
+        self.hidden.extend(hidden.iter().cloned());
+    }
+
+    fn expand_builtin(&mut self, site: Option<&Site<'_>>) {
+        if let Some(site) = site.filter(|_| self.text == "__LINE__") {
+            self.text = site.mapping.number(self.line);
+        }
+    }
+
     fn new(text: String) -> Self {
         Self {
             text,
             hidden: BTreeSet::new(),
+            line: 0,
         }
     }
 }
 
-pub fn expand(input: &[String], local: &Definitions<'_>, c: bool) -> Result<Vec<String>, String> {
+pub fn expand(
+    input: &[String],
+    local: &Definitions<'_>,
+    c: bool,
+    site: Option<&Site<'_>>,
+) -> Result<Vec<String>, String> {
     let mut work = 65_536;
-    let input = input.iter().cloned().map(Token::new).collect();
-    Ok(rescan(input, local, &mut work, 0)?
+    let input = input
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let mut token = Token::new(t.clone());
+            if let Some(site) = site {
+                token.line = site
+                    .header
+                    .token_lines
+                    .get(i)
+                    .copied()
+                    .unwrap_or(site.header.line);
+            }
+            token
+        })
+        .collect();
+    Ok(rescan(input, local, &mut work, 0, site)?
         .into_iter()
         .map(|t| {
             if local.contains_key(t.text.as_str()) {
@@ -114,20 +150,22 @@ fn rescan(
     local: &Definitions<'_>,
     work: &mut usize,
     depth: usize,
+    site: Option<&Site<'_>>,
 ) -> Result<Vec<Token>, String> {
     if depth > 128 {
         return Err("preprocessor macro expansion depth exceeded".into());
     }
     let mut output = Vec::new();
-    while let Some(token) = input.pop_front() {
+    while let Some(mut token) = input.pop_front() {
         *work = work
             .checked_sub(1)
             .ok_or("preprocessor macro expansion token limit exceeded")?;
         if token.text == "defined" {
-            expand_defined(&mut input, local, &mut output)?;
+            expand_defined(&mut input, local, &mut output, site.is_some())?;
             continue;
         }
         let Some(def) = local.get(token.text.as_str()) else {
+            token.expand_builtin(site);
             output.push(token);
             continue;
         };
@@ -155,6 +193,7 @@ fn rescan(
             local,
             work,
             depth,
+            site,
         };
         let mut replacement = substitution.replace(&def.replacement, def.variadic)?;
         replacement.retain(|t| !t.text.is_empty());
@@ -162,8 +201,9 @@ fn rescan(
         if replacement.len() > *work {
             return Err("preprocessor macro expansion token limit exceeded".into());
         }
+        let line = token.line;
         for mut token in replacement.into_iter().rev() {
-            token.hidden.extend(hidden.iter().cloned());
+            token.at_invocation(line, &hidden);
             input.push_front(token);
         }
     }
@@ -216,6 +256,7 @@ fn expand_defined(
     input: &mut VecDeque<Token>,
     local: &Definitions,
     output: &mut Vec<Token>,
+    c_family: bool,
 ) -> Result<(), String> {
     let parens = input.front().is_some_and(|t| t.text == "(");
     if parens {
@@ -229,6 +270,8 @@ fn expand_defined(
     }
     if let Some(def) = local.get(name.text.as_str()) {
         output.push(Token::new(u8::from(def.is_some()).to_string()));
+    } else if c_family && name.text == "__LINE__" {
+        output.push(Token::new("1".into()));
     } else {
         output.extend([
             Token::new("defined".into()),
@@ -241,6 +284,7 @@ fn expand_defined(
 }
 
 struct Substitution<'a, 'definitions> {
+    site: Option<&'a Site<'a>>,
     parameters: &'a [String],
     args: &'a [Vec<Token>],
     expanded: BTreeMap<usize, Vec<Token>>,
@@ -312,6 +356,7 @@ impl Substitution<'_, '_> {
             self.local,
             self.work,
             self.depth,
+            self.site,
         )
     }
 }
@@ -341,6 +386,7 @@ fn expand_argument(
     local: &Definitions,
     work: &mut usize,
     depth: usize,
+    site: Option<&Site<'_>>,
 ) -> Result<Vec<Token>, String> {
     use std::collections::btree_map::Entry;
     Ok(match cached {
@@ -351,6 +397,7 @@ fn expand_argument(
                 local,
                 work,
                 depth + 1,
+                site,
             )?)
             .clone(),
     })

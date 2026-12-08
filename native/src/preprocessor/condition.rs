@@ -141,15 +141,21 @@ impl Expression {
     }
 }
 impl Environment {
+    pub(super) fn condition_text(
+        &self,
+        tokens: &[String],
+        local: &Definitions,
+        site: Option<&super::location::Site<'_>>,
+    ) -> Result<String, String> {
+        condition_text(tokens, local, self.cpp, self.csharp, site)
+    }
     pub(super) fn select(
         &mut self,
-        tokens: &[String],
-        local: &Definitions<'_>,
+        text: String,
         model: &Model,
         path: &mut Vec<Bv>,
         evaluated: &mut BTreeMap<String, bool>,
     ) -> Result<Option<bool>, String> {
-        let text = condition_text(tokens, local, self.cpp, self.csharp)?;
         if let Some(result) = evaluated.get(&text) {
             return Ok(Some(*result));
         }
@@ -409,8 +415,9 @@ fn condition_text(
     local: &Definitions,
     cpp: bool,
     csharp: bool,
+    site: Option<&super::location::Site<'_>>,
 ) -> Result<String, String> {
-    let mut expanded = macros::expand(tokens, local, !cpp && !csharp)?;
+    let mut expanded = macros::expand(tokens, local, !cpp && !csharp, site)?;
     if cpp {
         for token in &mut expanded {
             if let Some(replacement) = normalize_cpp_token(token) {

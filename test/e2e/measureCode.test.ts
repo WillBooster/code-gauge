@@ -800,6 +800,21 @@ int narrow_sum(int n)
     expect(measureCode(code, { language: 'cpp' }).functions[0]?.cyclomaticComplexity).toBe(2);
   });
 
+  it.each(['c', 'cpp'])('measures guards that use the line of a macro invocation in %s', (language) => {
+    const code = `#define HERE __LINE__
+int check(int x) {
+#if HERE == 3
+      if (x < 0) return -1;
+#endif
+#line 100 "generated.h"
+#if HERE == 100
+      if (x > 0) return 1;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(code, { language }).functions[0]).toMatchObject({ cyclomaticComplexity: 3, startLine: 2 });
+  });
+
   it('keeps macro-expanded conditions consistent inside a guarded C++ header', () => {
     const source = String.raw`#ifndef EXAMPLE_H
 #define EXAMPLE_H

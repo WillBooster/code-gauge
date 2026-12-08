@@ -68,6 +68,7 @@ impl<'a> Groups<'a> {
                 .filter_map(|header| match &header.directive {
                     Directive::Define(def) => Some(def.name.as_str()),
                     Directive::Undef(name) => Some(name.as_str()),
+                    Directive::Line(_) => Some("__LINE__"),
                     _ => None,
                 })
                 .collect(),
@@ -101,6 +102,11 @@ impl<'a> Groups<'a> {
                     self.pasted.insert(&def.name);
                 }
             }
+            Directive::Line(tokens) => {
+                self.link(owner, "__LINE__");
+                let names = self.link_tokens(owner, tokens, language);
+                self.reads.extend(names);
+            }
             Directive::Undef(name) => self.link(owner, name),
             _ => {}
         }
@@ -109,12 +115,7 @@ impl<'a> Groups<'a> {
         let mut names = Vec::new();
         for (i, token) in tokens.iter().enumerate() {
             let defined_operand = super::dependencies::defined_operand(tokens, i);
-            let literal = language != "c" && matches!(token.as_str(), "true" | "false")
-                || language == "cpp" && super::condition::cpp_operator(token) != token;
-            if token.starts_with(|c: char| c == '_' || c.is_alphabetic())
-                && token != "defined"
-                && (defined_operand || !literal || self.local_names.contains(token.as_str()))
-            {
+            if self.is_input(token, language, defined_operand) {
                 if !defined_operand {
                     names.push(token.as_str());
                 }
@@ -127,6 +128,21 @@ impl<'a> Groups<'a> {
             self.link(owner, "__STDC_VERSION__");
         }
         names
+    }
+
+    fn is_input(&self, token: &str, language: &str, defined_operand: bool) -> bool {
+        if token == "defined" || !token.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
+            return false;
+        }
+        if self.local_names.contains(token) {
+            return true;
+        }
+        if token == "__LINE__" && language != "csharp" {
+            return false;
+        }
+        let literal = language != "c" && matches!(token, "true" | "false")
+            || language == "cpp" && super::condition::cpp_operator(token) != token;
+        defined_operand || !literal
     }
 
     fn expands_paste(&self) -> bool {

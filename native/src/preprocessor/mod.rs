@@ -2,6 +2,7 @@ mod components;
 mod condition;
 mod dependencies;
 mod factor;
+mod location;
 mod macros;
 mod maxima;
 mod search;
@@ -22,9 +23,13 @@ enum Directive {
     Define(Definition),
     Undef(String),
     Error,
+    Line(Vec<String>),
 }
 
 struct Header {
+    line: usize,
+    next_line: usize,
+    token_lines: Vec<usize>,
     range: Range<usize>,
     directive: Directive,
 }
@@ -162,26 +167,22 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
 
     let mut depth = 0_usize;
     let mut conditional = false;
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(source.code.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
     for (range, name, argument) in source.directives(language == "csharp") {
         let name = name.as_str();
         let argument = argument.trim();
         let directive = match name {
-            "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" => {
-                let value = match name {
-                    "if" | "elif" => macros::tokens(argument),
-                    "ifdef" | "elifdef" => defined_tokens(argument, false)?,
-                    _ => defined_tokens(argument, true)?,
-                };
-                if name.starts_with("if") {
-                    depth += 1;
-                    conditional = true;
-                    Directive::If(value)
-                } else if depth > 0 {
-                    Directive::Elif(value)
-                } else {
-                    return Ok(None);
-                }
+            "if" | "ifdef" | "ifndef" => {
+                depth += 1;
+                conditional = true;
+                Directive::If(condition_tokens(name, argument)?)
             }
+            "elif" | "elifdef" | "elifndef" if depth > 0 => {
+                Directive::Elif(condition_tokens(name, argument)?)
+            }
+            "elif" | "elifdef" | "elifndef" => return Ok(None),
             "else" if depth > 0 => Directive::Else,
             "endif" if depth > 0 => {
                 depth -= 1;
@@ -190,14 +191,48 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
             "define" => Directive::Define(Definition::parse(argument, language == "csharp")?),
             "undef" => Directive::Undef(directive_identifier(argument)?.into()),
             "error" => Directive::Error,
+            "line" if language != "csharp" => Directive::Line(macros::tokens(argument)),
+            n if language != "csharp" && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                let mut tokens = vec![n.to_owned()];
+                tokens.extend(macros::tokens(argument));
+                Directive::Line(tokens)
+            }
             _ => continue,
         };
-        headers.push(Header { range, directive });
+        headers.push(Header::new(
+            source, range, name, language, &starts, directive,
+        ));
     }
     if !conditional || depth != 0 {
         return Ok(None);
     }
     Ok(Some(headers))
+}
+
+impl Header {
+    fn new(
+        source: &Source<'_>,
+        range: Range<usize>,
+        name: &str,
+        language: &str,
+        starts: &[usize],
+        directive: Directive,
+    ) -> Self {
+        let line = starts.partition_point(|p| *p <= range.start);
+        let next_line = starts.partition_point(|p| *p <= range.end);
+        let token_lines = if language != "csharp" && matches!(name, "if" | "elif" | "line") {
+            source.directive_token_lines(&range, starts, 2)
+        } else {
+            Vec::new()
+        };
+        Header {
+            range,
+            directive,
+            line,
+            next_line,
+            token_lines,
+        }
+    }
 }
 
 fn directive_identifier(argument: &str) -> Result<&str, String> {
@@ -209,6 +244,14 @@ fn directive_identifier(argument: &str) -> Result<&str, String> {
         Ok(first)
     } else {
         Err("missing preprocessor identifier".into())
+    }
+}
+
+fn condition_tokens(name: &str, argument: &str) -> Result<Vec<String>, String> {
+    match name {
+        "if" | "elif" => Ok(macros::tokens(argument)),
+        "ifdef" | "elifdef" => defined_tokens(argument, false),
+        _ => defined_tokens(argument, true),
     }
 }
 
@@ -235,6 +278,7 @@ fn project(
     component: Component,
 ) -> Result<Option<Projection>, String> {
     let code = search.code;
+    let mut mapping = location::Mapping::default();
     let mut conditions = Vec::new();
     let mut result = String::with_capacity(code.len());
     let mut state = Active {
@@ -270,7 +314,12 @@ fn project(
             if !enabled {
                 return Ok(Some(false));
             }
-            let selected = env.select(expr, defs, model, path, cache)?;
+            let site = location::Site {
+                mapping: &mapping,
+                header,
+            };
+            let text = env.condition_text(expr, defs, (!env.csharp).then_some(&site))?;
+            let selected = env.select(text, model, path, cache)?;
             if let Some(value) = selected.filter(|_| env.csharp) {
                 conditions.push((header.range.start, value));
             }
@@ -279,6 +328,11 @@ fn project(
         let Some(keep) = state.apply(&header.directive, select)? else {
             return Ok(None);
         };
+        if let Some(valid) = mapping.apply(header, &state, search.language == "cpp")? {
+            if env.select(valid, model, path, cache)? != Some(true) {
+                return Ok(None);
+            }
+        }
         if component.fixed[i].is_some_and(|expected| expected != state.active) {
             return Ok(None);
         }

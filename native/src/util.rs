@@ -121,6 +121,37 @@ impl<'a> Source<'a> {
             .get_or_init(|| crate::csharp::directives(self.code))
     }
 
+    pub fn directive_token_lines(
+        &self,
+        span: &std::ops::Range<usize>,
+        starts: &[usize],
+        skip: usize,
+    ) -> Vec<usize> {
+        if !self.code[span.clone()]
+            .trim_end_matches(['\r', '\n'])
+            .contains('\n')
+        {
+            return Vec::new();
+        }
+        let (text, at, end) = self
+            .spliced
+            .as_ref()
+            .map_or((self.code, span.start, span.end), |s| {
+                (s.joined.as_str(), s.offset(span.start), s.offset(span.end))
+            });
+        crate::cpp::Tokens::new(&text[at..end])
+            .filter(|(_, t)| !t.trim().is_empty() && !t.starts_with("//") && !t.starts_with("/*"))
+            .skip(skip)
+            .map(|(offset, _)| {
+                let real = self
+                    .spliced
+                    .as_ref()
+                    .map_or(at + offset, |s| s.physical_offset(at + offset));
+                starts.partition_point(|p| *p <= real)
+            })
+            .collect()
+    }
+
     pub fn visit_inactive_syntax(
         &self,
         inactive: Node<'_>,

@@ -32,11 +32,12 @@ fn writers(headers: &[Header]) -> BTreeMap<&str, Vec<usize>> {
     let mut local = BTreeMap::<&str, Vec<usize>>::new();
     for (i, header) in headers.iter().enumerate() {
         let name = match &header.directive {
-            Directive::Define(def) => &def.name,
-            Directive::Undef(name) => name,
+            Directive::Define(def) => def.name.as_str(),
+            Directive::Undef(name) => name.as_str(),
+            Directive::Line(_) => "__LINE__",
             _ => continue,
         };
-        local.entry(name.as_str()).or_default().push(i);
+        local.entry(name).or_default().push(i);
     }
     local
 }
@@ -56,6 +57,9 @@ fn roots<'a>(
             next += 1;
         }
         owners[i] = group;
+        if matches!(header.directive, Directive::Line(_)) {
+            pending.push(Need::Macro("__LINE__", true));
+        }
         let feasibility = match &header.directive {
             Directive::Error => true,
             Directive::If(expr) | Directive::Elif(expr) => may_affect_validity(expr, invalid),
@@ -131,6 +135,9 @@ fn follow_writes<'a>(
         pending.extend(owners[i].map(Need::Group));
         if !expand {
             continue;
+        }
+        if let Directive::Line(tokens) = &headers[i].directive {
+            pending.extend(reads(tokens));
         }
         if let Directive::Define(def) = &headers[i].directive {
             if def.replacement.iter().any(|t| t == "##") {
