@@ -8,14 +8,7 @@ pub(super) fn components(
     fixed: &[Option<bool>],
     cpp: bool,
 ) -> Vec<usize> {
-    let mut groups = Groups::new(outer.len() + headers.len() + 1);
-    groups
-        .local_names
-        .extend(headers.iter().filter_map(|header| match &header.directive {
-            Directive::Define(def) => Some(def.name.as_str()),
-            Directive::Undef(name) => Some(name.as_str()),
-            _ => None,
-        }));
+    let mut groups = Groups::new(outer.len() + headers.len() + 1, headers);
     let mut owners = Vec::with_capacity(headers.len());
     let mut enclosing: Vec<(usize, usize)> = Vec::new();
     for (i, header) in headers.iter().enumerate() {
@@ -67,14 +60,21 @@ struct Groups<'a> {
 }
 
 impl<'a> Groups<'a> {
-    fn new(count: usize) -> Self {
+    fn new(count: usize, headers: &'a [Header]) -> Self {
         Self {
             parents: (0..count).collect(),
             symbols: BTreeMap::new(),
             pasted: Default::default(),
             expansions: Default::default(),
             reads: Default::default(),
-            local_names: Default::default(),
+            local_names: headers
+                .iter()
+                .filter_map(|header| match &header.directive {
+                    Directive::Define(def) => Some(def.name.as_str()),
+                    Directive::Undef(name) => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect(),
         }
     }
 

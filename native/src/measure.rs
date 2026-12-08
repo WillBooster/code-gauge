@@ -141,9 +141,16 @@ fn apply_configurations(
     language: &LanguageDefinition,
     include_tokens: bool,
 ) -> Result<Option<(u64, u64, u64)>, String> {
-    crate::preprocessor::apply_maxima(functions, physical, language.name, |text, original| {
-        measure_projection(text, language, Some(original), include_tokens).map(|(c, _)| c)
-    })
+    let maximum =
+        crate::preprocessor::apply_maxima(functions, physical, language.name, |text, original| {
+            measure_projection(text, language, Some(original), include_tokens).map(|(c, _)| c)
+        })?;
+    if let Some(plan) = physical.csharp_arms.as_ref().and_then(|v| v.get()) {
+        plan.measure_declarations(functions, physical, |text| {
+            measure_projection(text, language, None, false).map(|(c, _)| c.functions)
+        })?;
+    }
+    Ok(maximum)
 }
 
 fn measure_projection<'a>(

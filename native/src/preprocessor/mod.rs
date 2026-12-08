@@ -302,7 +302,7 @@ fn project(
     Ok(Some(result))
 }
 
-fn append(result: &mut String, code: &str, active: bool) {
+pub(crate) fn append(result: &mut String, code: &str, active: bool) {
     if active {
         result.push_str(code);
     } else {
