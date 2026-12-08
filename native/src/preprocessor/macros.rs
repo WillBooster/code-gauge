@@ -5,6 +5,7 @@ use crate::cpp::Tokens;
 pub struct Definition {
     pub name: String,
     parameters: Option<Vec<String>>,
+    variadic: bool,
     pub(super) replacement: Vec<String>,
 }
 
@@ -16,7 +17,7 @@ impl Definition {
             .find(|c: char| !c.is_alphanumeric() && c != '_')
             .unwrap_or(text.len());
         let (name, rest) = text.split_at(end);
-        let (parameters, body) = if let Some(rest) = rest.strip_prefix('(') {
+        let (mut parameters, body) = if let Some(rest) = rest.strip_prefix('(') {
             let (parameters, body) = rest
                 .split_once(')')
                 .ok_or("unterminated preprocessor parameter list")?;
@@ -27,14 +28,30 @@ impl Definition {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
-                        .collect(),
+                        .collect::<Vec<_>>(),
                 ),
                 body,
             )
         } else {
             (None, rest)
         };
+        let variadic = parameters
+            .as_mut()
+            .and_then(|p| p.last_mut())
+            .is_some_and(|last| {
+                if let Some(name) = last.strip_suffix("...") {
+                    *last = if name.trim().is_empty() {
+                        "__VA_ARGS__".into()
+                    } else {
+                        name.trim().into()
+                    };
+                    true
+                } else {
+                    false
+                }
+            });
         Ok(Self {
+            variadic,
             name: name.into(),
             parameters,
             replacement: tokens(if csharp { "1" } else { body }),
@@ -120,7 +137,7 @@ fn rescan(
                 continue;
             }
             input.pop_front();
-            let (args, close) = arguments(&mut input)?;
+            let (args, close) = arguments(&mut input, def)?;
             let mut hidden = token.hidden;
             hidden.retain(|s| close.hidden.contains(s));
             (args, hidden)
@@ -147,13 +164,36 @@ fn rescan(
     Ok(output)
 }
 
-fn arguments(input: &mut VecDeque<Token>) -> Result<(Vec<Vec<Token>>, Token), String> {
+fn group_variadic_args(args: &mut Vec<Vec<Token>>, fixed: usize) {
+    let rest: Vec<_> = args.drain(fixed.min(args.len())..).collect();
+    let mut values = Vec::new();
+    for (i, arg) in rest.into_iter().enumerate() {
+        if i > 0 {
+            values.push(Token::new(",".into()));
+        }
+        values.extend(arg);
+    }
+    args.push(values);
+}
+
+fn arguments(
+    input: &mut VecDeque<Token>,
+    definition: &Definition,
+) -> Result<(Vec<Vec<Token>>, Token), String> {
     let mut args = vec![Vec::new()];
     let mut depth = 0;
     while let Some(t) = input.pop_front() {
         match t.text.as_str() {
             "(" => depth += 1,
-            ")" if depth == 0 => return Ok((args, t)),
+            ")" if depth == 0 => {
+                if definition.variadic {
+                    group_variadic_args(
+                        &mut args,
+                        definition.parameters.as_ref().unwrap().len() - 1,
+                    );
+                }
+                return Ok((args, t));
+            }
             ")" => depth -= 1,
             "," if depth == 0 => {
                 args.push(Vec::new());
