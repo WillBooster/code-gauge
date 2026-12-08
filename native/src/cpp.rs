@@ -173,32 +173,38 @@ pub(crate) fn omit_repeated_else(
     headers: &[Range<usize>],
     gaps: &mut Vec<Range<usize>>,
 ) {
-    for pair in headers.windows(2).skip(1) {
-        let start = pair[0].end;
-        if let Some(end) = redundant_else(&source[start..pair[1].start]) {
-            gaps.push(start..start + end);
+    let mut arms = headers.windows(2).map(|h| h[0].end..h[1].start);
+    let Some(first) = arms.next().and_then(|range| else_prefix(&source[range])) else {
+        return;
+    };
+    for arm in arms {
+        if let Some(prefix) = else_prefix(&source[arm.clone()]).filter(|p| p.len() == first.len()) {
+            gaps.extend(
+                prefix
+                    .into_iter()
+                    .map(|r| arm.start + r.start..arm.start + r.end),
+            );
         }
     }
 }
 
-fn redundant_else(arm: &str) -> Option<usize> {
-    let mut words = Tokens::new(arm).filter(|(_, t)| !is_trivia(t));
-    if words.next()?.1 != "}" {
-        return None;
+fn else_prefix(arm: &str) -> Option<Vec<Range<usize>>> {
+    let mut words = Tokens::new(arm).filter(|(_, t)| !is_trivia(t)).peekable();
+    let mut prefix = Vec::new();
+    while let Some((start, token)) = words.next_if(|(_, t)| *t == "}") {
+        prefix.push(start..start + token.len());
     }
     let (start, word) = words.next()?;
-    if word != "else" {
+    if prefix.is_empty() || word != "else" {
         return None;
     }
-    let (_, next) = words.next()?;
-    if next == "if" {
-        for (_, token) in words.by_ref() {
-            if token == "{" {
-                break;
-            }
+    prefix.push(start..start + word.len());
+    match words.next()?.1 {
+        "{" => {}
+        "if" => {
+            words.find(|(_, t)| *t == "{")?;
         }
-    } else if next != "{" {
-        return None;
+        _ => return None,
     }
     let mut depth = 1;
     for (_, t) in words {
@@ -211,7 +217,7 @@ fn redundant_else(arm: &str) -> Option<usize> {
             return None;
         }
     }
-    (depth == 0).then_some(start + word.len())
+    (depth == 0).then_some(prefix)
 }
 
 fn is_comment(token: &str) -> bool {
