@@ -38,6 +38,30 @@ impl Environment {
             expressions: BTreeMap::new(),
         })
     }
+    fn identifier(&mut self, name: &str, model: Option<&Model>) -> Result<Value, String> {
+        let boolean = matches!(name, "true" | "false");
+        if boolean && (self.cpp || self.csharp) {
+            return Ok(Value::new(Bv::val(u64::from(name == "true"), 64), false));
+        }
+        let defined = self.symbol(&format!("defined {name}"), 1, model);
+        if self.csharp {
+            return Ok(Value::new(defined.zext(64), false));
+        }
+        let fallback = if name == "true" {
+            self.identifier("__STDC_VERSION__", model)?
+                .binary(">=", Value::new(Bv::val(202311, 64), false))?
+                .bits
+        } else {
+            Bv::val(0, 64)
+        };
+        let bits = Bv::ite(&defined, &self.symbol(name, 64, model), &fallback);
+        Ok(Value {
+            bits,
+            unsigned: defined.and(&self.symbol(&format!("unsigned {name}"), 1, model)),
+            valid: Bv::val(1, 1),
+        })
+    }
+
     fn symbol(&mut self, name: &str, width: u32, model: Option<&Model>) -> Bv {
         if let Some(model) = model {
             return Bv::val(model.get(name).unwrap_or(0), width);
@@ -81,16 +105,11 @@ fn expression(parser: &mut Parser, text: &str) -> Result<Expression, String> {
 }
 
 impl Expression {
-    // code-gauge-allow functionNcss -- each grammar node maps to its expression variant
     fn read(node: Node<'_>, code: &str) -> Option<Self> {
         let text = |n: Node<'_>| &code[n.start_byte()..n.end_byte()];
         let child = |field: &str| Self::read(node.child_by_field_name(field)?, code).map(Box::new);
         Some(match node.kind() {
-            "identifier" => match text(node) {
-                "true" => Self::Literal(1, false),
-                "false" => Self::Literal(0, false),
-                key => Self::Symbol(key.into()),
-            },
+            "identifier" | "true" | "false" => Self::Symbol(text(node).into()),
             "char_literal" => return character_literal(text(node)),
             "number_literal" => return number_literal(text(node)),
             "preproc_defined" => Self::Defined(text(node.named_child(0)?).into()),
@@ -130,7 +149,7 @@ impl Environment {
         path: &mut Vec<Bv>,
         evaluated: &mut BTreeMap<String, bool>,
     ) -> Result<Option<bool>, String> {
-        let text = condition_text(tokens, local, self.cpp)?;
+        let text = condition_text(tokens, local, self.cpp, self.csharp)?;
         if let Some(result) = evaluated.get(&text) {
             return Ok(Some(*result));
         }
@@ -181,24 +200,7 @@ impl Expression {
                 env.symbol(&format!("defined {key}"), 1, model).zext(64),
                 false,
             )),
-            Self::Symbol(key) => {
-                let defined = env.symbol(&format!("defined {key}"), 1, model);
-                let bits = if env.csharp {
-                    defined.zext(64)
-                } else {
-                    Bv::ite(&defined, &env.symbol(key, 64, model), &zero)
-                };
-                let unsigned = if env.csharp {
-                    Bv::val(0, 1)
-                } else {
-                    defined.and(&env.symbol(&format!("unsigned {key}"), 1, model))
-                };
-                Ok(Value {
-                    bits,
-                    unsigned,
-                    valid: Bv::val(1, 1),
-                })
-            }
+            Self::Symbol(key) => env.identifier(key, model),
             Self::Unary(op, arg) => {
                 let mut arg = arg.value(env, model)?;
                 arg.bits = match op.as_str() {
@@ -402,8 +404,13 @@ fn escape_length(s: &str) -> Option<usize> {
     })
 }
 
-fn condition_text(tokens: &[String], local: &Definitions, cpp: bool) -> Result<String, String> {
-    let mut expanded = macros::expand(tokens, local)?;
+fn condition_text(
+    tokens: &[String],
+    local: &Definitions,
+    cpp: bool,
+    csharp: bool,
+) -> Result<String, String> {
+    let mut expanded = macros::expand(tokens, local, !cpp && !csharp)?;
     if cpp {
         for token in &mut expanded {
             if let Some(replacement) = normalize_cpp_token(token) {

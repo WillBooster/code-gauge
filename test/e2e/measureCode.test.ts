@@ -786,6 +786,20 @@ int narrow_sum(int n)
     expect(metrics.cyclomaticComplexity).toBe(2);
   });
 
+  it('includes the C17 configuration where true is an undefined preprocessing name', () => {
+    const code = `int check(int x) {
+#if true
+      if (x) return 1;
+#else
+      if (x < 0) return -1;
+      if (x > 0) return 1;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(code, { language: 'c' }).functions[0]?.cyclomaticComplexity).toBe(3);
+    expect(measureCode(code, { language: 'cpp' }).functions[0]?.cyclomaticComplexity).toBe(2);
+  });
+
   it('keeps macro-expanded conditions consistent inside a guarded C++ header', () => {
     const source = String.raw`#ifndef EXAMPLE_H
 #define EXAMPLE_H

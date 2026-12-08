@@ -38,7 +38,7 @@ impl Partition<'_> {
                 search.headers,
                 &self.structure.scopes,
                 fixed,
-                search.language == "cpp",
+                search.language,
                 &search.live,
             )
         } else {
@@ -154,7 +154,7 @@ impl Partition<'_> {
                 search.headers,
                 &self.structure.scopes,
                 &fixed,
-                search.language == "cpp",
+                search.language,
                 &search.live,
             );
             let mut children = (opener + 1..group.end)

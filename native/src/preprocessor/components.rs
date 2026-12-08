@@ -6,7 +6,7 @@ pub(super) fn components(
     headers: &[Header],
     outer: &[Range<usize>],
     fixed: &[Option<bool>],
-    cpp: bool,
+    language: &str,
     live: &[bool],
 ) -> Vec<usize> {
     let mut groups = Groups::new(outer.len() + headers.len() + 1, headers);
@@ -30,7 +30,7 @@ pub(super) fn components(
             groups.join(owner, parent);
         }
         owners.push(owner);
-        groups.link_inputs(owner, &header.directive, cpp);
+        groups.link_inputs(owner, &header.directive, language);
         match header.directive {
             Directive::If(_) => {
                 enclosing.push((i, owner));
@@ -87,15 +87,15 @@ impl<'a> Groups<'a> {
         }
     }
 
-    fn link_inputs(&mut self, owner: usize, directive: &'a Directive, cpp: bool) {
+    fn link_inputs(&mut self, owner: usize, directive: &'a Directive, language: &str) {
         match directive {
             Directive::If(tokens) | Directive::Elif(tokens) => {
-                let names = self.link_tokens(owner, tokens, cpp);
+                let names = self.link_tokens(owner, tokens, language);
                 self.reads.extend(names);
             }
             Directive::Define(def) => {
                 self.link(owner, &def.name);
-                let names = self.link_tokens(owner, &def.replacement, cpp);
+                let names = self.link_tokens(owner, &def.replacement, language);
                 self.expansions.entry(&def.name).or_default().extend(names);
                 if def.replacement.iter().any(|t| t == "##") {
                     self.pasted.insert(&def.name);
@@ -105,12 +105,12 @@ impl<'a> Groups<'a> {
             _ => {}
         }
     }
-    fn link_tokens(&mut self, owner: usize, tokens: &'a [String], cpp: bool) -> Vec<&'a str> {
+    fn link_tokens(&mut self, owner: usize, tokens: &'a [String], language: &str) -> Vec<&'a str> {
         let mut names = Vec::new();
         for (i, token) in tokens.iter().enumerate() {
             let defined_operand = super::dependencies::defined_operand(tokens, i);
-            let literal = matches!(token.as_str(), "true" | "false")
-                || cpp && super::condition::cpp_operator(token) != token;
+            let literal = language != "c" && matches!(token.as_str(), "true" | "false")
+                || language == "cpp" && super::condition::cpp_operator(token) != token;
             if token.starts_with(|c: char| c == '_' || c.is_alphabetic())
                 && token != "defined"
                 && (defined_operand || !literal || self.local_names.contains(token.as_str()))
@@ -122,6 +122,9 @@ impl<'a> Groups<'a> {
             } else if token.contains('\'') {
                 self.link(owner, "character encoding");
             }
+        }
+        if language == "c" && names.contains(&"true") {
+            self.link(owner, "__STDC_VERSION__");
         }
         names
     }

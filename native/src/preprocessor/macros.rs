@@ -89,14 +89,18 @@ impl Token {
     }
 }
 
-pub fn expand(input: &[String], local: &Definitions<'_>) -> Result<Vec<String>, String> {
+pub fn expand(input: &[String], local: &Definitions<'_>, c: bool) -> Result<Vec<String>, String> {
     let mut work = 65_536;
     let input = input.iter().cloned().map(Token::new).collect();
     Ok(rescan(input, local, &mut work, 0)?
         .into_iter()
         .map(|t| {
             if local.contains_key(t.text.as_str()) {
-                "0".into()
+                match (t.text.as_str(), c) {
+                    ("true", true) => "(__STDC_VERSION__ >= 202311L)".into(),
+                    ("true", false) => "1".into(),
+                    _ => "0".into(),
+                }
             } else {
                 t.text
             }
