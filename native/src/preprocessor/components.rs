@@ -9,6 +9,13 @@ pub(super) fn components(
     cpp: bool,
 ) -> Vec<usize> {
     let mut groups = Groups::new(outer.len() + headers.len() + 1);
+    groups
+        .local_names
+        .extend(headers.iter().filter_map(|header| match &header.directive {
+            Directive::Define(def) => Some(def.name.as_str()),
+            Directive::Undef(name) => Some(name.as_str()),
+            _ => None,
+        }));
     let mut owners = Vec::with_capacity(headers.len());
     let mut enclosing: Vec<(usize, usize)> = Vec::new();
     for (i, header) in headers.iter().enumerate() {
@@ -56,6 +63,7 @@ struct Groups<'a> {
     pasted: std::collections::BTreeSet<&'a str>,
     expansions: BTreeMap<&'a str, Vec<&'a str>>,
     reads: std::collections::BTreeSet<&'a str>,
+    local_names: std::collections::BTreeSet<&'a str>,
 }
 
 impl<'a> Groups<'a> {
@@ -66,6 +74,7 @@ impl<'a> Groups<'a> {
             pasted: Default::default(),
             expansions: Default::default(),
             reads: Default::default(),
+            local_names: Default::default(),
         }
     }
 
@@ -90,15 +99,17 @@ impl<'a> Groups<'a> {
     fn link_tokens(&mut self, owner: usize, tokens: &'a [String], cpp: bool) -> Vec<&'a str> {
         let mut names = Vec::new();
         for (i, token) in tokens.iter().enumerate() {
+            let before = &tokens[..i];
+            let defined_operand = before.last().is_some_and(|t| t == "defined")
+                || (before.last().is_some_and(|t| t == "(")
+                    && before.iter().rev().nth(1).is_some_and(|t| t == "defined"));
+            let literal = matches!(token.as_str(), "true" | "false")
+                || cpp && super::condition::cpp_operator(token) != token;
             if token.starts_with(|c: char| c == '_' || c.is_alphabetic())
-                && !matches!(token.as_str(), "defined" | "true" | "false")
-                && !(cpp && super::condition::cpp_operator(token) != token)
+                && token != "defined"
+                && (defined_operand || !literal || self.local_names.contains(token.as_str()))
             {
-                let before = &tokens[..i];
-                if !before.last().is_some_and(|t| t == "defined")
-                    && !(before.last().is_some_and(|t| t == "(")
-                        && before.iter().rev().nth(1).is_some_and(|t| t == "defined"))
-                {
+                if !defined_operand {
                     names.push(token.as_str());
                 }
                 self.link(owner, token);
