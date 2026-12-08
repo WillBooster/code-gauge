@@ -1,8 +1,11 @@
 mod choices;
 mod layout;
 use super::{
-    factor::Totals, project, search::Paths, structure::Structure, Component, Environment,
-    Projection, Search,
+    factor::{Split, Totals},
+    project,
+    search::Paths,
+    structure::Structure,
+    Component, Environment, Projection, Search,
 };
 use smtlite::{Bv, Model, Solution};
 use std::collections::BTreeMap;
@@ -17,10 +20,10 @@ pub(super) fn maximum(
     layout: &str,
     search: &mut Search,
     component: Component,
-    has_split: bool,
+    split: Option<Split>,
     measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
 ) -> Result<Option<Totals>, String> {
-    let Some(regions) = layout::regions(structure, layout, search, component, has_split) else {
+    let Some(regions) = layout::regions(structure, layout, search, component, split) else {
         return Ok(None);
     };
     search.used_regions = true;

@@ -35,7 +35,8 @@ pub(super) fn prove(
     let budget = search.remaining;
     let mut partition = Partition {
         structure,
-        layout: Some(layout),
+        layout,
+        prefer_splits: false,
     };
     let result = partition.maximize(search, fixed, &models, &focus, measure);
     if result
@@ -45,15 +46,22 @@ pub(super) fn prove(
     {
         search.remaining = budget;
         search.held.clear();
-        partition.layout = None;
+        partition.prefer_splits = true;
         return partition.maximize(search, fixed, &models, &focus, measure);
     }
     result
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Split<'a> {
+    Symbol(&'a str),
+    Arms(&'a [usize]),
+}
+
 struct Partition<'a> {
     structure: &'a super::structure::Structure,
-    layout: Option<&'a str>,
+    layout: &'a str,
+    prefer_splits: bool,
 }
 
 impl Partition<'_> {
@@ -132,17 +140,26 @@ impl Partition<'_> {
                     .or_else(|| statements::residual(self.structure, search, component))
             })
             .flatten();
-        if let Some(layout) = self.layout {
-            let has_split = separator.is_some() || gate.is_some();
-            if let Some(total) = super::scoped::maximum(
+        let split = separator
+            .as_deref()
+            .map(Split::Symbol)
+            .or_else(|| gate.map(Split::Arms));
+        if !self.prefer_splits || split.is_none() {
+            let budget = search.remaining;
+            match super::scoped::maximum(
                 self.structure,
-                layout,
+                self.layout,
                 search,
                 component,
-                has_split,
+                split,
                 measure,
-            )? {
-                return Ok(total);
+            ) {
+                Ok(Some(total)) => return Ok(total),
+                Ok(None) => {}
+                Err(error) if self.prefer_splits && error == super::WORK_LIMIT => {
+                    search.remaining = budget
+                }
+                Err(error) => return Err(error),
             }
         }
         if let Some(symbol) = separator {

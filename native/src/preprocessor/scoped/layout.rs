@@ -1,5 +1,5 @@
-use super::super::{structure::Structure, Component, Directive, Search};
-use std::collections::BTreeSet;
+use super::super::{components, factor::Split, structure::Structure, Component, Directive, Search};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Regions {
     pub owners: Vec<Option<usize>>,
@@ -12,7 +12,7 @@ pub(super) fn regions(
     text: &str,
     search: &Search,
     component: Component,
-    has_split: bool,
+    split: Option<Split>,
 ) -> Option<Regions> {
     if !structure.complete || structure.scopes.len() < 2 {
         return None;
@@ -41,14 +41,28 @@ pub(super) fn regions(
             shared.extend_from_slice(&group.tests);
         }
     }
+    shared.sort_unstable();
     let indices: BTreeSet<_> = owners.iter().flatten().copied().collect();
-    let available = search.remaining / search.projection_cost();
-    (indices.len() > 1 && (!has_split || table_paths(&owners, shared.len()) <= available))
-        .then_some(Regions {
-            owners,
-            indices,
-            shared,
-        })
+    if indices.len() < 2 {
+        return None;
+    }
+    let regions = Regions {
+        owners,
+        indices,
+        shared,
+    };
+    if let Some(split) = split {
+        let tables = table_paths(
+            regions.owners.iter().flatten().copied(),
+            regions.shared.len(),
+        );
+        if tables > search.remaining / search.projection_cost()
+            || tables > split_paths(structure, search, component, &regions, split)
+        {
+            return None;
+        }
+    }
+    Some(regions)
 }
 
 fn changes_environment(header: &super::super::Header) -> bool {
@@ -69,9 +83,76 @@ fn single_scope(structure: &Structure, span: std::ops::Range<usize>) -> Option<u
         .then_some(i)
 }
 
-fn table_paths(owners: &[Option<usize>], shared: usize) -> usize {
+fn split_paths(
+    layout: &Structure,
+    search: &Search,
+    component: Component,
+    regions: &Regions,
+    split: Split,
+) -> usize {
+    let mut held = search.held.clone();
+    let mut fixed = component.fixed.to_vec();
+    let arms = match split {
+        Split::Symbol(name) => {
+            held.insert(name.to_owned(), false);
+            2
+        }
+        Split::Arms(tests) => {
+            for &i in tests {
+                fixed[i] = Some(false);
+            }
+            tests.len() + 1
+        }
+    };
+    let partition = |scopes: &[std::ops::Range<usize>]| {
+        components::components(
+            search.headers,
+            scopes,
+            &fixed,
+            search.language,
+            &search.live,
+            &held,
+        )
+    };
+    let children = partition(&layout.scopes);
+    let statements = partition(&[]);
+    let mut groups = BTreeMap::new();
+    for group in &layout.groups {
+        let i = group.tests[0];
+        if !search.live[i] || fixed[i].is_some() || component.owners[i] != component.index {
+            continue;
+        }
+        groups
+            .entry(children[i])
+            .or_insert_with(Vec::new)
+            .push(group);
+    }
+    let cost = groups
+        .values()
+        .map(|groups| {
+            let tests = groups.iter().flat_map(|g| g.tests.iter().copied());
+            if groups[0].statements.as_ref().is_some_and(|scope| {
+                groups.iter().all(|g| {
+                    g.statements
+                        .as_ref()
+                        .is_some_and(|s| s.function == scope.function)
+                })
+            }) {
+                return table_paths(tests.map(|i| statements[i]), 0);
+            }
+            let shared = tests
+                .clone()
+                .filter(|&i| regions.shared.binary_search(&i).is_ok())
+                .count();
+            table_paths(tests.filter_map(|i| regions.owners[i]), shared)
+        })
+        .fold(1_usize, usize::saturating_add);
+    cost.saturating_mul(arms)
+}
+
+fn table_paths(owners: impl Iterator<Item = usize>, shared: usize) -> usize {
     let mut counts = std::collections::BTreeMap::new();
-    for &scope in owners.iter().flatten() {
+    for scope in owners {
         *counts.entry(scope).or_insert(0_usize) += 1;
     }
     let paths = counts
