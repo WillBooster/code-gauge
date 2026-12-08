@@ -205,7 +205,7 @@ impl Partition<'_> {
         component: Component,
         measure: &mut impl FnMut(&super::Projection, bool) -> Result<Scores, String>,
     ) -> Result<Option<Totals>, String> {
-        let Some((unchanged, assignment)) = search.explore(component, true, |_| Ok(true))? else {
+        let Some((unchanged, assignment)) = self.feasible_assignment(search, component)? else {
             return Ok(None);
         };
         let members: Vec<_> = component
@@ -227,6 +227,39 @@ impl Partition<'_> {
             .collect();
         self.maximize(search, component.fixed, &selected, &members, measure)
             .map(Some)
+    }
+    fn feasible_assignment(
+        &self,
+        search: &mut Search,
+        component: Component,
+    ) -> Result<Option<(bool, Model)>, String> {
+        let needed = super::dependencies::required(search.headers, self.structure, |i| {
+            component.fixed[i].is_some()
+        });
+        if needed == search.live {
+            return search.explore(component, true, |_| Ok(true));
+        }
+        let all = std::mem::replace(&mut search.live, needed);
+        let seed = search.explore(component, true, |_| Ok(true));
+        search.live = all;
+        let Some((unchanged, model)) = seed? else {
+            return Ok(None);
+        };
+        let mut env = super::Environment::new(search.language, &search.held)?;
+        search.charge_projection()?;
+        if super::project(
+            search,
+            &mut env,
+            (!unchanged).then_some(&model),
+            &mut Vec::new(),
+            component,
+            &[],
+        )?
+        .is_some()
+        {
+            return Ok(Some((unchanged, model)));
+        }
+        search.explore(component, true, |_| Ok(true))
     }
     fn gate(&self, search: &Search<'_>, component: Component<'_>) -> Option<&[usize]> {
         for &id in &self.structure.gates {

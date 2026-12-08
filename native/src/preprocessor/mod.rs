@@ -76,7 +76,7 @@ pub fn visit(
         code,
         language,
         headers: &headers,
-        live: dependencies::required(&headers, &structure),
+        live: dependencies::required(&headers, &structure, |i| structure.relevant[i]),
         held: Default::default(),
         remaining: 256 * 1024 * 1024,
         used_regions: false,

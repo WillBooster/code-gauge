@@ -6,14 +6,18 @@ enum Need<'a> {
     Macro(&'a str, bool),
 }
 
-pub(super) fn required(headers: &[Header], structure: &Structure) -> Vec<bool> {
+pub(super) fn required(
+    headers: &[Header],
+    structure: &Structure,
+    needed: impl Fn(usize) -> bool,
+) -> Vec<bool> {
     if !structure.complete {
         return vec![true; headers.len()];
     }
     let local = writers(headers);
     let invalid = fallible_macros(headers);
     let mut live = vec![false; headers.len()];
-    let (owners, mut pending) = roots(headers, structure, &invalid);
+    let (owners, mut pending) = roots(headers, structure, &invalid, needed);
     if !follow(&mut pending, headers, structure, &local, &owners, &mut live) {
         return vec![true; headers.len()];
     }
@@ -46,6 +50,7 @@ fn roots<'a>(
     headers: &'a [Header],
     structure: &Structure,
     invalid: &BTreeSet<&str>,
+    needed: impl Fn(usize) -> bool,
 ) -> (Vec<Option<usize>>, Vec<Need<'a>>) {
     let mut owners = vec![None; headers.len()];
     let mut group = None;
@@ -65,7 +70,7 @@ fn roots<'a>(
             Directive::If(expr) | Directive::Elif(expr) => may_affect_validity(expr, invalid),
             _ => false,
         };
-        if feasibility || structure.relevant[i] {
+        if feasibility || needed(i) {
             pending.extend(group.map(Need::Group));
         }
         if matches!(header.directive, Directive::End) {
