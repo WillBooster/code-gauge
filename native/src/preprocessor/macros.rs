@@ -144,14 +144,16 @@ fn rescan(
         } else {
             (Vec::new(), token.hidden)
         };
-        let replacement = substitute(
-            &def.replacement,
-            def.parameters.as_deref().unwrap_or_default(),
-            &args,
+        let mut substitution = Substitution {
+            parameters: def.parameters.as_deref().unwrap_or_default(),
+            args: &args,
+            expanded: BTreeMap::new(),
             local,
             work,
             depth,
-        )?;
+        };
+        let mut replacement = substitution.replace(&def.replacement, def.variadic)?;
+        replacement.retain(|t| !t.text.is_empty());
         hidden.insert(token.text);
         if replacement.len() > *work {
             return Err("preprocessor macro expansion token limit exceeded".into());
@@ -234,49 +236,93 @@ fn expand_defined(
     Ok(())
 }
 
-// code-gauge-allow functionCognitiveComplexity -- replacement and pasting use the raw or prescanned argument according to the neighboring tokens
-fn substitute(
-    body: &[String],
-    params: &[String],
-    args: &[Vec<Token>],
-    local: &Definitions,
-    work: &mut usize,
+struct Substitution<'a, 'definitions> {
+    parameters: &'a [String],
+    args: &'a [Vec<Token>],
+    expanded: BTreeMap<usize, Vec<Token>>,
+    local: &'a Definitions<'definitions>,
+    work: &'a mut usize,
     depth: usize,
-) -> Result<Vec<Token>, String> {
-    let mut output: Vec<Token> = Vec::new();
-    let mut paste = false;
-    let mut expanded = BTreeMap::new();
-    for (i, word) in body.iter().enumerate() {
-        if word == "##" {
-            paste = true;
-            continue;
-        }
-        let adjacent = paste || body.get(i + 1).is_some_and(|t| t == "##");
-        let mut replacement = if let Some(n) = params.iter().position(|p| p == word) {
-            let raw = args.get(n).ok_or("missing preprocessor macro argument")?;
-            if adjacent {
-                raw.clone()
-            } else {
-                expand_argument(raw, expanded.entry(n), local, work, depth)?
+}
+
+impl Substitution<'_, '_> {
+    fn replace(&mut self, mut body: &[String], variadic: bool) -> Result<Vec<Token>, String> {
+        let mut result = Vec::new();
+        let mut paste = false;
+        while let Some((word, rest)) = body.split_first() {
+            body = rest;
+            if word == "##" {
+                paste = true;
+                continue;
             }
-        } else {
-            vec![Token::new(word.clone())]
-        };
-        if adjacent && replacement.is_empty() {
-            replacement.push(Token::new(String::new()));
+            let optional = word == "__VA_OPT__" && variadic;
+            let mut replacement = if optional {
+                let (contents, rest) = optional_tokens(body)?;
+                body = rest;
+                let pack = self.parameters.len() - 1;
+                if self.argument(pack, false)?.is_empty() {
+                    Vec::new()
+                } else {
+                    self.replace(contents, false)?
+                }
+            } else if let Some(index) = self.parameters.iter().position(|p| p == word) {
+                self.argument(index, paste || body.first().is_some_and(|t| t == "##"))?
+            } else {
+                vec![Token::new(word.clone())]
+            };
+            if replacement.is_empty()
+                && (optional || paste || body.first().is_some_and(|t| t == "##"))
+            {
+                replacement.push(Token::new(String::new()));
+            }
+            let mut replacement = replacement.into_iter();
+            if paste {
+                paste_pair(&mut result, replacement.next())?;
+                paste = false;
+            }
+            result.extend(replacement);
+            if result.len() > *self.work {
+                return Err("preprocessor macro expansion token limit exceeded".into());
+            }
         }
-        let mut replacement = replacement.into_iter();
-        if paste {
-            paste_pair(&mut output, replacement.next())?;
-            paste = false;
+        Ok(result)
+    }
+
+    fn argument(&mut self, index: usize, raw: bool) -> Result<Vec<Token>, String> {
+        let tokens = self
+            .args
+            .get(index)
+            .ok_or("missing preprocessor macro argument")?;
+        if raw {
+            return Ok(tokens.clone());
         }
-        output.extend(replacement);
-        if output.len() > *work {
-            return Err("preprocessor macro expansion token limit exceeded".into());
+        expand_argument(
+            tokens,
+            self.expanded.entry(index),
+            self.local,
+            self.work,
+            self.depth,
+        )
+    }
+}
+
+fn optional_tokens(body: &[String]) -> Result<(&[String], &[String]), String> {
+    let Some((open, contents)) = body.split_first() else {
+        return Err("missing __VA_OPT__ operand".into());
+    };
+    if open != "(" {
+        return Err("missing opening parenthesis after __VA_OPT__".into());
+    }
+    let mut depth = 0;
+    for (i, token) in contents.iter().enumerate() {
+        match token.as_str() {
+            ")" if depth == 0 => return Ok((&contents[..i], &contents[i + 1..])),
+            ")" => depth -= 1,
+            "(" => depth += 1,
+            _ => {}
         }
     }
-    output.retain(|t| !t.text.is_empty());
-    Ok(output)
+    Err("unterminated __VA_OPT__ operand".into())
 }
 
 fn expand_argument(
