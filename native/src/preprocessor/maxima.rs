@@ -7,6 +7,9 @@ pub(crate) fn apply(
     language: &str,
     mut measure: impl FnMut(&str, &PhysicalFunctions) -> Result<Configuration, String>,
 ) -> Result<(), String> {
+    if !matches!(language, "c" | "cpp" | "csharp") || !code.code.contains('#') {
+        return Ok(());
+    }
     let originals = metrics
         .functions
         .iter()
@@ -53,30 +56,7 @@ pub(crate) fn apply(
                 .iter()
                 .map(|v| v.1 - baseline.1)
                 .sum::<u64>();
-        metrics.functions.retain_mut(|f| {
-            let Some(best) = functions.remove(&(f.anchor, f.name.clone())) else {
-                return false;
-            };
-            if (best.end_line, best.end_column) != (f.end_line, f.end_column) {
-                *f = best;
-            } else {
-                f.cyclomatic_complexity = best.cyclomatic_complexity;
-                f.nesting_depth = best.nesting_depth;
-                f.cognitive_complexity = best.cognitive_complexity;
-                f.cognitive_blocks = best.cognitive_blocks;
-            }
-            true
-        });
-        metrics.functions.extend(functions.into_values());
-        metrics
-            .functions
-            .sort_by_key(|f| (f.start_line, f.start_column));
-        metrics.max_cognitive_complexity = metrics
-            .functions
-            .iter()
-            .map(|f| f.cognitive_complexity)
-            .max()
-            .unwrap_or(0);
+        merge_functions(metrics, functions);
     }
     Ok(())
 }
@@ -106,4 +86,34 @@ fn record(
             best.cyclomatic_complexity = cyclomatic;
         }
     }
+}
+
+fn merge_functions(
+    metrics: &mut NativeMetrics,
+    mut functions: std::collections::BTreeMap<FunctionKey, FunctionMetrics>,
+) {
+    metrics.functions.retain_mut(|f| {
+        let Some(best) = functions.remove(&(f.anchor, f.name.clone())) else {
+            return false;
+        };
+        if (best.end_line, best.end_column) != (f.end_line, f.end_column) {
+            *f = best;
+        } else {
+            f.cyclomatic_complexity = best.cyclomatic_complexity;
+            f.nesting_depth = best.nesting_depth;
+            f.cognitive_complexity = best.cognitive_complexity;
+            f.cognitive_blocks = best.cognitive_blocks;
+        }
+        true
+    });
+    metrics.functions.extend(functions.into_values());
+    metrics
+        .functions
+        .sort_by_key(|f| (f.start_line, f.start_column));
+    metrics.max_cognitive_complexity = metrics
+        .functions
+        .iter()
+        .map(|f| f.cognitive_complexity)
+        .max()
+        .unwrap_or(0);
 }

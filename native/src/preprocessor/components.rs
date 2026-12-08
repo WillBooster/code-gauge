@@ -36,23 +36,7 @@ fn classify(headers: &[Header], bodies: &[std::ops::Range<usize>]) -> Option<Vec
         owners.push(owner);
         match &header.directive {
             Directive::If(tokens) | Directive::Elif(tokens) => {
-                for token in tokens {
-                    if matches!(
-                        token.as_str(),
-                        "defined" | "true" | "false" | "!" | "&&" | "||" | "(" | ")" | "==" | "!="
-                    ) || token.parse::<u64>().is_ok()
-                    {
-                        continue;
-                    }
-                    if !token.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
-                        return None;
-                    }
-                    if let Some(other) = symbols.insert(token, owner) {
-                        let left = root(&mut parents, owner);
-                        let right = root(&mut parents, other);
-                        parents[left] = right;
-                    }
-                }
+                union_symbols(tokens, owner, &mut symbols, &mut parents)?;
                 depth += usize::from(matches!(header.directive, Directive::If(_)));
             }
             Directive::End => depth -= 1,
@@ -74,4 +58,30 @@ fn root(parents: &mut [usize], mut id: usize) -> usize {
         id = parents[id];
     }
     id
+}
+
+fn union_symbols<'a>(
+    tokens: &'a [String],
+    owner: usize,
+    symbols: &mut BTreeMap<&'a String, usize>,
+    parents: &mut [usize],
+) -> Option<()> {
+    for token in tokens {
+        if matches!(
+            token.as_str(),
+            "defined" | "true" | "false" | "!" | "&&" | "||" | "(" | ")" | "==" | "!="
+        ) || token.parse::<u64>().is_ok()
+        {
+            continue;
+        }
+        if !token.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
+            return None;
+        }
+        if let Some(other) = symbols.insert(token, owner) {
+            let left = root(parents, owner);
+            let right = root(parents, other);
+            parents[left] = right;
+        }
+    }
+    Some(())
 }

@@ -74,6 +74,7 @@ pub fn expand(input: &[String], local: &Definitions<'_>) -> Result<Vec<String>, 
         .collect())
 }
 
+// code-gauge-allow functionNcss -- suppressed macros and replacement tokens advance the same input stream
 fn rescan(
     mut input: VecDeque<Token>,
     local: &Definitions<'_>,
@@ -172,6 +173,7 @@ fn expand_defined(
     Ok(())
 }
 
+// code-gauge-allow functionCognitiveComplexity -- replacement and pasting use the raw or prescanned argument according to the neighboring tokens
 fn substitute(
     body: &[String],
     params: &[String],
@@ -194,15 +196,7 @@ fn substitute(
             if adjacent {
                 raw.clone()
             } else {
-                if let std::collections::btree_map::Entry::Vacant(entry) = expanded.entry(n) {
-                    entry.insert(rescan(
-                        raw.iter().cloned().collect(),
-                        local,
-                        work,
-                        depth + 1,
-                    )?);
-                }
-                expanded[&n].clone()
+                expand_argument(raw, expanded.entry(n), local, work, depth)?
             }
         } else {
             vec![Token::new(word.clone())]
@@ -212,10 +206,7 @@ fn substitute(
         }
         let mut replacement = replacement.into_iter();
         if paste {
-            let lhs = output.last_mut().ok_or("missing left token at ##")?;
-            let rhs = replacement.next().ok_or("missing right token at ##")?;
-            lhs.text.push_str(&rhs.text);
-            lhs.hidden.retain(|s| rhs.hidden.contains(s));
+            paste_pair(&mut output, replacement.next())?;
             paste = false;
         }
         output.extend(replacement);
@@ -225,4 +216,33 @@ fn substitute(
     }
     output.retain(|t| !t.text.is_empty());
     Ok(output)
+}
+
+fn expand_argument(
+    raw: &[Token],
+    cached: std::collections::btree_map::Entry<usize, Vec<Token>>,
+    local: &Definitions,
+    work: &mut usize,
+    depth: usize,
+) -> Result<Vec<Token>, String> {
+    use std::collections::btree_map::Entry;
+    Ok(match cached {
+        Entry::Occupied(entry) => entry.get().clone(),
+        Entry::Vacant(entry) => entry
+            .insert(rescan(
+                raw.iter().cloned().collect(),
+                local,
+                work,
+                depth + 1,
+            )?)
+            .clone(),
+    })
+}
+
+fn paste_pair(output: &mut [Token], rhs: Option<Token>) -> Result<(), String> {
+    let lhs = output.last_mut().ok_or("missing left token at ##")?;
+    let rhs = rhs.ok_or("missing right token at ##")?;
+    lhs.text.push_str(&rhs.text);
+    lhs.hidden.retain(|s| rhs.hidden.contains(s));
+    Ok(())
 }

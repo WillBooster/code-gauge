@@ -22,6 +22,7 @@ pub fn adjustments(source: &str) -> Adjustments {
         if token == "#" && line_start {
             let (name, end) = directive(&mut tokens, &mut result.comments);
             record_guard(
+                source,
                 &mut open,
                 &mut result.gaps,
                 name,
@@ -122,8 +123,8 @@ impl Guard {
     }
 }
 
-// code-gauge-allow functionCognitiveComplexity -- opener, alternative, and closing directives share one nesting stack
 fn record_guard(
+    source: &str,
     open: &mut Vec<Guard>,
     gaps: &mut Vec<Range<usize>>,
     name: &str,
@@ -153,6 +154,9 @@ fn record_guard(
             let optional = group.headers.len() == 2;
             let split_block = optional && (group.braces > 0 || group.closes_outer_block);
             if group.else_seam || group.boolean_continuation || split_block {
+                if group.else_seam {
+                    omit_repeated_else(source, &group.headers, gaps);
+                }
                 gaps.extend(group.headers.iter().cloned());
                 if let Some(parent) = open.last_mut() {
                     parent.else_seam |= group.else_seam;
@@ -162,6 +166,38 @@ fn record_guard(
         }
         _ => {}
     }
+}
+
+fn omit_repeated_else(source: &str, headers: &[Range<usize>], gaps: &mut Vec<Range<usize>>) {
+    for pair in headers.windows(2).skip(1) {
+        let start = pair[0].end;
+        if let Some(end) = redundant_else(&source[start..pair[1].start]) {
+            gaps.push(start..start + end);
+        }
+    }
+}
+
+fn redundant_else(arm: &str) -> Option<usize> {
+    let mut words = Tokens::new(arm).filter(|(_, t)| !is_trivia(t));
+    if words.next()?.1 != "}" {
+        return None;
+    }
+    let (start, word) = words.next()?;
+    if word != "else" || words.next()?.1 != "{" {
+        return None;
+    }
+    let mut depth = 1;
+    for (_, t) in words {
+        match t {
+            "{" => depth += 1,
+            "}" => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+    }
+    (depth == 0).then_some(start + word.len())
 }
 
 fn is_comment(token: &str) -> bool {
@@ -213,7 +249,7 @@ impl<'a> Tokens<'a> {
     }
     fn header(&mut self, start: usize) -> (Range<usize>, String, String) {
         let mut parts = String::new();
-        while let Some((_, part)) = self.next() {
+        for (_, part) in self.by_ref() {
             if part == "\n" {
                 break;
             }

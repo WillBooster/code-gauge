@@ -80,6 +80,7 @@ fn expression(parser: &mut Parser, text: &str) -> Result<Expression, String> {
 }
 
 impl Expression {
+    // code-gauge-allow functionNcss -- each grammar node maps to its expression variant
     fn read(node: Node<'_>, code: &str) -> Option<Self> {
         let text = |n: Node<'_>| &code[n.start_byte()..n.end_byte()];
         let child = |field: &str| Self::read(node.child_by_field_name(field)?, code).map(Box::new);
@@ -122,6 +123,7 @@ impl Expression {
     }
 }
 impl Environment {
+    // code-gauge-allow functionNcss -- record validity and branch constraints for the same evaluated expression
     pub(super) fn select(
         &mut self,
         tokens: &[String],
@@ -131,27 +133,15 @@ impl Environment {
         evaluated: &mut BTreeMap<String, bool>,
     ) -> Result<Option<bool>, String> {
         let expanded = macros::expand(tokens, local)?;
-        let text = expanded
-            .iter()
-            .map(|token| {
-                if self.cpp {
-                    match token.as_str() {
-                        "and" => "&&",
-                        "or" => "||",
-                        "not" => "!",
-                        "not_eq" => "!=",
-                        "compl" => "~",
-                        "bitand" => "&",
-                        "bitor" => "|",
-                        "xor" => "^",
-                        other => other,
-                    }
-                } else {
-                    token.as_str()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = if self.cpp {
+            expanded
+                .iter()
+                .map(|t| cpp_operator(t))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            expanded.join(" ")
+        };
         if let Some(result) = evaluated.get(&text) {
             return Ok(Some(*result));
         }
@@ -379,22 +369,38 @@ fn character_literal(token: &str) -> Option<u64> {
     let (_, quoted) = token.split_once('\'')?;
     let content = quoted.strip_suffix('\'')?;
     if let Some(escaped) = content.strip_prefix('\\') {
-        let value = match escaped {
-            "a" => 7,
-            "b" => 8,
-            "t" => 9,
-            "n" => 10,
-            "v" => 11,
-            "f" => 12,
-            "r" => 13,
-            "\\" | "'" | "\"" | "?" => u64::from(escaped.as_bytes()[0]),
-            s if s.starts_with(['x', 'u', 'U']) => u64::from_str_radix(&s[1..], 16).ok()?,
-            s if s.len() <= 3 => u64::from_str_radix(s, 8).ok()?,
-            _ => return None,
-        };
-        return Some(value);
+        return escape_value(escaped);
     }
     let mut chars = content.chars();
     let value = u64::from(chars.next()?);
     chars.next().is_none().then_some(value)
+}
+fn cpp_operator(token: &str) -> &str {
+    match token {
+        "and" => "&&",
+        "or" => "||",
+        "not" => "!",
+        "not_eq" => "!=",
+        "compl" => "~",
+        "bitand" => "&",
+        "bitor" => "|",
+        "xor" => "^",
+        other => other,
+    }
+}
+
+fn escape_value(escaped: &str) -> Option<u64> {
+    Some(match escaped {
+        "a" => 7,
+        "b" => 8,
+        "t" => 9,
+        "n" => 10,
+        "v" => 11,
+        "f" => 12,
+        "r" => 13,
+        "\\" | "'" | "\"" | "?" => u64::from(escaped.as_bytes()[0]),
+        s if s.starts_with(['x', 'u', 'U']) => u64::from_str_radix(&s[1..], 16).ok()?,
+        s if s.len() <= 3 => u64::from_str_radix(s, 8).ok()?,
+        _ => return None,
+    })
 }

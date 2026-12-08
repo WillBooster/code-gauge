@@ -25,6 +25,12 @@ struct Header {
     directive: Directive,
 }
 
+struct Component<'a> {
+    owners: &'a [usize],
+    index: usize,
+    baseline: &'a Model,
+}
+
 struct Arm {
     parent: bool,
     taken: bool,
@@ -46,13 +52,37 @@ pub fn visit(
     let owners = components::components(&headers, functions);
     let mut remaining_work = 256 * 1024 * 1024_usize;
     for component in 0..=owners.iter().copied().max().unwrap_or(0) {
-        let mut env = Environment::new(language)?;
-        let Solution::Sat(baseline) = env.solver.check() else {
-            return Err("no baseline preprocessor configuration".into());
-        };
-        let mut has_configuration = false;
-        loop {
-            let model = match env.solver.check_with_budget(100_000) {
+        visit_component(
+            code,
+            language,
+            &headers,
+            &owners,
+            component,
+            &mut remaining_work,
+            measure,
+        )?;
+    }
+    Ok(true)
+}
+
+// code-gauge-allow functionParameterCount -- each component shares the source, directives, work budget, and result collector
+fn visit_component(
+    code: &str,
+    language: &str,
+    headers: &[Header],
+    owners: &[usize],
+    component: usize,
+    remaining_work: &mut usize,
+    measure: &mut impl FnMut(usize, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut env = Environment::new(language)?;
+    let Solution::Sat(baseline) = env.solver.check() else {
+        return Err("no baseline preprocessor configuration".into());
+    };
+    let mut has_configuration = false;
+    loop {
+        let model =
+            match env.solver.check_with_budget(100_000) {
                 Solution::Unsat => break,
                 Solution::Unknown => return Err(
                     "could not establish the maximum complexity across preprocessor configurations"
@@ -60,25 +90,33 @@ pub fn visit(
                 ),
                 Solution::Sat(model) => model,
             };
-            // Even independent switches can select exponentially many distinct source texts.
-            remaining_work = remaining_work.checked_sub(code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
-            let mut path = Vec::new();
-            if let Some(projected) = project(
-                code, &headers, &mut env, &model, &mut path, &owners, component, &baseline,
-            )? {
-                measure(component, &projected)?;
-                has_configuration = true;
-            }
-            if path.is_empty() {
-                break;
-            }
-            env.solver.assert(exclude(path));
+        // Even independent switches can select exponentially many distinct source texts.
+        *remaining_work = remaining_work.checked_sub(code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
+        let mut path = Vec::new();
+        if let Some(projected) = project(
+            code,
+            headers,
+            &mut env,
+            &model,
+            &mut path,
+            Component {
+                owners,
+                index: component,
+                baseline: &baseline,
+            },
+        )? {
+            measure(component, &projected)?;
+            has_configuration = true;
         }
-        if !has_configuration {
-            return Err("no feasible preprocessor configuration".into());
+        if path.is_empty() {
+            break;
         }
+        env.solver.assert(exclude(path));
     }
-    Ok(true)
+    if !has_configuration {
+        return Err("no feasible preprocessor configuration".into());
+    }
+    Ok(())
 }
 
 // code-gauge-allow functionNcss -- the directive match validates nesting while preserving source offsets
@@ -133,9 +171,7 @@ fn project(
     env: &mut Environment,
     model: &Model,
     path: &mut Vec<Bv>,
-    owners: &[usize],
-    component: usize,
-    baseline: &Model,
+    component: Component,
 ) -> Result<Option<String>, String> {
     let mut result = String::with_capacity(code.len());
     let mut active = true;
@@ -143,12 +179,12 @@ fn project(
     let mut definitions = BTreeMap::new();
     let mut end = 0;
     let mut evaluated = BTreeMap::new();
-    for (header, &owner) in headers.iter().zip(owners) {
+    for (header, &owner) in headers.iter().zip(component.owners) {
         let mut ignored = Vec::new();
-        let (model, path) = if component == owner {
+        let (model, path) = if component.index == owner {
             (model, &mut *path)
         } else {
-            (baseline, &mut ignored)
+            (component.baseline, &mut ignored)
         };
         append(&mut result, &code[end..header.range.start], active);
         let mut keep = false;
