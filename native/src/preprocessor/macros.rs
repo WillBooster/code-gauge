@@ -173,7 +173,7 @@ fn rescan(
             output.push(token);
             continue;
         };
-        let (args, mut hidden) = if def.parameters.is_some() {
+        let (args, mut hidden, line) = if def.parameters.is_some() {
             if !input.front().is_some_and(|t| t.text == "(") {
                 output.push(token);
                 continue;
@@ -182,9 +182,9 @@ fn rescan(
             let (args, close) = arguments(&mut input, def)?;
             let mut hidden = token.hidden;
             hidden.retain(|s| close.hidden.contains(s));
-            (args, hidden)
+            (args, hidden, close.line)
         } else {
-            (Vec::new(), token.hidden)
+            (Vec::new(), token.hidden, token.line)
         };
         let mut substitution = Substitution {
             parameters: def.parameters.as_deref().unwrap_or_default(),
@@ -201,7 +201,6 @@ fn rescan(
         if replacement.len() > *work {
             return Err("preprocessor macro expansion token limit exceeded".into());
         }
-        let line = token.line;
         for mut token in replacement.into_iter().rev() {
             token.at_invocation(line, &hidden);
             input.push_front(token);

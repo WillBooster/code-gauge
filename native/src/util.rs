@@ -60,9 +60,13 @@ impl SplicedCText {
     }
 
     fn physical_offset(&self, logical: usize) -> usize {
-        let count = self
-            .offsets
-            .partition_point(|splice| splice.joined_offset <= logical);
+        self.token_offset(logical, false)
+    }
+
+    fn token_offset(&self, logical: usize, before_splices: bool) -> usize {
+        let count = self.offsets.partition_point(|splice| {
+            splice.joined_offset < logical || !before_splices && splice.joined_offset == logical
+        });
         self.offsets[..count].last().map_or(logical, |splice| {
             splice.end + (logical - splice.joined_offset)
         })
@@ -142,11 +146,13 @@ impl<'a> Source<'a> {
         crate::cpp::Tokens::new(&text[at..end])
             .filter(|(_, t)| !t.trim().is_empty() && !t.starts_with("//") && !t.starts_with("/*"))
             .skip(skip)
-            .map(|(offset, _)| {
+            .map(|(offset, token)| {
+                // A closing delimiter can start with a spliced newline. Its first physical byte
+                // locates a function-like macro's replacement list in Clang.
                 let real = self
                     .spliced
                     .as_ref()
-                    .map_or(at + offset, |s| s.physical_offset(at + offset));
+                    .map_or(at + offset, |s| s.token_offset(at + offset, token == ")"));
                 starts.partition_point(|p| *p <= real)
             })
             .collect()
