@@ -1,5 +1,5 @@
 mod identifier;
-pub(crate) use identifier::identifier;
+pub(crate) use identifier::{identifier, normalize as identifier_value};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -280,11 +280,7 @@ impl<'a> Tokens<'a> {
             if part == "\n" {
                 break;
             }
-            if is_comment(part) {
-                parts.push(' ');
-            } else {
-                parts.push_str(&identifier::normalize(part));
-            }
+            parts.push_str(if is_comment(part) { " " } else { part });
         }
         let parts = parts.trim_start();
         let end = Tokens::new(parts)

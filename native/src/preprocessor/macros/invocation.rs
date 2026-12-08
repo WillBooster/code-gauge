@@ -48,7 +48,7 @@ fn external_key(
 ) -> Result<String, String> {
     let mut key = String::from(name);
     for t in &arg {
-        write!(key, " {}:{}", t.text.len(), t.text).unwrap();
+        write!(key, " {}:{}", t.source().len(), t.source()).unwrap();
     }
     if arg
         .iter()
@@ -84,7 +84,7 @@ fn header_query(name: &str, arg: &VecDeque<Token>) -> Token {
         if i != 0 && t.spaced {
             spelling.push(' ');
         }
-        spelling.push_str(&t.text);
+        spelling.push_str(t.source());
     }
     Token::new(format!(r#""header available"("{}")"#, hex(&spelling)))
 }

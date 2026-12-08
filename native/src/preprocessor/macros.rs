@@ -6,7 +6,8 @@ use super::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::cpp::Tokens;
+use crate::cpp::{identifier_value, Tokens};
+use std::borrow::Cow;
 
 pub struct Definition {
     pub name: String,
@@ -14,11 +15,23 @@ pub struct Definition {
     variadic: bool,
     pub(super) replacement: Vec<String>,
     spacing: Vec<bool>,
+    source: Option<Vec<String>>,
 }
 
 pub type Definitions<'a> = BTreeMap<&'a str, Option<&'a Definition>>;
 
 impl Definition {
+    pub(super) fn retain_spelling(&mut self, argument: &str) {
+        if !self.replacement.is_empty() {
+            let raw = tokens(argument);
+            if let Some(start) = raw.len().checked_sub(self.replacement.len()) {
+                if raw[start..] != self.replacement {
+                    self.source = Some(raw[start..].to_vec());
+                }
+            }
+        }
+    }
+
     pub fn parse(text: &str, csharp: bool) -> Result<Self, String> {
         let (_, name) = Tokens::new(text)
             .next()
@@ -60,12 +73,24 @@ impl Definition {
             });
         Ok(Self {
             variadic,
+            source: None,
             name: name.into(),
             parameters,
             spacing: spacing(if csharp { "1" } else { body }),
             replacement: tokens(if csharp { "1" } else { body }),
         })
     }
+}
+
+pub(super) fn normalize_source(text: &str) -> Cow<'_, str> {
+    if !text.contains('\\') {
+        return Cow::Borrowed(text);
+    }
+    let mut result = String::with_capacity(text.len());
+    for (_, token) in Tokens::new(text) {
+        result.push_str(&identifier_value(token));
+    }
+    Cow::Owned(result)
 }
 
 pub fn tokens(text: &str) -> Vec<String> {
@@ -91,6 +116,7 @@ pub(super) fn spacing(text: &str) -> Vec<bool> {
 #[derive(Clone)]
 struct Token {
     text: String,
+    original: Option<String>,
     hidden: BTreeSet<String>,
     spaced: bool,
     line: usize,
@@ -132,9 +158,18 @@ impl Token {
         }
     }
 
-    fn new(text: String) -> Self {
+    fn source(&self) -> &str {
+        self.original.as_deref().unwrap_or(&self.text)
+    }
+
+    fn new(source: String) -> Self {
+        let (text, original) = match identifier_value(&source) {
+            Cow::Owned(value) => (value, Some(source)),
+            Cow::Borrowed(_) => (source, None),
+        };
         Self {
             text,
+            original,
             hidden: BTreeSet::new(),
             spaced: false,
             line: 0,
@@ -162,7 +197,10 @@ pub fn expand(
         .iter()
         .enumerate()
         .map(|(i, t)| {
-            let mut token = Token::new(t.clone());
+            let raw = site
+                .and_then(|s| s.header.raw_tokens.as_ref())
+                .and_then(|words| words.get(i));
+            let mut token = Token::new(raw.unwrap_or(t).clone());
             if let Some(site) = site {
                 token.spaced = site.header.token_spacing.get(i).copied().unwrap_or(false);
                 token.line = site
@@ -257,7 +295,11 @@ fn rescan(
             depth,
             site,
         };
-        let replacement = substitution.replace(&def.replacement, &def.spacing, def.variadic)?;
+        let replacement = substitution.replace(
+            def.source.as_deref().unwrap_or(&def.replacement),
+            &def.spacing,
+            def.variadic,
+        )?;
         hidden.insert(token.text);
         insert_replacement(&mut input, replacement, token.spaced, line, &hidden, *work)?;
     }
@@ -412,7 +454,11 @@ impl Substitution<'_, '_> {
         paste: bool,
     ) -> Result<(Vec<Token>, usize), String> {
         if matches!(word, "#" | "%:") {
-            if let Some(param) = rest.first().filter(|p| self.parameters.contains(p)) {
+            if let Some(param) = rest.first().filter(|p| {
+                self.parameters
+                    .iter()
+                    .any(|name| name == identifier_value(p).as_ref())
+            }) {
                 return Ok((vec![stringify(&self.operand(param, true)?)], 1));
             }
         }
@@ -444,7 +490,11 @@ impl Substitution<'_, '_> {
     }
 
     fn operand(&mut self, word: &str, raw: bool) -> Result<Vec<Token>, String> {
-        match self.parameters.iter().position(|p| p == word) {
+        match self
+            .parameters
+            .iter()
+            .position(|p| p == identifier_value(word).as_ref())
+        {
             Some(index) => self.argument(index, raw),
             None => Ok(vec![Token::new(word.to_owned())]),
         }
@@ -477,7 +527,9 @@ fn stringify(tokens: &[Token]) -> Token {
             text.push(' ');
         }
         let escape = token.text.contains(['"', '\'']);
-        if let Some(spelling) = &token.spelling {
+        if let Some(raw) = &token.original {
+            append_quoted(&mut text, raw, escape);
+        } else if let Some(spelling) = &token.spelling {
             for part in spelling {
                 match part {
                     Part::Text(s) => append_quoted(&mut text, s, escape),
@@ -552,6 +604,9 @@ fn expand_argument(
 fn paste_pair(output: &mut [Token], rhs: Option<Token>) -> Result<(), String> {
     let lhs = output.last_mut().ok_or("missing left token at ##")?;
     let rhs = rhs.ok_or("missing right token at ##")?;
+    if lhs.original.is_some() || rhs.original.is_some() {
+        lhs.original = Some(format!("{}{}", lhs.source(), rhs.source()));
+    }
     if lhs.spelling.is_some() || rhs.spelling.is_some() {
         let parts = lhs
             .spelling

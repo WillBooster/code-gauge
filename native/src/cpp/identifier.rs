@@ -10,7 +10,7 @@ pub(crate) fn identifier(token: &str) -> bool {
     IDENTIFIER.is_match(token)
 }
 
-pub(super) fn normalize(token: &str) -> Cow<'_, str> {
+pub(crate) fn normalize(token: &str) -> Cow<'_, str> {
     if !token.contains('\\') || token.contains(['"', '\'']) || token.starts_with('/') {
         return Cow::Borrowed(token);
     }

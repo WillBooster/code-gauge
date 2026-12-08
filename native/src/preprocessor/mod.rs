@@ -35,6 +35,7 @@ struct Header {
     next_line: usize,
     token_lines: Vec<usize>,
     token_spacing: Vec<bool>,
+    raw_tokens: Option<Vec<String>>,
     range: Range<usize>,
     directive: Directive,
 }
@@ -187,7 +188,9 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
         .collect();
     for (range, name, argument) in source.directives(language == "csharp") {
         let name = name.as_str();
-        let argument = argument.trim();
+        let original = argument.trim();
+        let normalized = macros::normalize_source(original);
+        let argument = normalized.as_ref();
         let directive = match name {
             "if" | "ifdef" | "ifndef" => {
                 depth += 1;
@@ -217,7 +220,7 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
         headers.push(Header::new(
             source,
             range,
-            (name, argument),
+            (name, original),
             language,
             &starts,
             directive,
@@ -244,6 +247,17 @@ impl Header {
         let line = starts.partition_point(|p| *p <= range.start);
         let next_line = starts.partition_point(|p| *p <= range.end);
         let (name, argument) = parts;
+        let keep_spelling = language != "csharp" && argument.contains('\\');
+        let raw_tokens = if keep_spelling && matches!(name, "if" | "elif" | "line") {
+            Some(macros::tokens(argument))
+        } else {
+            None
+        };
+        if keep_spelling {
+            if let Directive::Define(definition) = &mut directive {
+                definition.retain_spelling(argument);
+            }
+        }
         let token_spacing = if matches!(name, "if" | "elif" | "line") {
             macros::spacing(argument)
         } else {
@@ -261,6 +275,7 @@ impl Header {
             next_line,
             token_lines,
             token_spacing,
+            raw_tokens,
         }
     }
 }
