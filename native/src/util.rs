@@ -162,9 +162,9 @@ impl<'a> Source<'a> {
         if let Some(text) = &self.spliced {
             gaps.extend(text.offsets.iter().map(|s| s.start..s.end));
         }
-        if language == "cpp" && root.has_error() || language == "c" && self.code.contains('#') {
+        if language == "cpp" && root.has_error() {
             let text = self.spliced.as_ref().map_or(self.code, |text| &text.joined);
-            let adjustments = crate::cpp::adjustments(text, language == "cpp");
+            let adjustments = crate::cpp::adjustments(text);
             let physical = |range: std::ops::Range<usize>| match &self.spliced {
                 Some(text) => text.physical_offset(range.start)..text.physical_offset(range.end),
                 None => range,

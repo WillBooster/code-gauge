@@ -10,7 +10,7 @@ pub struct Adjustments {
 
 // code-gauge-allow functionCognitiveComplexity -- logical tokens update guard, condition, and macro state in source order
 // code-gauge-allow functionNcss -- logical tokens update guard, condition, and macro state in source order
-pub fn adjustments(source: &str, cpp: bool) -> Adjustments {
+pub fn adjustments(source: &str) -> Adjustments {
     let mut result = Adjustments::default();
     let mut open: Vec<Guard> = Vec::new();
     let mut condition = Condition::default();
@@ -21,16 +21,12 @@ pub fn adjustments(source: &str, cpp: bool) -> Adjustments {
     while let Some((start, token)) = tokens.next() {
         if token == "#" && line_start {
             let (name, end) = directive(&mut tokens, &mut result.comments);
-            let header = &source[start..end];
-            let preserve_condition =
-                !cpp && (header.contains("&&") || header.contains("||") || header.contains('?'));
             record_guard(
                 &mut open,
                 &mut result.gaps,
                 name,
                 start..end,
-                condition.depth > 0 && !preserve_condition,
-                cpp,
+                condition.depth > 0,
             );
             line_start = true;
             after_if = false;
@@ -45,7 +41,7 @@ pub fn adjustments(source: &str, cpp: bool) -> Adjustments {
             if let Some(range) = specifier.take().filter(|_| token == "(") {
                 result.gaps.push(range);
             }
-            if cpp && after_if && is_macro_name(token) {
+            if after_if && is_macro_name(token) {
                 specifier = Some(start..start + token.len());
             }
             condition.observe(token, after_if);
@@ -130,7 +126,6 @@ fn record_guard(
     name: &str,
     header: Range<usize>,
     in_condition: bool,
-    cpp: bool,
 ) {
     match name {
         "if" | "ifdef" | "ifndef" => open.push(Guard {
@@ -153,11 +148,8 @@ fn record_guard(
             };
             group.headers.push(header);
             let optional = group.headers.len() == 2;
-            let split_block = cpp && optional && (group.braces > 0 || group.closes_outer_block);
-            if cpp && group.else_seam
-                || (cpp || optional) && group.boolean_continuation
-                || split_block
-            {
+            let split_block = optional && (group.braces > 0 || group.closes_outer_block);
+            if group.else_seam || group.boolean_continuation || split_block {
                 // Select one arm for the source tree. Two alternative closing braces can
                 // terminate the enclosing function before its unconditional statements.
                 gaps.push(group.headers[0].clone());

@@ -402,11 +402,9 @@ fn parse_metric_input<'a>(
     let c_adjustments = matches!(language.name, "c" | "cpp")
         && (code.contains("\\\n")
             || code.contains("\\\r")
-            || (language.name == "c"
-                && code.contains('#')
-                && (code.contains("&&") || code.contains("||")))
-            || (root.has_error()
-                && (code.contains('#') || language.name == "cpp" && code.contains("if"))));
+            || (language.name == "cpp"
+                && root.has_error()
+                && (code.contains('#') || code.contains("if"))));
     if !c_adjustments && !csharp_branches {
         return Ok((tree, Source::plain(code)));
     }
