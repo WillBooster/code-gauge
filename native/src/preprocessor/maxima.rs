@@ -1,17 +1,16 @@
 use crate::measure::{Configuration, PhysicalFunctions};
-use crate::types::{FunctionMetrics, NativeMetrics};
+use crate::types::FunctionMetrics;
 type FunctionKey = (usize, Option<String>);
 pub(crate) fn apply(
-    metrics: &mut NativeMetrics,
+    physical_functions: &mut Vec<FunctionMetrics>,
     code: &crate::util::Source<'_>,
     language: &str,
     mut measure: impl FnMut(&str, &PhysicalFunctions) -> Result<Configuration, String>,
-) -> Result<(), String> {
+) -> Result<Option<(u64, u64, u64)>, String> {
     if !matches!(language, "c" | "cpp" | "csharp") || !code.code.contains('#') {
-        return Ok(());
+        return Ok(None);
     }
-    let originals = metrics
-        .functions
+    let originals = physical_functions
         .iter()
         .map(|f| ((f.anchor, f.name.clone()), f))
         .collect();
@@ -22,7 +21,7 @@ pub(crate) fn apply(
     let conditional = super::visit(
         code,
         language,
-        &metrics.functions,
+        physical_functions,
         &mut |component, source| {
             let configured = measure(source, &originals)?;
             nesting = nesting.max(configured.nesting_depth);
@@ -44,21 +43,21 @@ pub(crate) fn apply(
         },
     )?;
     if conditional {
-        metrics.nesting_depth = nesting;
         let baseline = baseline.expect("feasible configuration");
-        metrics.cyclomatic_complexity = baseline.0
+        let cyclomatic = baseline.0
             + component_maxima
                 .iter()
                 .map(|v| v.0 - baseline.0)
                 .sum::<u64>();
-        metrics.cognitive_complexity = baseline.1
+        let cognitive = baseline.1
             + component_maxima
                 .iter()
                 .map(|v| v.1 - baseline.1)
                 .sum::<u64>();
-        merge_functions(metrics, functions);
+        merge_functions(physical_functions, functions);
+        return Ok(Some((cyclomatic, cognitive, nesting)));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn record(
@@ -89,10 +88,10 @@ fn record(
 }
 
 fn merge_functions(
-    metrics: &mut NativeMetrics,
+    physical_functions: &mut Vec<FunctionMetrics>,
     mut functions: std::collections::BTreeMap<FunctionKey, FunctionMetrics>,
 ) {
-    metrics.functions.retain_mut(|f| {
+    physical_functions.retain_mut(|f| {
         let Some(best) = functions.remove(&(f.anchor, f.name.clone())) else {
             return false;
         };
@@ -106,14 +105,6 @@ fn merge_functions(
         }
         true
     });
-    metrics.functions.extend(functions.into_values());
-    metrics
-        .functions
-        .sort_by_key(|f| (f.start_line, f.start_column));
-    metrics.max_cognitive_complexity = metrics
-        .functions
-        .iter()
-        .map(|f| f.cognitive_complexity)
-        .max()
-        .unwrap_or(0);
+    physical_functions.extend(functions.into_values());
+    physical_functions.sort_by_key(|f| (f.start_line, f.start_column));
 }

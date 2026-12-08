@@ -34,12 +34,19 @@ pub fn measure(
         include_cross_file_data,
         duplication_settings,
     )?;
-    crate::preprocessor::apply_maxima(
-        &mut metrics,
-        &physical,
-        language.name,
-        |source, original| measure_projection(source, language, original),
-    )?;
+    if let Some((cyclomatic, cognitive, nesting)) =
+        apply_configurations(&mut metrics.functions, &physical, language, false)?
+    {
+        metrics.cyclomatic_complexity = cyclomatic;
+        metrics.cognitive_complexity = cognitive;
+        metrics.nesting_depth = nesting;
+        metrics.max_cognitive_complexity = metrics
+            .functions
+            .iter()
+            .map(|f| f.cognitive_complexity)
+            .max()
+            .unwrap_or(0);
+    }
     Ok(metrics)
 }
 
@@ -75,7 +82,8 @@ fn measure_source<'a>(
             candidates.push(node);
         }
     });
-    let (configured, halstead_counts) = measure_functions(root, code, language, candidates, None);
+    let (configured, halstead_counts) =
+        measure_functions(root, code, language, candidates, None, false);
     let function_metrics = configured.functions;
     let tokenized = tokenize(root, code);
 
@@ -126,11 +134,23 @@ pub(crate) struct Configuration {
     ncss: u64,
 }
 
-fn measure_projection(
-    code: &str,
+fn apply_configurations(
+    functions: &mut Vec<FunctionMetrics>,
+    physical: &Source<'_>,
     language: &LanguageDefinition,
-    original: &PhysicalFunctions<'_>,
-) -> Result<Configuration, String> {
+    include_tokens: bool,
+) -> Result<Option<(u64, u64, u64)>, String> {
+    crate::preprocessor::apply_maxima(functions, physical, language.name, |text, original| {
+        measure_projection(text, language, Some(original), include_tokens).map(|(c, _)| c)
+    })
+}
+
+fn measure_projection<'a>(
+    code: &'a str,
+    language: &LanguageDefinition,
+    original: Option<&PhysicalFunctions<'_>>,
+    include_tokens: bool,
+) -> Result<(Configuration, Source<'a>), String> {
     let (tree, source) = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
@@ -141,7 +161,16 @@ fn measure_projection(
             candidates.push(node);
         }
     });
-    Ok(measure_functions(root, &source, language, candidates, Some(original)).0)
+    let configuration = measure_functions(
+        root,
+        &source,
+        language,
+        candidates,
+        original,
+        include_tokens,
+    )
+    .0;
+    Ok((configuration, source))
 }
 
 fn measure_functions<'t>(
@@ -150,6 +179,7 @@ fn measure_functions<'t>(
     language: &LanguageDefinition,
     candidates: Vec<Node<'t>>,
     original: Option<&PhysicalFunctions<'_>>,
+    include_tokens: bool,
 ) -> (Configuration, Option<HalsteadCounts>) {
     let sets = LanguageSets::of(language);
     let initializer_block_count = count_initializer_blocks(&candidates);
@@ -216,6 +246,11 @@ fn measure_functions<'t>(
                     measure_dep_degrees(root, &[*node], code, &sets.function_nodes)[&node.id()]
                 });
             FunctionMetrics {
+                tokens: if include_tokens {
+                    function_tokens(*node, code)
+                } else {
+                    Vec::new()
+                },
                 anchor,
                 body_span: node
                     .child_by_field_name("body")
@@ -375,6 +410,11 @@ pub fn collect_function_token_sequences(
     language: &LanguageDefinition,
 ) -> Result<Vec<Vec<i32>>, String> {
     let code = normalize_line_endings(code, language.name);
+    if matches!(language.name, "c" | "cpp" | "csharp") && code.contains('#') {
+        let (mut configured, source) = measure_projection(&code, language, None, true)?;
+        apply_configurations(&mut configured.functions, &source, language, true)?;
+        return Ok(configured.functions.into_iter().map(|f| f.tokens).collect());
+    }
     let (tree, source) = parse_source(&code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
@@ -385,13 +425,16 @@ pub fn collect_function_token_sequences(
             && !is_lambda_body_block(node)
             && is_implemented_function(node)
         {
-            let mut symbols = Vec::new();
-            let mut id_index_by_name = FxHashMap::default();
-            collect_token_symbols(node, &source, &mut symbols, &mut id_index_by_name);
-            sequences.push(symbols);
+            sequences.push(function_tokens(node, &source));
         }
     });
     Ok(sequences)
+}
+
+fn function_tokens(node: Node<'_>, source: &Source<'_>) -> Vec<i32> {
+    let mut symbols = Vec::new();
+    collect_token_symbols(node, source, &mut symbols, &mut FxHashMap::default());
+    symbols
 }
 
 fn collect_token_symbols(
