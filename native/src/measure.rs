@@ -1,5 +1,5 @@
+use crate::halstead::{count_halstead, is_atomic_operand, measure_halstead, OPERAND_KINDS};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::OnceLock;
 use tree_sitter::Node;
 
 use crate::complexity::{is_lambda_body_block, measure_function_body_metrics, LanguageSets};
@@ -141,14 +141,30 @@ fn apply_configurations(
     language: &LanguageDefinition,
     include_tokens: bool,
 ) -> Result<Option<(u64, u64, u64)>, String> {
+    let mut counts = crate::conditional_counts::ConditionalCounts::new(physical);
     let maximum =
-        crate::preprocessor::apply_maxima(functions, physical, language.name, |text, original| {
-            measure_projection(text, language, Some(original), include_tokens).map(|(c, _)| c)
+        crate::preprocessor::apply_maxima(functions, physical, language.name, |view, original| {
+            measure_projection(
+                &view.text,
+                language,
+                Some(original),
+                include_tokens,
+                |node, function, code| {
+                    if let Some(counts) = &mut counts {
+                        counts.observe(
+                            node,
+                            function,
+                            code,
+                            &view.conditions,
+                            LanguageSets::of(language),
+                        );
+                    }
+                },
+            )
+            .map(|(c, _)| c)
         })?;
-    if let Some(plan) = physical.csharp_arms.as_ref().and_then(|v| v.get()) {
-        plan.measure_declarations(functions, physical, |text| {
-            measure_projection(text, language, None, false).map(|(c, _)| c.functions)
-        })?;
+    if let Some(counts) = counts {
+        counts.apply(functions);
     }
     Ok(maximum)
 }
@@ -158,6 +174,7 @@ fn measure_projection<'a>(
     language: &LanguageDefinition,
     original: Option<&PhysicalFunctions<'_>>,
     include_tokens: bool,
+    mut observe: impl FnMut(Node<'_>, &FunctionMetrics, &Source<'_>),
 ) -> Result<(Configuration, Source<'a>), String> {
     let (tree, source) = parse_source(code, language)?;
     let _index = TreeIndex::new(&tree, language)?;
@@ -169,6 +186,11 @@ fn measure_projection<'a>(
             candidates.push(node);
         }
     });
+    let function_nodes: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|&n| measured_function(n, sets))
+        .collect();
     let configuration = measure_functions(
         root,
         &source,
@@ -178,7 +200,16 @@ fn measure_projection<'a>(
         include_tokens,
     )
     .0;
+    for (node, function) in function_nodes.into_iter().zip(&configuration.functions) {
+        observe(node, function, &source);
+    }
     Ok((configuration, source))
+}
+
+fn measured_function(node: Node<'_>, sets: &LanguageSets) -> bool {
+    sets.function_nodes.contains(node)
+        && !is_lambda_body_block(node)
+        && is_implemented_function(node)
 }
 
 fn measure_functions<'t>(
@@ -193,11 +224,7 @@ fn measure_functions<'t>(
     let functions: Vec<Node<'_>> = candidates
         .iter()
         .copied()
-        .filter(|node| {
-            sets.function_nodes.contains(*node)
-                && !is_lambda_body_block(*node)
-                && is_implemented_function(*node)
-        })
+        .filter(|&node| measured_function(node, sets))
         .collect();
 
     let body_metrics = physical_body_metrics(root, code, sets);
@@ -260,7 +287,6 @@ fn measure_functions<'t>(
                     Vec::new()
                 },
                 anchor,
-                end_offset: node.end_byte(),
                 name,
                 container_name,
                 node_type: node.kind_name().to_string(),
@@ -458,7 +484,8 @@ pub fn collect_function_token_sequences(
 ) -> Result<Vec<Vec<i32>>, String> {
     let code = normalize_line_endings(code, language.name);
     if crate::preprocessor::has_directive_marker(&code, language.name) {
-        let (mut configured, source) = measure_projection(&code, language, None, true)?;
+        let (mut configured, source) =
+            measure_projection(&code, language, None, true, |_, _, _| {})?;
         apply_configurations(&mut configured.functions, &source, language, true)?;
         return Ok(configured.functions.into_iter().map(|f| f.tokens).collect());
     }
@@ -782,390 +809,4 @@ fn is_comment_only_line(line: &str, relevant_spans: &[CommentSpan]) -> bool {
         column += character.len_utf16();
     }
     true
-}
-
-const OPERATOR_TEXTS: &[&str] = &[
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "**",
-    "=",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "%=",
-    "==",
-    "!=",
-    "===",
-    "!==",
-    "<",
-    "<=",
-    ">",
-    ">=",
-    "!",
-    "~",
-    "&",
-    "|",
-    "^",
-    "++",
-    "--",
-    "<<",
-    ">>",
-    ">>>",
-    "=>",
-    "**=",
-    "<<=",
-    ">>=",
-    ">>>=",
-    "&=",
-    "|=",
-    "^=",
-    "&&=",
-    "||=",
-    "??=",
-    "??",
-    "?.",
-    "?",
-    "//",
-    "//=",
-    "@",
-    "@=",
-    ":=",
-    "<-",
-    "<=>",
-    "=~",
-    "..",
-    "...",
-    "..=",
-    "&&",
-    "||",
-    "!~",
-    "&^",
-    "&^=",
-    "&.",
-    // Kotlin elvis, not-null assertion, negated containment/type checks, safe cast, and labeled
-    // jumps (single tokens in the grammar: `break@`, `continue@`, `return@`).
-    "?:",
-    "!!",
-    "!in",
-    "!is",
-    "as?",
-    "break@",
-    "continue@",
-    "return@",
-    // C# `default(T)`/`default`; the same token labels switch sections, which do not count.
-    "default",
-    // Member access/qualification are classical Halstead operators; `->` also captures
-    // Python/Rust return-type arrows, consistent with the counted `=>`.
-    ".",
-    "->",
-    "::",
-    "->*",
-    ".*",
-    "sizeof",
-    "alignof",
-    "defined?",
-    "as",
-    // C++ alternative operator tokens parse as anonymous leaves like their symbolic forms.
-    "bitand",
-    "bitor",
-    "xor",
-    "compl",
-    "and_eq",
-    "or_eq",
-    "xor_eq",
-    "not_eq",
-    "and",
-    "or",
-    "not",
-    "in",
-    "is",
-    "instanceof",
-    "typeof",
-    "new",
-    "delete",
-    "return",
-    "throw",
-    "raise",
-    "yield",
-    "await",
-    "co_await",
-    "co_yield",
-    "co_return",
-    "break",
-    "continue",
-];
-
-static OPERAND_KINDS: KindSet = KindSet::new(&[
-    "identifier",
-    "implicit_parameter",
-    "property_identifier",
-    "field_identifier",
-    "type_identifier",
-    "constant",
-    "instance_variable",
-    "class_variable",
-    "global_variable",
-    "simple_symbol",
-    "self",
-    "this",
-    "this_expression",
-    "super",
-    "super_expression",
-    "base",
-    // C/C++/Rust/C# built-in types are leaves of their own node type, unlike Go's `type_identifier`.
-    "primitive_type",
-    "predefined_type",
-    "boolean_type",
-    "void_type",
-    "auto",
-    "number",
-    "integer",
-    "float",
-    "integer_literal",
-    "float_literal",
-    "real_literal",
-    "int_literal",
-    "rune_literal",
-    "imaginary_literal",
-    "number_literal",
-    "decimal_integer_literal",
-    "hex_integer_literal",
-    "octal_integer_literal",
-    "binary_integer_literal",
-    "decimal_floating_point_literal",
-    "hex_floating_point_literal",
-    "string",
-    "string_literal",
-    "verbatim_string_literal",
-    "string_fragment",
-    "multiline_string_fragment",
-    "string_content",
-    "string_literal_content",
-    "raw_string_content",
-    "template_string",
-    "char_literal",
-    "character",
-    "true",
-    "false",
-    "boolean_literal",
-    "null",
-    "null_literal",
-    "undefined",
-    "nil",
-    "none",
-]);
-
-/// Non-leaf literals counted as one Halstead operand without descending.
-/// `character_literal` is a leaf in Java but wraps its content in C# and Kotlin.
-static ATOMIC_OPERAND_KINDS: KindSet = KindSet::new(&[
-    "interpreted_string_literal",
-    "character_literal",
-    "regex",
-    "user_defined_literal",
-    "integral_type",
-    "floating_point_type",
-    "sized_type_specifier",
-    "placeholder_type_specifier",
-]);
-
-fn operator_texts() -> &'static FxHashSet<&'static str> {
-    static SET: OnceLock<FxHashSet<&'static str>> = OnceLock::new();
-    SET.get_or_init(|| OPERATOR_TEXTS.iter().copied().collect())
-}
-
-/// Node kinds spelled like an operator.
-static OPERATOR_KINDS: KindSet = KindSet::new(OPERATOR_TEXTS);
-
-/// Halstead operator and operand occurrences by text.
-#[derive(Default)]
-struct HalsteadTally<'a> {
-    operators: FxHashMap<&'a str, u64>,
-    operands: FxHashMap<&'a str, u64>,
-}
-
-impl<'a> HalsteadTally<'a> {
-    fn counts(&self) -> HalsteadCounts {
-        HalsteadCounts {
-            distinct_operators: self.operators.len(),
-            distinct_operands: self.operands.len(),
-            total_operators: self.operators.values().sum(),
-            total_operands: self.operands.values().sum(),
-        }
-    }
-
-    fn absorb(&mut self, other: HalsteadTally<'a>) {
-        for (text, count) in other.operators {
-            *self.operators.entry(text).or_insert(0) += count;
-        }
-        for (text, count) in other.operands {
-            *self.operands.entry(text).or_insert(0) += count;
-        }
-    }
-}
-
-/// Halstead counts of the subtree of `root` and, by node id, of each function in `functions`.
-fn measure_halstead<'a>(
-    root: Node<'a>,
-    functions: &[Node<'a>],
-    code: &'a Source<'_>,
-) -> (HalsteadCounts, FxHashMap<usize, HalsteadCounts>) {
-    let (counts, mut by_function) =
-        count_halstead(root, &functions.iter().map(Node::id).collect(), code);
-    for function in functions {
-        // The walk counts atomic operands and tokens without descending into them and skips
-        // comments, any of which can hold a function (a C++ lambda in a constrained `auto` type).
-        by_function
-            .entry(function.id())
-            .or_insert_with(|| count_halstead(*function, &FxHashSet::default(), code).0);
-    }
-    (counts, by_function)
-}
-
-/// Halstead counts of the subtree of `root` and, by node id, of each function in `function_ids`
-/// whose subtree the walk enters: a function's tokens are counted the same wherever the walk
-/// starts, so its tally is kept apart while its subtree is walked and then joins the enclosing one.
-fn count_halstead<'a>(
-    root: Node<'a>,
-    function_ids: &FxHashSet<usize>,
-    code: &'a Source<'_>,
-) -> (HalsteadCounts, FxHashMap<usize, HalsteadCounts>) {
-    let mut tallies = vec![HalsteadTally::default()];
-    let mut by_function = FxHashMap::default();
-    let mut pending = vec![(root, false)];
-    while let Some((node, closing)) = pending.pop() {
-        if closing {
-            let tally = tallies.pop().expect("opened function");
-            by_function.insert(node.id(), tally.counts());
-            tallies.last_mut().expect("parent tally").absorb(tally);
-            continue;
-        }
-        if !count_halstead_token(node, code, tallies.last_mut().expect("current tally")) {
-            continue;
-        }
-        if function_ids.contains(&node.id()) {
-            tallies.push(HalsteadTally::default());
-            pending.push((node, true));
-        }
-        pending.extend(
-            all_children(node)
-                .into_iter()
-                .rev()
-                .map(|child| (child, false)),
-        );
-    }
-    (tallies[0].counts(), by_function)
-}
-
-/// Counts the node into `tally` if it is a token or an atomic operand, returning whether its
-/// children are to be counted instead.
-fn count_halstead_token<'a>(
-    node: Node<'_>,
-    code: &'a Source<'_>,
-    tally: &mut HalsteadTally<'a>,
-) -> bool {
-    if node.kind_name() == "preproc_inactive" {
-        count_inactive_halstead(node, code, tally);
-        return false;
-    }
-    if matches!(
-        node.kind_name(),
-        "comment" | "line_comment" | "block_comment"
-    ) {
-        return false;
-    }
-
-    if is_atomic_operand(node) {
-        *tally.operands.entry(node_text(node, code)).or_insert(0) += 1;
-        return false;
-    }
-
-    // Operators are counted from leaf tokens only: keyword-named nodes always contain a
-    // same-text anonymous keyword leaf, so counting the named node as well would double-count.
-    if !is_token(node) {
-        return true;
-    }
-    let text = node_text(node, code);
-    // Operands win over text matches so identifiers spelled like word operators stay operands;
-    // C# `nameof(x)` is the one keyword operator the grammar parses as a plain callee.
-    if is_csharp_nameof_callee(node, text) {
-        *tally.operators.entry(text).or_insert(0) += 1;
-    } else if OPERAND_KINDS.contains(node) {
-        *tally.operands.entry(text).or_insert(0) += 1;
-    } else if (operator_texts().contains(text) || OPERATOR_KINDS.contains(node))
-        && is_countable_contextual_token(node, text)
-    {
-        let key = if text.is_empty() {
-            operator_texts()
-                .get(node.kind_name())
-                .copied()
-                .unwrap_or(text)
-        } else {
-            text
-        };
-        *tally.operators.entry(key).or_insert(0) += 1;
-    }
-    false
-}
-
-#[inline(never)]
-fn count_inactive_halstead<'a>(
-    node: Node<'_>,
-    code: &'a Source<'_>,
-    tally: &mut HalsteadTally<'a>,
-) {
-    code.visit_inactive_syntax(node, |n, _| count_halstead_token(n, code, tally));
-}
-
-fn is_atomic_operand(node: Node<'_>) -> bool {
-    ATOMIC_OPERAND_KINDS.contains(node)
-        || (matches!(node.kind_name(), "file" | "line" | "encoding")
-            && crate::tree_index::language_name() == "ruby")
-        || (node.kind_name() == "raw_string_literal" && crate::tree_index::language_name() == "go")
-}
-
-/// tree-sitter-c-sharp parses `nameof(x)` as an invocation of an identifier named `nameof`.
-fn is_csharp_nameof_callee(node: Node<'_>, text: &str) -> bool {
-    text == "nameof"
-        && node.kind_name() == "identifier"
-        && node.parent_node().is_some_and(|parent| {
-            parent.kind_name() == "invocation_expression"
-                && parent
-                    .child_by_field_name("function")
-                    .is_some_and(|callee| callee.id() == node.id())
-        })
-}
-
-/// Ternary/conditional and Rust try parents make `?` an operator; TS optional markers do not.
-const QUESTION_OPERATOR_PARENT_TYPES: &[&str] = &[
-    "ternary_expression",
-    "conditional_expression",
-    "conditional",
-    "try_expression",
-    // TypeScript conditional types (`T extends U ? X : Y`) select like a ternary.
-    "conditional_type",
-    // C# null-conditional access (`a?.b`).
-    "conditional_access_expression",
-];
-
-fn is_countable_contextual_token(node: Node<'_>, text: &str) -> bool {
-    if text == "@" {
-        // Python matrix multiplication only; decorator/annotation `@` marks are not operators.
-        let parent_type = node.parent_node().map(|parent| parent.kind_name());
-        return parent_type == Some("binary_operator")
-            || parent_type == Some("augmented_assignment");
-    }
-    if text == "default" {
-        return node
-            .parent_node()
-            .is_some_and(|parent| parent.kind_name() == "default_expression");
-    }
-    if text != "?" {
-        return true;
-    }
-    node.parent_node()
-        .is_some_and(|parent| QUESTION_OPERATOR_PARENT_TYPES.contains(&parent.kind_name()))
 }

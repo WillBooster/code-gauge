@@ -1,5 +1,4 @@
 use crate::util::{included_ranges, Source};
-use rustc_hash::FxHashMap;
 use std::ops::Range;
 use tree_sitter::{Node, Parser};
 
@@ -66,71 +65,6 @@ impl PhysicalArms {
             groups,
             sections,
         }
-    }
-
-    pub fn measure_declarations(
-        &self,
-        functions: &mut [crate::types::FunctionMetrics],
-        source: &Source<'_>,
-        mut measure: impl FnMut(&str) -> Result<Vec<crate::types::FunctionMetrics>, String>,
-    ) -> Result<(), String> {
-        let mut declarations = FxHashMap::default();
-        for function in functions {
-            if let Some(arm) = self.arm_at(source.utf8_offset(function.anchor)) {
-                let end = self.arm_at(source.utf8_offset(function.end_offset).saturating_sub(1));
-                declarations
-                    .entry((arm, end))
-                    .or_insert_with(FxHashMap::default)
-                    .insert(
-                        (function.anchor, function.end_offset, function.name.clone()),
-                        function,
-                    );
-            }
-        }
-        for ((start, end), mut targets) in declarations {
-            let Some(view) = self.declaration_view(source.code, start, end) else {
-                continue;
-            };
-            for function in measure(&view)? {
-                if let Some(target) =
-                    targets.remove(&(function.anchor, function.end_offset, function.name))
-                {
-                    target.ncss = function.ncss;
-                    target.halstead_counts = function.halstead_counts;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn arm_at(&self, offset: usize) -> Option<Arm> {
-        let index = self
-            .sections
-            .partition_point(|(span, _)| span.end <= offset);
-        self.sections
-            .get(index)
-            .and_then(|(span, arm)| span.contains(&offset).then_some(*arm))
-    }
-
-    fn declaration_view(&self, code: &str, start: Arm, end: Option<Arm>) -> Option<String> {
-        let mut gaps = self.excluded(start)?;
-        if let Some(end) = end.filter(|end| *end != start) {
-            gaps.extend(self.excluded(end)?);
-        }
-        gaps.sort_unstable_by_key(|range| range.start);
-        let mut result = String::with_capacity(code.len());
-        let mut end = 0;
-        for gap in gaps {
-            if end < gap.start {
-                result.push_str(&code[end..gap.start]);
-            }
-            if gap.end > end {
-                crate::preprocessor::append(&mut result, &code[end.max(gap.start)..gap.end], false);
-                end = gap.end;
-            }
-        }
-        result.push_str(&code[end..]);
-        Some(result)
     }
 
     pub fn visit(

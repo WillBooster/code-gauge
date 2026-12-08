@@ -31,7 +31,7 @@ impl Partition<'_> {
         fixed: &[Option<bool>],
         models: &[&Model],
         focus: &[bool],
-        measure: &mut impl FnMut(&str) -> Result<Totals, String>,
+        measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
     ) -> Result<Totals, String> {
         let owners = if self.structure.complete {
             components::components(
@@ -84,7 +84,7 @@ impl Partition<'_> {
         search: &mut Search<'_>,
         component: Component<'_>,
         mut best: Totals,
-        measure: &mut impl FnMut(&str) -> Result<Totals, String>,
+        measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
     ) -> Result<Totals, String> {
         let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
         let gate = can_partition

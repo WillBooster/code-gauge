@@ -827,6 +827,39 @@ int second(int x) {
     ]);
   });
 
+  it('attributes conditional C# statements and tokens to each feasible method', () => {
+    const source = `class Example {
+#if FAST
+int Fast(int x) {
+#else
+int Slow(int x) {
+#endif
+#if FAST
+x += 1;
+#else
+x *= 2;
+x -= 3;
+#endif
+#if CHECK
+if (x > 0) return x;
+return 0;
+}
+#else
+return x;
+}
+#endif
+}`;
+    const endings = 'if (x > 0) return x; return 0; return x;';
+    const control = `class Example {
+      int Fast(int x) { x += 1; ${endings} }
+      int Slow(int x) { x *= 2; x -= 3; ${endings} }
+    }`;
+    const [actual, expected] = [source, control].map((code) =>
+      measureCode(code, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.ncss, fn.halstead])
+    );
+    expect(actual).toEqual(expected);
+  });
+
   it('retains statements from compatible C# conditional arms inside a method', () => {
     const body = 'class A { void Run() {\n#if FEATURE\nOne();\n#else\nTwo();\n#endif\n} }';
     expect(measureCode(body, { language: 'csharp' }).functions[0]?.ncss).toBe(3);

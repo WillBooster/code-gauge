@@ -52,7 +52,7 @@ pub(crate) fn has_directive_marker(code: &str, language: &str) -> bool {
 pub fn visit(
     source: &Source<'_>,
     language: &str,
-    measure: &mut impl FnMut(&str) -> Result<factor::Totals, String>,
+    measure: &mut impl FnMut(&Projection) -> Result<factor::Totals, String>,
 ) -> Result<Option<factor::Totals>, String> {
     let code = source.code;
     let Some(headers) = headers(source, language)? else {
@@ -98,6 +98,11 @@ pub fn visit(
     .map(Some)
 }
 
+pub(crate) struct Projection {
+    pub text: String,
+    pub conditions: Vec<(usize, bool)>,
+}
+
 struct Search<'a> {
     code: &'a str,
     language: &'a str,
@@ -110,7 +115,7 @@ impl Search<'_> {
         &mut self,
         component: Component<'_>,
         mut first: bool,
-        mut visit: impl FnMut(&str) -> Result<bool, String>,
+        mut visit: impl FnMut(&Projection) -> Result<bool, String>,
     ) -> Result<Option<(bool, Model)>, String> {
         let mut env = Environment::new(self.language)?;
         let mut paths = search::Paths::default();
@@ -227,7 +232,8 @@ fn project(
     model: Option<&Model>,
     path: &mut Vec<Bv>,
     component: Component,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Projection>, String> {
+    let mut conditions = Vec::new();
     let mut result = String::with_capacity(code.len());
     let mut active = true;
     let mut stack: Vec<Arm> = Vec::new();
@@ -255,6 +261,9 @@ fn project(
                 } else {
                     false
                 };
+                if active && env.csharp {
+                    conditions.push((header.range.start, selected));
+                }
                 stack.push(Arm {
                     parent: active,
                     taken: selected,
@@ -273,6 +282,9 @@ fn project(
                 } else {
                     false
                 };
+                if group.parent && !group.taken && env.csharp {
+                    conditions.push((header.range.start, active));
+                }
                 group.taken |= active;
             }
             Directive::Else => {
@@ -299,10 +311,13 @@ fn project(
         end = header.range.end;
     }
     append(&mut result, &code[end..], active);
-    Ok(Some(result))
+    Ok(Some(Projection {
+        text: result,
+        conditions,
+    }))
 }
 
-pub(crate) fn append(result: &mut String, code: &str, active: bool) {
+fn append(result: &mut String, code: &str, active: bool) {
     if active {
         result.push_str(code);
     } else {

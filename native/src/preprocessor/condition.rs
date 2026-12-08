@@ -17,7 +17,7 @@ enum Expression {
 pub(super) struct Environment {
     pub(super) solver: Solver,
     inputs: BTreeMap<String, Bv>,
-    csharp: bool,
+    pub(super) csharp: bool,
     cpp: bool,
     parser: Parser,
     expressions: BTreeMap<String, Expression>,

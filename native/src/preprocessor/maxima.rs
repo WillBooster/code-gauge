@@ -5,7 +5,7 @@ pub(crate) fn apply(
     physical_functions: &mut Vec<FunctionMetrics>,
     code: &crate::util::Source<'_>,
     language: &str,
-    mut measure: impl FnMut(&str, &PhysicalFunctions) -> Result<Configuration, String>,
+    mut measure: impl FnMut(&super::Projection, &PhysicalFunctions) -> Result<Configuration, String>,
 ) -> Result<Option<(u64, u64, u64)>, String> {
     if !super::has_directive_marker(code.code, language) {
         return Ok(None);
