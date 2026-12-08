@@ -339,6 +339,8 @@ fn compare(op: &str, a: &Bv, b: &Bv, unsigned: bool) -> Bv {
 }
 
 fn number_literal(text: &str) -> Option<Expression> {
+    let negative = text.starts_with('-');
+    let text = text.strip_prefix(['+', '-']).unwrap_or(text);
     let number = text
         .trim_end_matches(['u', 'U', 'l', 'L'])
         .replace('\'', "");
@@ -358,7 +360,11 @@ fn number_literal(text: &str) -> Option<Expression> {
         number.parse().ok()?
     };
     Some(Expression::Literal(
-        value,
+        if negative {
+            value.wrapping_neg()
+        } else {
+            value
+        },
         text.contains(['u', 'U']) || value > i64::MAX as u64,
     ))
 }
@@ -417,7 +423,10 @@ fn condition_text(
     csharp: bool,
     site: Option<&super::location::Site<'_>>,
 ) -> Result<String, String> {
-    let mut expanded = macros::expand(tokens, local, !cpp && !csharp, site)?;
+    let mut expanded = macros::expand(tokens, local, !cpp && !csharp, site)?
+        .into_iter()
+        .map(super::spelling::Word::expression)
+        .collect::<Result<Vec<_>, _>>()?;
     if cpp {
         for token in &mut expanded {
             if let Some(replacement) = normalize_cpp_token(token) {

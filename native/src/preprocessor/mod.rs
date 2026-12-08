@@ -6,6 +6,7 @@ mod location;
 mod macros;
 mod maxima;
 mod search;
+mod spelling;
 mod structure;
 use crate::util::Source;
 use condition::Environment;

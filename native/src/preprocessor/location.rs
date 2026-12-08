@@ -25,11 +25,13 @@ pub(super) struct Site<'a> {
 }
 
 impl Mapping {
-    pub fn number(&self, physical: usize) -> String {
+    pub fn number(&self, physical: usize) -> super::spelling::Part {
         let delta = physical.saturating_sub(self.next_line);
         match &self.base {
-            Base::Known(n) => (n + delta as u64).to_string(),
-            Base::External(name, offset) => format!("({name} + {})", offset + delta),
+            Base::Known(n) => super::spelling::Part::Text((n + delta as u64).to_string()),
+            Base::External(name, offset) => {
+                super::spelling::Part::Decimal(format!("({name} + {})", offset + delta))
+            }
         }
     }
 
@@ -63,10 +65,20 @@ impl Mapping {
                 header,
             }),
         )?;
-        let Some(first) = words.first() else {
-            return Err("missing line number in line directive".into());
-        };
+        let first = words
+            .into_iter()
+            .next()
+            .ok_or("missing line number in line directive")?;
         self.next_line = header.next_line;
+        let first = match first {
+            super::spelling::Word::Text(text) => text,
+            symbolic => {
+                let expr = symbolic.expression()?;
+                let valid = format!("(({expr})>=1 && ({expr})<=2147483647)");
+                self.base = Base::External(expr, 0);
+                return Ok(Some(valid));
+            }
+        };
         if let Ok(n) = first.parse::<u32>() {
             self.base = Base::Known(u64::from(n));
             return Ok((n > i32::MAX as u32).then(|| "0".to_owned()));
@@ -76,18 +88,8 @@ impl Mapping {
         {
             self.base = Base::External(first.clone(), 0);
             return Ok(Some(format!(
-                "defined({first}) && ({first} >= 1) && ({first} <= 2147483647)"
+                "defined({first}) && (-1 < ({first} - {first})) && ({first} >= 1) && ({first} <= 2147483647)"
             )));
-        }
-        if let Some((name, offset)) = first
-            .strip_prefix('(')
-            .and_then(|s| s.strip_suffix(')'))
-            .and_then(|s| s.split_once(" + "))
-        {
-            if let Ok(offset) = offset.parse::<usize>() {
-                self.base = Base::External(name.to_owned(), offset);
-                return Ok(Some(format!("({first} >= 1) && ({first} <= 2147483647)")));
-            }
         }
         Err(format!(
             "unsupported line number in line directive: {first}"

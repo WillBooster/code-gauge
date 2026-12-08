@@ -1,4 +1,7 @@
-use super::location::Site;
+use super::{
+    location::Site,
+    spelling::{Part, Word},
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::cpp::Tokens;
@@ -80,6 +83,7 @@ struct Token {
     text: String,
     hidden: BTreeSet<String>,
     line: usize,
+    spelling: Option<Vec<Part>>,
 }
 
 impl Token {
@@ -91,8 +95,11 @@ impl Token {
     }
 
     fn expand_builtin(&mut self, site: Option<&Site<'_>>) {
-        if let Some(site) = site.filter(|_| self.text == "__LINE__") {
-            self.text = site.mapping.number(self.line);
+        if let Some(site) = site.filter(|_| self.spelling.is_none() && self.text == "__LINE__") {
+            match site.mapping.number(self.line) {
+                Part::Text(text) => self.text = text,
+                part => self.spelling = Some(vec![part]),
+            }
         }
     }
 
@@ -101,6 +108,7 @@ impl Token {
             text,
             hidden: BTreeSet::new(),
             line: 0,
+            spelling: None,
         }
     }
 }
@@ -110,7 +118,7 @@ pub fn expand(
     local: &Definitions<'_>,
     c: bool,
     site: Option<&Site<'_>>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Word>, String> {
     let mut work = 65_536;
     let input = input
         .iter()
@@ -131,7 +139,10 @@ pub fn expand(
     Ok(rescan(input, local, &mut work, 0, site)?
         .into_iter()
         .map(|t| {
-            if local.contains_key(t.text.as_str()) {
+            if let Some(parts) = t.spelling {
+                return Word::Pasted(parts);
+            }
+            Word::Text(if local.contains_key(t.text.as_str()) {
                 match (t.text.as_str(), c) {
                     ("true", true) => "(__STDC_VERSION__ >= 202311L)".into(),
                     ("true", false) => "1".into(),
@@ -139,7 +150,7 @@ pub fn expand(
                 }
             } else {
                 t.text
-            }
+            })
         })
         .collect())
 }
@@ -164,7 +175,10 @@ fn rescan(
             expand_defined(&mut input, local, &mut output, site.is_some())?;
             continue;
         }
-        let Some(def) = local.get(token.text.as_str()) else {
+        let Some(def) = local
+            .get(token.text.as_str())
+            .filter(|_| token.spelling.is_none())
+        else {
             token.expand_builtin(site);
             output.push(token);
             continue;
@@ -405,6 +419,20 @@ fn expand_argument(
 fn paste_pair(output: &mut [Token], rhs: Option<Token>) -> Result<(), String> {
     let lhs = output.last_mut().ok_or("missing left token at ##")?;
     let rhs = rhs.ok_or("missing right token at ##")?;
+    if lhs.spelling.is_some() || rhs.spelling.is_some() {
+        let parts = lhs
+            .spelling
+            .get_or_insert_with(|| vec![Part::Text(lhs.text.clone())]);
+        for part in rhs
+            .spelling
+            .unwrap_or_else(|| vec![Part::Text(rhs.text.clone())])
+        {
+            match (parts.last_mut(), part) {
+                (Some(Part::Text(previous)), Part::Text(text)) => previous.push_str(&text),
+                (_, part) => parts.push(part),
+            }
+        }
+    }
     lhs.text.push_str(&rhs.text);
     lhs.hidden.retain(|s| rhs.hidden.contains(s));
     Ok(())

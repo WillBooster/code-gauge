@@ -815,6 +815,20 @@ int check(int x) {
     expect(measureCode(code, { language }).functions[0]).toMatchObject({ cyclomaticComplexity: 3, startLine: 2 });
   });
 
+  it('uses one line number for a pasted integer and the rest of its guard', () => {
+    const code = `#define JOIN_(a, b) a ## b
+#define JOIN(a, b) JOIN_(a, b)
+#line FIRST_LINE
+int check(int x) {
+#if __LINE__ == 100 && JOIN(1, __LINE__) == 2100
+      if (x < 0) return -1;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(code, { language: 'c' }).cyclomaticComplexity).toBe(1);
+    expect(measureCode(code.replace('2100', '1100'), { language: 'c' }).cyclomaticComplexity).toBe(2);
+  });
+
   it('keeps macro-expanded conditions consistent inside a guarded C++ header', () => {
     const source = String.raw`#ifndef EXAMPLE_H
 #define EXAMPLE_H
