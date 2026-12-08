@@ -890,6 +890,26 @@ int f(int n) {
     expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
   });
 
+  it('finds independent sibling choices for cyclomatic and cognitive complexity', () => {
+    const code = `int f(int x, int y, int z) {
+#if A
+  if (x) { if (y) return 1; }
+#else
+  if (x || y || z) return 2;
+#endif
+#if B
+  while (z) { if (y) break; }
+#else
+  if (y && x && z) return 3;
+#endif
+  return 0;
+}`;
+    expect(measureCode(code, { language: 'cpp' }).functions[0]).toMatchObject({
+      cyclomaticComplexity: 7,
+      cognitiveComplexity: 6,
+    });
+  });
+
   it('keeps a C# symbol named defined consistent across methods', () => {
     const code = `class A {
       int F(int x) {

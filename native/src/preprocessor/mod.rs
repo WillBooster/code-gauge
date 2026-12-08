@@ -366,7 +366,7 @@ fn project(
                 (!csharp).then_some(&site),
             )?;
             let selected = value.borrow_mut()(text)?;
-            if let Some(value) = selected.filter(|_| csharp) {
+            if let Some(value) = selected {
                 conditions.push((header.range.start, value));
             }
             Ok(selected)

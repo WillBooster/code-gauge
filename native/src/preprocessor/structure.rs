@@ -1,3 +1,4 @@
+mod statements;
 use super::{Directive, Header};
 use crate::complexity::LanguageSets;
 use std::ops::Range;
@@ -8,6 +9,8 @@ pub(super) struct Group {
     pub parent: Option<usize>,
     arms: Vec<Arm>,
     width: usize,
+    pub block: Option<Range<usize>>,
+    splittable: bool,
 }
 
 #[derive(Default)]
@@ -48,6 +51,7 @@ impl Structure {
             let tree = parser
                 .parse(&text)
                 .ok_or("could not parse conditional declaration structure")?;
+            statements::record(&mut result.groups, headers, tree.root_node(), &text, sets);
             if !result.record(tree.root_node(), sets, &mut effects) {
                 return Ok(result);
             }
@@ -177,6 +181,8 @@ impl Group {
     fn new(parent: Option<usize>, opener: usize) -> Self {
         Self {
             parent,
+            block: None,
+            splittable: true,
             tests: vec![opener],
             end: opener,
             arms: vec![Arm { width: 1 }],

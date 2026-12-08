@@ -1,3 +1,4 @@
+mod statements;
 use super::{components, Component, Search};
 use smtlite::Model;
 
@@ -87,6 +88,10 @@ impl Partition<'_> {
         mut best: Totals,
         measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
     ) -> Result<Totals, String> {
+        if let Some(total) = statements::maximum(self.structure, search, component, best, measure)?
+        {
+            return Ok(total);
+        }
         let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
         let gate = can_partition
             .then(|| self.gate(search, component))
