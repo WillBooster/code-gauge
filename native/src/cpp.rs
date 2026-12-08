@@ -253,16 +253,12 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    pub fn directives(code: &str, csharp: bool) -> Vec<(Range<usize>, String, String)> {
+    pub fn directives(code: &str) -> Vec<(Range<usize>, String, String)> {
         let mut result = Vec::new();
         let mut tokens = Tokens::file(code);
         let mut line_start = true;
         while let Some((start, token)) = tokens.next() {
-            if csharp && tokens.skip_csharp_string(start) {
-                line_start = false;
-                continue;
-            }
-            if line_start && (token == "#" || !csharp && token == "%:") {
+            if line_start && (token == "#" || token == "%:") {
                 result.push(tokens.header(start));
                 line_start = true;
             } else if token.contains('\n') && is_trivia(token) {
@@ -273,13 +269,9 @@ impl<'a> Tokens<'a> {
         }
         result
     }
-    fn skip_csharp_string(&mut self, start: usize) -> bool {
-        if let Some(end) = csharp_string_end(self.source, start) {
-            self.offset = end;
-            true
-        } else {
-            false
-        }
+    pub(super) fn directive_parts(after_hash: &str) -> (String, String) {
+        let (_, word, argument) = Tokens::new(after_hash).header(0);
+        (word, argument)
     }
 
     fn header(&mut self, start: usize) -> (Range<usize>, String, String) {
@@ -300,31 +292,6 @@ impl<'a> Tokens<'a> {
             parts[end..].trim().to_owned(),
         )
     }
-}
-
-fn csharp_string_end(code: &str, start: usize) -> Option<usize> {
-    let tail = &code[start..];
-    if let Some(mut rest) = tail.strip_prefix("@\"") {
-        while let Some(quote) = rest.find('"') {
-            rest = &rest[quote + 1..];
-            if let Some(after) = rest.strip_prefix('"') {
-                rest = after;
-            } else {
-                return Some(code.len() - rest.len());
-            }
-        }
-        return Some(code.len());
-    }
-    let quotes = tail.bytes().take_while(|c| *c == b'"').count();
-    if quotes < 3 {
-        return None;
-    }
-    let delimiter = &tail[..quotes];
-    Some(
-        tail[quotes..]
-            .find(delimiter)
-            .map_or(code.len(), |end| start + 2 * quotes + end),
-    )
 }
 
 impl<'a> Iterator for Tokens<'a> {

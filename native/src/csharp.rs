@@ -131,3 +131,56 @@ fn csharp_arm_bounds(groups: &[&Vec<std::ops::Range<usize>>]) -> Vec<ArmBoundary
     }
     bounds
 }
+
+pub(crate) fn directives(code: &str) -> Vec<(std::ops::Range<usize>, String, String)> {
+    let mut lines = Vec::new();
+    let mut offset = 0;
+    for line in code.split_inclusive(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']) {
+        let end = offset + line.len();
+        let trimmed = line.trim_start_matches('\u{feff}').trim_start();
+        if let Some(tail) = trimmed.strip_prefix('#') {
+            let (word, arg) = crate::cpp::Tokens::directive_parts(
+                tail.trim_end_matches(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']),
+            );
+            lines.push((end - trimmed.len()..end, word, arg));
+        }
+        offset = end;
+    }
+    if lines.is_empty() {
+        return lines;
+    }
+    // Expose both arms to the C# lexer. Changing a marker inside a literal preserves its delimiters.
+    let mut visible = code.as_bytes().to_vec();
+    for (span, word, _) in &lines {
+        if matches!(word.as_str(), "if" | "elif" | "else" | "endif") {
+            visible[span.start] = b'_';
+        }
+    }
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
+        .expect("linked C# grammar");
+    let tree = parser.parse(&visible).expect("C# lexical view");
+    let root = tree.root_node();
+    lines.retain(|(span, _, _)| !inside_literal(root, span.start));
+    lines
+}
+
+fn inside_literal(root: Node<'_>, offset: usize) -> bool {
+    let mut node = root.descendant_for_byte_range(offset, offset + 1);
+    while let Some(current) = node {
+        match current.kind() {
+            "comment"
+            | "character_literal"
+            | "string_literal"
+            | "verbatim_string_literal"
+            | "raw_string_literal"
+            | "string_content"
+            | "interpolation_format_clause"
+            | "interpolated_string_expression" => return true,
+            "interpolation" => return false,
+            _ => node = current.parent(),
+        }
+    }
+    false
+}

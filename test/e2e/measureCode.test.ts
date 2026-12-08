@@ -860,6 +860,27 @@ return x;
     expect(actual).toEqual(expected);
   });
 
+  it('measures C# code containing directive-like text in an interpolated template', () => {
+    const source = `class Example {
+      string Template(int value) => @$"Value {value.ToString("G")}
+#if example template
+#endif
+";
+      int Size(int n) {
+#if CHECK
+        if (n < 0) return 0;
+#endif
+        return n;
+      }
+    }`;
+    expect(
+      measureCode(source, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.cyclomaticComplexity])
+    ).toEqual([
+      ['Template', 1],
+      ['Size', 2],
+    ]);
+  });
+
   it('retains statements from compatible C# conditional arms inside a method', () => {
     const body = 'class A { void Run() {\n#if FEATURE\nOne();\n#else\nTwo();\n#endif\n} }';
     expect(measureCode(body, { language: 'csharp' }).functions[0]?.ncss).toBe(3);

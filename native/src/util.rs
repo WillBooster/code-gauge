@@ -74,6 +74,7 @@ impl SplicedCText {
 /// node "byte" offsets and columns are UTF-16 code units x 2; this maps them back to UTF-8 slices
 /// of the original string without allocating per node.
 pub struct Source<'a> {
+    csharp_headers: std::cell::OnceCell<Vec<(std::ops::Range<usize>, String, String)>>,
     pub csharp_arms: Option<std::cell::OnceCell<crate::csharp_arms::PhysicalArms>>,
     pub header_comments: Vec<std::ops::Range<usize>>,
     pub code: &'a str,
@@ -87,6 +88,7 @@ impl<'a> Source<'a> {
     pub fn plain(code: &'a str) -> Self {
         Self {
             code,
+            csharp_headers: Default::default(),
             csharp_arms: None,
             header_comments: Vec::new(),
             utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
@@ -101,14 +103,22 @@ impl<'a> Source<'a> {
     }
 
     pub fn directives(&self, csharp: bool) -> Vec<(std::ops::Range<usize>, String, String)> {
+        if csharp {
+            return self.csharp_headers().to_vec();
+        }
         let text = self.spliced.as_ref().map_or(self.code, |s| &s.joined);
-        let mut headers = crate::cpp::Tokens::directives(text, csharp);
+        let mut headers = crate::cpp::Tokens::directives(text);
         if let Some(s) = &self.spliced {
             for (range, _, _) in &mut headers {
                 *range = s.physical_offset(range.start)..s.physical_offset(range.end);
             }
         }
         headers
+    }
+
+    fn csharp_headers(&self) -> &[(std::ops::Range<usize>, String, String)] {
+        self.csharp_headers
+            .get_or_init(|| crate::csharp::directives(self.code))
     }
 
     pub fn visit_inactive_syntax(
@@ -173,13 +183,19 @@ impl<'a> Source<'a> {
             }
             let start = self.utf8_offset(node.start_byte());
             let end = self.utf8_offset(node.end_byte());
-            let mut offset = start;
-            for line in self.code[start..end].split_inclusive('\n') {
-                let next = offset + line.len();
-                if let Some(word) = csharp_conditional(line) {
-                    directives.push((word, offset..next, node.parent_node().unwrap_or(root)));
+            let headers = self.csharp_headers();
+            let first = headers.partition_point(|(span, _, _)| span.start < start);
+            for (span, word, _) in headers[first..]
+                .iter()
+                .take_while(|(span, _, _)| span.start < end)
+            {
+                if matches!(word.as_str(), "if" | "elif" | "else" | "endif") {
+                    directives.push((
+                        word.as_str(),
+                        span.clone(),
+                        node.parent_node().unwrap_or(root),
+                    ));
                 }
-                offset = next;
             }
         });
         directives
