@@ -9,8 +9,8 @@ pub(crate) fn join_groups(
     source: &Source<'_>,
     mut tree: tree_sitter::Tree,
     groups: Vec<Vec<std::ops::Range<usize>>>,
+    mut accepted: Vec<std::ops::Range<usize>>,
 ) -> Result<tree_sitter::Tree, String> {
-    let mut accepted = Vec::new();
     let mut errors = parse_errors(tree.root_node());
     let mut batches = vec![groups.iter().collect::<Vec<_>>()];
     while let Some(batch) = batches.pop().filter(|batch| !batch.is_empty()) {

@@ -546,7 +546,7 @@ fn parse_metric_input<'a>(
         source.csharp_arms = Some(Default::default());
         let groups = source.csharp_groups(root);
         drop(index);
-        let tree = crate::csharp::join_groups(parser, utf16, &source, tree, groups)?;
+        let tree = crate::csharp::join_groups(parser, utf16, &source, tree, groups, Vec::new())?;
         return Ok((tree, source));
     }
     let ranges = source.parsing_ranges(language.name, root);

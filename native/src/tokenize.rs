@@ -514,7 +514,10 @@ fn collect_arm_tokens<'a>(
     for child in crate::util::all_children(node) {
         let start = code.utf8_offset(child.start_byte());
         let end = code.utf8_offset(child.end_byte());
-        if start >= clip.end || end <= clip.start || child.kind_name() == "preproc_inactive" {
+        if start >= clip.end || end <= clip.start {
+            continue;
+        }
+        if child.kind_name() == "preproc_inactive" && (start <= clip.start || end >= clip.end) {
             continue;
         }
         if start < clip.start || end > clip.end {

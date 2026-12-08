@@ -79,24 +79,61 @@ impl PhysicalArms {
         parser
             .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
             .expect("linked C# grammar");
-        let first = self
+        let mut first = self
             .sections
             .partition_point(|(span, _)| span.end <= clip.start);
-        for (span, arm) in self.sections[first..]
-            .iter()
-            .take_while(|(span, _)| span.start < clip.end)
+        while let Some((section, arm)) = self
+            .sections
+            .get(first)
+            .filter(|(span, _)| span.start < clip.end)
         {
-            let Some(gaps) = self.excluded(*arm) else {
+            let Some((arm, span)) = self.enclosing_arm(*arm, &clip) else {
+                first += 1;
                 continue;
             };
-            let ranges = included_ranges(source.code, gaps);
-            if let Ok(tree) = crate::measure::parse_ranges(&mut parser, &self.utf16, &ranges) {
-                visit(
-                    tree.root_node(),
-                    span.start.max(clip.start)..span.end.min(clip.end),
-                );
+            let end = span.end.min(clip.end);
+            first = self
+                .sections
+                .partition_point(|(s, _)| s.start < end.max(section.end));
+            let Some(gaps) = self.excluded(arm) else {
+                continue;
+            };
+            let ranges = included_ranges(source.code, gaps.clone());
+            let Ok(tree) = crate::measure::parse_ranges(&mut parser, &self.utf16, &ranges) else {
+                continue;
+            };
+            let nested = source
+                .csharp_groups(tree.root_node())
+                .into_iter()
+                .filter(|group| {
+                    group.first().unwrap().start >= span.start
+                        && group.last().unwrap().end <= span.end
+                })
+                .collect();
+            if let Ok(tree) =
+                crate::csharp::join_groups(&mut parser, &self.utf16, source, tree, nested, gaps)
+            {
+                visit(tree.root_node(), span.start.max(clip.start)..end);
             }
         }
+    }
+
+    fn enclosing_arm(&self, mut arm: Arm, clip: &Range<usize>) -> Option<(Arm, Range<usize>)> {
+        let mut span = self.body(arm)?;
+        while let Some(parent) = self.groups[arm.group].parent {
+            let outer = self.body(parent)?;
+            if outer.start < clip.start || outer.end > clip.end {
+                break;
+            }
+            arm = parent;
+            span = outer;
+        }
+        Some((arm, span))
+    }
+
+    fn body(&self, arm: Arm) -> Option<Range<usize>> {
+        let headers = &self.groups[arm.group].headers;
+        Some(headers.get(arm.index)?.end..headers.get(arm.index + 1)?.start)
     }
 
     fn excluded(&self, mut arm: Arm) -> Option<Vec<Range<usize>>> {
