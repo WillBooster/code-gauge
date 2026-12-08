@@ -208,13 +208,22 @@ impl Expression {
                 } else {
                     Bv::ite(&defined, &env.symbol(key, 64, model), &zero)
                 };
-                Ok(Value::new(bits, false))
+                let unsigned = if env.csharp {
+                    Bv::val(0, 1)
+                } else {
+                    defined.and(&env.symbol(&format!("unsigned {key}"), 1, model))
+                };
+                Ok(Value {
+                    bits,
+                    unsigned,
+                    valid: Bv::val(1, 1),
+                })
             }
             Self::Unary(op, arg) => {
                 let mut arg = arg.value(env, model)?;
                 arg.bits = match op.as_str() {
                     "!" => {
-                        arg.unsigned = false;
+                        arg.unsigned = Bv::val(0, 1);
                         arg.bits.eq(&zero).zext(64)
                     }
                     "~" => arg.bits.not(),
@@ -231,7 +240,7 @@ impl Expression {
                 let condition = test.bits.ne(&zero);
                 Ok(Value {
                     bits: Bv::ite(&condition, &yes.bits, &no.bits),
-                    unsigned: yes.unsigned || no.unsigned,
+                    unsigned: yes.unsigned.or(&no.unsigned),
                     valid: test.valid.and(&Bv::ite(&condition, &yes.valid, &no.valid)),
                 })
             }
@@ -244,7 +253,7 @@ impl Expression {
 
 struct Value {
     bits: Bv,
-    unsigned: bool,
+    unsigned: Bv,
     valid: Bv,
 }
 
@@ -252,7 +261,7 @@ impl Value {
     fn new(bits: Bv, unsigned: bool) -> Self {
         Self {
             bits,
-            unsigned,
+            unsigned: Bv::val(u64::from(unsigned), 1),
             valid: Bv::val(1, 1),
         }
     }
@@ -268,7 +277,7 @@ impl Value {
         Self {
             bits: bits.zext(64),
             valid: self.valid.and(&required.implies(&rhs.valid)),
-            unsigned: false,
+            unsigned: Bv::val(0, 1),
         }
     }
     // code-gauge-allow functionNcss -- each integer operator selects its signedness, result, and validity together
@@ -278,20 +287,23 @@ impl Value {
         }
         let (a, b) = (self.bits, rhs.bits);
         let zero = Bv::val(0, 64);
-        let unsigned = self.unsigned || rhs.unsigned;
+        let unsigned = self.unsigned.or(&rhs.unsigned);
         let mut valid = self.valid.and(&rhs.valid);
         let bits = match op {
-            "==" | "!=" | ">" | ">=" | "<" | "<=" => compare(op, &a, &b, unsigned),
+            "==" | "!=" | ">" | ">=" | "<" | "<=" => Bv::ite(
+                &unsigned,
+                &compare(op, &a, &b, true),
+                &compare(op, &a, &b, false),
+            ),
             "+" => a.add(&b),
             "-" => a.sub(&b),
             "*" => a.mul(&b),
             "/" | "%" => {
                 valid = valid.and(&b.ne(&zero));
-                match (op, unsigned) {
-                    ("/", true) => a.udiv(&b),
-                    ("/", false) => a.sdiv(&b),
-                    (_, true) => a.urem(&b),
-                    (_, false) => a.srem(&b),
+                if op == "/" {
+                    Bv::ite(&unsigned, &a.udiv(&b), &a.sdiv(&b))
+                } else {
+                    Bv::ite(&unsigned, &a.urem(&b), &a.srem(&b))
                 }
             }
             "&" => a.and(&b),
@@ -301,16 +313,14 @@ impl Value {
                 valid = valid.and(&b.ult(&Bv::val(64, 64)));
                 if op == "<<" {
                     a.shl_var(&b)
-                } else if self.unsigned {
-                    a.lshr_var(&b)
                 } else {
-                    a.ashr_var(&b)
+                    Bv::ite(&self.unsigned, &a.lshr_var(&b), &a.ashr_var(&b))
                 }
             }
             _ => return Err(format!("unsupported preprocessor operator {op}")),
         };
         let sign = if bits.width() == 1 {
-            false
+            Bv::val(0, 1)
         } else if matches!(op, "<<" | ">>") {
             self.unsigned
         } else {
