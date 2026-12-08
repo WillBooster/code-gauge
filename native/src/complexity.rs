@@ -616,12 +616,6 @@ fn starts_boolean_operator_sequence(
     let Some(binary) = binary else {
         return true;
     };
-    if binary.kind_name().starts_with("preproc_") {
-        return preceding_guard_operand(binary, token, code)
-            .and_then(|node| find_boolean_operator_text(node, code))
-            .map(normalize_boolean_operator)
-            != Some(normalize_boolean_operator(node_text(token, code)));
-    }
     let mut ancestor = binary.parent_node();
     while let Some(node) = ancestor {
         if !PARENTHESIZED_NODE_TYPES.contains(&node.kind_name()) {
@@ -637,44 +631,6 @@ fn starts_boolean_operator_sequence(
     }
     find_boolean_operator_text(ancestor, code).map(normalize_boolean_operator)
         != Some(normalize_boolean_operator(node_text(token, code)))
-}
-
-fn preceding_guard_operand<'t>(
-    mut guard: Node<'t>,
-    token: Node<'t>,
-    code: &Source<'_>,
-) -> Option<Node<'t>> {
-    while let Some(parent) = guard.parent_node() {
-        if parent.is_error() {
-            guard = parent;
-            continue;
-        }
-        if !parent.kind_name().starts_with("preproc_") {
-            break;
-        }
-        if let Some(previous) = parent.child_by_field_name("operator") {
-            // Exclusive arms share their incoming expression. An equivalent earlier arm
-            // already contributes the run; a different arm is not a predecessor.
-            if parent.child_by_field_name("alternative") != Some(guard)
-                || normalize_boolean_operator(node_text(previous, code))
-                    == normalize_boolean_operator(node_text(token, code))
-            {
-                return Some(parent);
-            }
-        }
-        guard = parent;
-    }
-    let mut operand = guard.prev_named_sibling()?;
-    while operand.kind_name() == "comment" {
-        operand = operand.prev_named_sibling()?;
-    }
-    while PARENTHESIZED_NODE_TYPES.contains(&operand.kind_name()) {
-        operand = operand
-            .named_children(&mut operand.walk())
-            .filter(|child| child.kind_name() != "comment")
-            .last()?;
-    }
-    Some(operand)
 }
 
 /// C++ `and`/`or` are alternative spellings of `&&`/`||`, so mixing them keeps one sequence.
