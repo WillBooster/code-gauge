@@ -52,7 +52,7 @@ impl Structure {
                 .parse(&text)
                 .ok_or("could not parse conditional declaration structure")?;
             statements::record(&mut result.groups, headers, tree.root_node(), &text, sets);
-            if !result.record(tree.root_node(), sets, &mut effects) {
+            if !result.record(tree.root_node(), sets, headers, &mut effects) {
                 return Ok(result);
             }
         }
@@ -108,6 +108,7 @@ impl Structure {
         &mut self,
         root: tree_sitter::Node<'_>,
         sets: &LanguageSets,
+        headers: &[Header],
         effects: &mut Vec<Range<usize>>,
     ) -> bool {
         let mut pending = vec![root];
@@ -127,7 +128,7 @@ impl Structure {
             {
                 return false;
             }
-            if let Some(range) = uncertain_or_measured(node, sets) {
+            if let Some(range) = uncertain_or_measured(node, sets, headers) {
                 effects.push(range.clone());
                 self.scopes.push(range);
             }
@@ -143,7 +144,11 @@ impl Structure {
     }
 }
 
-fn uncertain_or_measured(node: tree_sitter::Node<'_>, sets: &LanguageSets) -> Option<Range<usize>> {
+fn uncertain_or_measured(
+    node: tree_sitter::Node<'_>,
+    sets: &LanguageSets,
+    headers: &[Header],
+) -> Option<Range<usize>> {
     let node = if node.is_missing() {
         node.parent()?
     } else {
@@ -154,9 +159,23 @@ fn uncertain_or_measured(node: tree_sitter::Node<'_>, sets: &LanguageSets) -> Op
             || node
                 .children(&mut node.walk())
                 .any(|child| child.is_missing()))
+        || crosses_declaration(node, headers)
         || sets.decision_nodes.contains(node)
         || sets.nesting_nodes.contains(node))
     .then(|| node.start_byte()..node.end_byte())
+}
+
+fn crosses_declaration(node: tree_sitter::Node<'_>, headers: &[Header]) -> bool {
+    if !matches!(
+        node.kind(),
+        "declaration" | "field_declaration" | "method_declaration"
+    ) {
+        return false;
+    }
+    let next = headers.partition_point(|h| h.range.start <= node.start_byte());
+    headers
+        .get(next)
+        .is_some_and(|h| h.range.end < node.end_byte())
 }
 
 impl Group {
