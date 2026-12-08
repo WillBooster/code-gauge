@@ -1,4 +1,4 @@
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Part {
     Text(String),
     Decimal(String),

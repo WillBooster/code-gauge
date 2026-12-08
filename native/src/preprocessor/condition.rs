@@ -161,10 +161,10 @@ impl Expression {
                 child("right")?,
             ),
             "subscript_expression" => {
-                let radix = text(node.child_by_field_name("argument")?).parse().ok()?;
-                if !matches!(radix, 2 | 8 | 16) {
-                    return None;
-                }
+                let radix = text(node.child_by_field_name("argument")?)
+                    .parse()
+                    .ok()
+                    .filter(|r| matches!(r, 2 | 8 | 16))?;
                 Self::Radix(
                     radix,
                     text(node.child_by_field_name("index")?).into(),
@@ -189,14 +189,6 @@ impl Expression {
     }
 }
 impl Environment {
-    pub(super) fn condition_text(
-        &self,
-        tokens: &[String],
-        local: &Definitions,
-        site: Option<&super::location::Site<'_>>,
-    ) -> Result<String, String> {
-        condition_text(tokens, local, self.cpp, self.csharp, site)
-    }
     pub(super) fn select(
         &mut self,
         text: String,
@@ -468,7 +460,7 @@ fn escape_length(s: &str) -> Option<usize> {
     })
 }
 
-fn condition_text(
+pub(super) fn condition_text(
     tokens: &[String],
     local: &Definitions,
     cpp: bool,

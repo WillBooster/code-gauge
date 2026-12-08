@@ -5,6 +5,7 @@ mod factor;
 mod location;
 mod macros;
 mod maxima;
+mod names;
 mod search;
 mod spelling;
 mod structure;
@@ -289,6 +290,7 @@ fn project(
     };
     let mut end = 0;
     let mut evaluated = BTreeMap::new();
+    let mut names = names::Names::default();
     for (i, (header, &owner)) in search.headers.iter().zip(component.owners).enumerate() {
         let mut ignored = Vec::new();
         let model = if component.index == owner {
@@ -302,6 +304,14 @@ fn project(
             &mut ignored
         };
         append(&mut result, &code[end..header.range.start], state.active);
+        let csharp = env.csharp;
+        let value = std::cell::RefCell::new(|text| env.select(text, model, path, &mut evaluated));
+        let resolve = std::cell::RefCell::new(|parts: &[spelling::Part]| {
+            names.resolve(parts, search.headers, &mut |text| {
+                value.borrow_mut()(text)?.ok_or_else(|| "invalid symbolic macro name".into())
+            })
+        });
+        let lookup = |parts: &[spelling::Part]| resolve.borrow_mut()(parts);
         let select = |expr: &[String],
                       defs: &macros::Definitions<'_>,
                       enabled: bool|
@@ -312,10 +322,17 @@ fn project(
             let site = location::Site {
                 mapping: &mapping,
                 header,
+                lookup: &lookup,
             };
-            let text = env.condition_text(expr, defs, (!env.csharp).then_some(&site))?;
-            let selected = env.select(text, model, path, &mut evaluated)?;
-            if let Some(value) = selected.filter(|_| env.csharp) {
+            let text = condition::condition_text(
+                expr,
+                defs,
+                search.language == "cpp",
+                csharp,
+                (!csharp).then_some(&site),
+            )?;
+            let selected = value.borrow_mut()(text)?;
+            if let Some(value) = selected.filter(|_| csharp) {
                 conditions.push((header.range.start, value));
             }
             Ok(selected)
@@ -323,8 +340,8 @@ fn project(
         let Some(keep) = state.apply(&header.directive, select)? else {
             return Ok(None);
         };
-        if let Some(valid) = mapping.apply(header, &state, search.language == "cpp")? {
-            if env.select(valid, model, path, &mut evaluated)? != Some(true) {
+        if let Some(valid) = mapping.apply(header, &state, search.language == "cpp", &lookup)? {
+            if value.borrow_mut()(valid)? != Some(true) {
                 return Ok(None);
             }
         }

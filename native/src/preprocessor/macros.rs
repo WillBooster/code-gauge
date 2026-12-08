@@ -94,10 +94,28 @@ impl Token {
         self.hidden.extend(hidden.iter().cloned());
     }
 
+    fn resolve_identifier(&mut self, site: Option<&Site<'_>>) -> Result<(), String> {
+        if let (Some(site), Some(parts)) = (site, self.spelling.as_ref()) {
+            if identifier_spelling(parts) {
+                self.text = (site.lookup)(parts)?;
+            }
+        }
+        Ok(())
+    }
+
     fn expand_builtin(&mut self, site: Option<&Site<'_>>) {
-        if let Some(site) = site.filter(|_| self.spelling.is_none() && self.text == "__LINE__") {
+        if let Some(site) = site.filter(|_| {
+            self.text == "__LINE__"
+                && self
+                    .spelling
+                    .as_ref()
+                    .is_none_or(|p| identifier_spelling(p))
+        }) {
             match site.mapping.number(self.line) {
-                Part::Text(text) => self.text = text,
+                Part::Text(text) => {
+                    self.text = text;
+                    self.spelling = None;
+                }
                 part => self.spelling = Some(vec![part]),
             }
         }
@@ -111,6 +129,10 @@ impl Token {
             spelling: None,
         }
     }
+}
+
+fn identifier_spelling(parts: &[Part]) -> bool {
+    matches!(parts.first(),Some(Part::Text(prefix)) if prefix.starts_with(|c: char| c=='_' || c.is_alphabetic()))
 }
 
 pub fn expand(
@@ -140,7 +162,9 @@ pub fn expand(
         .into_iter()
         .map(|t| {
             if let Some(parts) = t.spelling {
-                return Word::Pasted(parts);
+                if !identifier_spelling(&parts) {
+                    return Word::Pasted(parts);
+                }
             }
             Word::Text(if local.contains_key(t.text.as_str()) {
                 match (t.text.as_str(), c) {
@@ -171,14 +195,17 @@ fn rescan(
         *work = work
             .checked_sub(1)
             .ok_or("preprocessor macro expansion token limit exceeded")?;
+        token.resolve_identifier(site)?;
         if token.text == "defined" {
-            expand_defined(&mut input, local, &mut output, site.is_some())?;
+            expand_defined(&mut input, local, &mut output, site)?;
             continue;
         }
-        let Some(def) = local
-            .get(token.text.as_str())
-            .filter(|_| token.spelling.is_none())
-        else {
+        let Some(def) = local.get(token.text.as_str()).filter(|_| {
+            token
+                .spelling
+                .as_ref()
+                .is_none_or(|p| identifier_spelling(p))
+        }) else {
             token.expand_builtin(site);
             output.push(token);
             continue;
@@ -269,21 +296,22 @@ fn expand_defined(
     input: &mut VecDeque<Token>,
     local: &Definitions,
     output: &mut Vec<Token>,
-    c_family: bool,
+    site: Option<&Site<'_>>,
 ) -> Result<(), String> {
     let parens = input.front().is_some_and(|t| t.text == "(");
     if parens {
         input.pop_front();
     }
-    let name = input
+    let mut name = input
         .pop_front()
         .ok_or("missing identifier after defined")?;
+    name.resolve_identifier(site)?;
     if parens && !input.pop_front().is_some_and(|t| t.text == ")") {
         return Err("unterminated defined expression".into());
     }
     if let Some(def) = local.get(name.text.as_str()) {
         output.push(Token::new(u8::from(def.is_some()).to_string()));
-    } else if c_family && name.text == "__LINE__" {
+    } else if site.is_some() && name.text == "__LINE__" {
         output.push(Token::new("1".into()));
     } else {
         output.extend([
@@ -434,6 +462,13 @@ fn paste_pair(output: &mut [Token], rhs: Option<Token>) -> Result<(), String> {
         }
     }
     lhs.text.push_str(&rhs.text);
+    if lhs.spelling.is_none()
+        && lhs
+            .text
+            .starts_with(|c: char| c == '_' || c.is_alphabetic())
+    {
+        lhs.spelling = Some(vec![Part::Text(lhs.text.clone())]);
+    }
     lhs.hidden.retain(|s| rhs.hidden.contains(s));
     Ok(())
 }

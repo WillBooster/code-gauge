@@ -20,6 +20,7 @@ impl Default for Mapping {
 }
 
 pub(super) struct Site<'a> {
+    pub lookup: &'a super::names::Lookup<'a>,
     pub mapping: &'a Mapping,
     pub header: &'a Header,
 }
@@ -40,10 +41,11 @@ impl Mapping {
         header: &Header,
         state: &super::Active<'_>,
         cpp: bool,
+        lookup: &super::names::Lookup,
     ) -> Result<Option<String>, String> {
         match &header.directive {
             super::Directive::Line(tokens) if state.active => {
-                self.reset(header, tokens, &state.definitions, cpp)
+                self.reset(header, tokens, &state.definitions, cpp, lookup)
             }
             _ => Ok(None),
         }
@@ -55,6 +57,7 @@ impl Mapping {
         tokens: &[String],
         defs: &macros::Definitions<'_>,
         cpp: bool,
+        lookup: &super::names::Lookup,
     ) -> Result<Option<String>, String> {
         let words = macros::expand(
             tokens,
@@ -62,6 +65,7 @@ impl Mapping {
             !cpp,
             Some(&Site {
                 mapping: self,
+                lookup,
                 header,
             }),
         )?;

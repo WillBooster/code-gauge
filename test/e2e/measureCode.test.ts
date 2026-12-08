@@ -831,6 +831,23 @@ int check(int x) {
     expect(measureCode(hex, { language: 'c' }).cyclomaticComplexity).toBe(2);
   });
 
+  it('rescans a macro name built from a configurable line number', () => {
+    const code = `#define SWITCH_100(x) (x)
+#define JOIN_(a, b) a ## b
+#define JOIN(a, b) JOIN_(a, b)
+#line FIRST_LINE
+int check(int x) {
+#if __LINE__ == 100 && JOIN(SWITCH_, __LINE__)(1)
+      if (x) return 1;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(code, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    expect(
+      measureCode(code.replace('SWITCH_100(x) (x)', 'SWITCH_100(x) 0'), { language: 'cpp' }).cyclomaticComplexity
+    ).toBe(1);
+  });
+
   it('keeps macro-expanded conditions consistent inside a guarded C++ header', () => {
     const source = String.raw`#ifndef EXAMPLE_H
 #define EXAMPLE_H
