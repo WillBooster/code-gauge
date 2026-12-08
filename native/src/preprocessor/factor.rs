@@ -22,8 +22,38 @@ impl Totals {
     }
 }
 
-pub(super) struct Partition<'a> {
-    pub structure: &'a super::structure::Structure,
+pub(super) fn prove(
+    structure: &super::structure::Structure,
+    layout: &str,
+    search: &mut Search,
+    baseline: &Model,
+    fixed: &[Option<bool>],
+    measure: &mut impl FnMut(&super::Projection) -> Result<Totals, String>,
+) -> Result<Totals, String> {
+    let models = vec![baseline; fixed.len()];
+    let focus = vec![true; fixed.len()];
+    let budget = search.remaining;
+    let mut partition = Partition {
+        structure,
+        layout: Some(layout),
+    };
+    let result = partition.maximize(search, fixed, &models, &focus, measure);
+    if result
+        .as_ref()
+        .is_err_and(|error| error == super::WORK_LIMIT)
+        && search.used_regions
+    {
+        search.remaining = budget;
+        search.held.clear();
+        partition.layout = None;
+        return partition.maximize(search, fixed, &models, &focus, measure);
+    }
+    result
+}
+
+struct Partition<'a> {
+    structure: &'a super::structure::Structure,
+    layout: Option<&'a str>,
 }
 
 impl Partition<'_> {
@@ -93,6 +123,13 @@ impl Partition<'_> {
         if let Some(total) = statements::maximum(self.structure, search, component, best, measure)?
         {
             return Ok(total);
+        }
+        if let Some(layout) = self.layout {
+            if let Some(total) =
+                super::scoped::maximum(self.structure, layout, search, component, measure)?
+            {
+                return Ok(total);
+            }
         }
         if let Some(symbol) = shared::separator(self.structure, search, component) {
             for value in [false, true] {

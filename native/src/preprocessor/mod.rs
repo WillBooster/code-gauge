@@ -79,6 +79,7 @@ pub fn visit(
         live: dependencies::required(&headers, &structure),
         held: Default::default(),
         remaining: 256 * 1024 * 1024,
+        used_regions: false,
     };
     let fixed = vec![None; headers.len()];
     let all = vec![0; headers.len()];
@@ -98,21 +99,7 @@ pub fn visit(
             |_| Ok(true),
         )?
         .ok_or("no feasible preprocessor configuration")?;
-    if let Some(totals) = scoped::maximum(&structure, &layout, &mut search, &baseline, measure)? {
-        return Ok(Some(totals));
-    }
-    let models = vec![&baseline; headers.len()];
-    factor::Partition {
-        structure: &structure,
-    }
-    .maximize(
-        &mut search,
-        &fixed,
-        &models,
-        &vec![true; headers.len()],
-        measure,
-    )
-    .map(Some)
+    factor::prove(&structure, &layout, &mut search, &baseline, &fixed, measure).map(Some)
 }
 
 pub(crate) struct Projection {
@@ -120,12 +107,16 @@ pub(crate) struct Projection {
     pub conditions: Vec<(usize, bool)>,
 }
 
+const WORK_LIMIT: &str =
+    "preprocessor configuration analysis exceeded its work limit before proving the maximum";
+
 struct Search<'a> {
     code: &'a str,
     language: &'a str,
     headers: &'a [Header],
     live: Vec<bool>,
     remaining: usize,
+    used_regions: bool,
     held: BTreeMap<String, bool>,
 }
 
@@ -172,7 +163,10 @@ impl Search<'_> {
         }
     }
     fn charge_projection(&mut self) -> Result<(), String> {
-        self.remaining = self.remaining.checked_sub(self.code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
+        self.remaining = self
+            .remaining
+            .checked_sub(self.code.len().max(65536))
+            .ok_or(WORK_LIMIT)?;
         Ok(())
     }
 }

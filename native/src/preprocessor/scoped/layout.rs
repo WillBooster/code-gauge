@@ -1,5 +1,5 @@
-use super::super::{components, structure::Structure, Directive, Search};
-use std::collections::{BTreeMap, BTreeSet};
+use super::super::{structure::Structure, Component, Directive, Search};
+use std::collections::BTreeSet;
 
 pub(super) struct Regions {
     pub owners: Vec<Option<usize>>,
@@ -7,44 +7,52 @@ pub(super) struct Regions {
     pub shared: Vec<usize>,
 }
 
-pub(super) fn regions(structure: &Structure, text: &str, search: &Search) -> Option<Regions> {
+pub(super) fn regions(
+    structure: &Structure,
+    text: &str,
+    search: &Search,
+    component: Component,
+) -> Option<Regions> {
     if !structure.complete || structure.scopes.len() < 2 {
         return None;
     }
     let headers = search.headers;
     let mut owners = vec![None; headers.len()];
-    let mut indices = BTreeSet::new();
     let mut shared = Vec::new();
     for group in &structure.groups {
         let first = group.tests[0];
-        if !search.live[first] {
+        if !search.live[first]
+            || component.owners[first] != component.index
+            || component.fixed[first].is_some()
+        {
             continue;
         }
         let span = headers[first].range.start..headers[group.end].range.end;
-        let changes_environment = headers[first..group.end].iter().any(|h| {
-            matches!(
-                h.directive,
-                Directive::Define(_) | Directive::Undef(_) | Directive::Line(_) | Directive::Error
-            )
-        });
+        let changes_environment = headers[first..group.end].iter().any(changes_environment);
         if !changes_environment && text[span.clone()].trim().is_empty() {
             continue;
         }
         let scope = single_scope(structure, span).filter(|_| !changes_environment);
-        if let Some(scope) = scope {
-            indices.insert(scope);
-            for &i in &group.tests {
-                owners[i] = Some(scope);
-            }
-        } else {
+        for &i in &group.tests {
+            owners[i] = scope;
+        }
+        if scope.is_none() {
             shared.extend_from_slice(&group.tests);
         }
     }
-    (indices.len() > 1 && shares_inputs(search, structure, &owners)).then_some(Regions {
+    let indices: BTreeSet<_> = owners.iter().flatten().copied().collect();
+    (indices.len() > 1 && economical(&owners, shared.len())).then_some(Regions {
         owners,
         indices,
         shared,
     })
+}
+
+fn changes_environment(header: &super::super::Header) -> bool {
+    matches!(
+        header.directive,
+        Directive::Define(_) | Directive::Undef(_) | Directive::Line(_) | Directive::Error
+    )
 }
 
 fn single_scope(structure: &Structure, span: std::ops::Range<usize>) -> Option<usize> {
@@ -58,18 +66,21 @@ fn single_scope(structure: &Structure, span: std::ops::Range<usize>) -> Option<u
         .then_some(i)
 }
 
-fn shares_inputs(search: &Search, structure: &Structure, owners: &[Option<usize>]) -> bool {
-    let headers = search.headers;
-    let groups = components::components(
-        headers,
-        &structure.scopes,
-        &vec![None; headers.len()],
-        search.language,
-        &search.live,
-        &search.held,
-    );
-    let mut seen = BTreeMap::new();
-    groups.iter().zip(owners).any(|(group, scope)| {
-        scope.is_some_and(|index| seen.insert(group, index).is_some_and(|old| old != index))
-    })
+fn economical(owners: &[Option<usize>], shared: usize) -> bool {
+    let mut counts = std::collections::BTreeMap::new();
+    for &scope in owners.iter().flatten() {
+        *counts.entry(scope).or_insert(0_usize) += 1;
+    }
+    let paths = counts
+        .values()
+        .map(|&count| combinations(count))
+        .fold(0_usize, usize::saturating_add);
+    let tests = shared + counts.values().sum::<usize>();
+    paths.saturating_mul(combinations(shared)) <= tests.saturating_mul(16)
+}
+
+fn combinations(count: usize) -> usize {
+    1_usize
+        .checked_shl(count.min(usize::BITS as usize) as u32)
+        .unwrap_or(usize::MAX)
 }

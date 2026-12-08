@@ -16,22 +16,17 @@ pub(super) fn maximum(
     structure: &Structure,
     layout: &str,
     search: &mut Search,
-    baseline: &Model,
+    component: Component,
     measure: &mut impl FnMut(&Projection) -> Result<Totals, String>,
 ) -> Result<Option<Totals>, String> {
-    let Some(regions) = layout::regions(structure, layout, search) else {
+    let Some(regions) = layout::regions(structure, layout, search, component) else {
         return Ok(None);
     };
-    let count = search.headers.len();
-    let owners = vec![0; count];
-    let fixed = vec![None; count];
-    let models = vec![baseline; count];
-    let component = Component {
-        owners: &owners,
-        index: 0,
-        fixed: &fixed,
-        baseline: &models,
+    search.used_regions = true;
+    let Some(index) = component.owners.iter().position(|o| *o == component.index) else {
+        return Ok(None);
     };
+    let baseline = component.baseline[index];
     if regions.shared.is_empty() {
         return maximum_for(search, baseline, component, &regions, measure);
     }
@@ -40,7 +35,12 @@ pub(super) fn maximum(
     };
     let mut best: Option<Totals> = None;
     for (fixed, seed) in choices {
-        let seeds = vec![&seed; count];
+        let seeds: Vec<_> = component
+            .owners
+            .iter()
+            .zip(component.baseline)
+            .map(|(&owner, &old)| if owner == component.index { &seed } else { old })
+            .collect();
         let part = Component {
             fixed: &fixed,
             baseline: &seeds,

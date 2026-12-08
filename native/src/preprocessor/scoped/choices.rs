@@ -17,7 +17,7 @@ pub(super) fn shared(
         .map(|&i| (i, search.headers[i].range.start))
         .collect();
     let complete = enumerate(search, &mut env, component, &pinned, |view, _, model| {
-        let mut fixed = vec![None; pinned.len()];
+        let mut fixed = component.fixed.to_vec();
         for &(i, offset) in &offsets {
             fixed[i] = Some(
                 view.conditions
