@@ -10,6 +10,7 @@ enum Expression {
     Symbol(String),
     Defined(String),
     Multicharacter(String),
+    PastedInteger(Box<Self>),
     Radix(u32, String, Box<Self>),
     Unary(String, Box<Self>),
     Binary(String, Box<Self>, Box<Self>),
@@ -160,31 +161,33 @@ impl Expression {
                 child("left")?,
                 child("right")?,
             ),
-            "subscript_expression" => {
-                let radix = text(node.child_by_field_name("argument")?)
-                    .parse()
-                    .ok()
-                    .filter(|r| matches!(r, 2 | 8 | 16))?;
-                Self::Radix(
-                    radix,
-                    text(node.child_by_field_name("index")?).into(),
-                    child("index")?,
-                )
-            }
             "conditional_expression" => Self::Conditional(
                 child("condition")?,
                 child("consequence")?,
                 child("alternative")?,
             ),
-            "call_expression"
-                if node
-                    .child_by_field_name("function")
-                    .is_some_and(|n| text(n) == "defined") =>
-            {
-                Self::Defined(text(node.child_by_field_name("arguments")?.named_child(0)?).into())
-            }
-            "call_expression" => Self::Symbol(text(node).into()),
+            "call_expression" => return Self::read_call(node, code),
             _ => return None,
+        })
+    }
+
+    fn read_call(node: Node<'_>, code: &str) -> Option<Self> {
+        let text = |n: Node<'_>| &code[n.byte_range()];
+        let function = text(node.child_by_field_name("function")?);
+        let args = node.child_by_field_name("arguments")?;
+        let arg = args.named_child(0);
+        Some(match function {
+            "defined" => Self::Defined(text(arg?).into()),
+            r#""pasted integer""# => Self::PastedInteger(Box::new(Self::read(arg?, code)?)),
+            r#""decimal digits""# => {
+                let radix = text(arg?)
+                    .parse()
+                    .ok()
+                    .filter(|r| matches!(r, 2 | 8 | 16))?;
+                let line = args.named_child(1)?;
+                Self::Radix(radix, text(line).into(), Box::new(Self::read(line, code)?))
+            }
+            _ => Self::Symbol(text(node).into()),
         })
     }
 }
@@ -246,6 +249,11 @@ impl Expression {
                 env.symbol(&format!("defined {key}"), 1, model).zext(64),
                 false,
             )),
+            Self::PastedInteger(arg) => {
+                let mut value = arg.value(env, model)?;
+                value.unsigned = value.bits.extract(63, 63);
+                Ok(value)
+            }
             Self::Radix(radix, key, arg) => {
                 let arg = arg.value(env, model)?;
                 Ok(env.radix_value(*radix, key, arg))

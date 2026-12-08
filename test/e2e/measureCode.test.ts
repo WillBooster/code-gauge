@@ -829,6 +829,8 @@ int check(int x) {
     expect(measureCode(code.replace('2100', '1100'), { language: 'c' }).cyclomaticComplexity).toBe(2);
     const hex = code.replace('__LINE__ == 100 && JOIN(1, __LINE__) == 2100', 'JOIN(0x, __LINE__) == 0x123');
     expect(measureCode(hex, { language: 'c' }).cyclomaticComplexity).toBe(2);
+    const high = hex.replace('JOIN(0x, __LINE__) == 0x123', '__LINE__ == 100 && JOIN(0x8000000000000, __LINE__) < 0');
+    expect(measureCode(high, { language: 'c' }).cyclomaticComplexity).toBe(1);
   });
 
   it('rescans a macro name built from a configurable line number', () => {

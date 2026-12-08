@@ -46,6 +46,8 @@ fn render(mut parts: Vec<Part>) -> Result<String, String> {
     }
     if unsigned {
         value = format!("(({value}) + 0ULL)");
+    } else {
+        value = format!(r#""pasted integer"({value})"#);
     }
     Ok(value)
 }
@@ -88,5 +90,9 @@ fn converted(line: &str, radix: u32) -> String {
     if radix == 10 {
         return line.to_owned();
     }
-    format!("{radix}[{line}]")
+    digits_expression(line, radix)
+}
+
+pub(super) fn digits_expression(line: &str, radix: u32) -> String {
+    format!(r#""decimal digits"({radix}, {line})"#)
 }

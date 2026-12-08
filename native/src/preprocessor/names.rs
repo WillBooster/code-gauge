@@ -155,8 +155,9 @@ fn bytes(parts: &[Part], test: &mut Test<'_>) -> Result<Vec<String>, String> {
                 while width < 10 && test(format!("({line}) >= {}", 10u64.pow(width)))? {
                     width += 1;
                 }
+                let digits = super::spelling::digits_expression(line, 16);
                 for i in (0..width).rev() {
-                    result.push(format!("(48 + ((16[{line}] >> {}) & 15))", i * 4));
+                    result.push(format!("(48 + (({digits} >> {}) & 15))", i * 4));
                 }
             }
         }
