@@ -122,7 +122,6 @@ impl Expression {
     }
 }
 impl Environment {
-    // code-gauge-allow functionNcss -- record validity and branch constraints for the same evaluated expression
     pub(super) fn select(
         &mut self,
         tokens: &[String],
@@ -131,16 +130,7 @@ impl Environment {
         path: &mut Vec<Bv>,
         evaluated: &mut BTreeMap<String, bool>,
     ) -> Result<Option<bool>, String> {
-        let expanded = macros::expand(tokens, local)?;
-        let text = if self.cpp {
-            expanded
-                .iter()
-                .map(|t| cpp_operator(t))
-                .collect::<Vec<_>>()
-                .join(" ")
-        } else {
-            expanded.join(" ")
-        };
+        let text = condition_text(tokens, local, self.cpp)?;
         if let Some(result) = evaluated.get(&text) {
             return Ok(Some(*result));
         }
@@ -367,7 +357,17 @@ fn number_literal(text: &str) -> Option<Expression> {
 
 fn character_literal(token: &str) -> Option<Expression> {
     let (prefix, quoted) = token.split_once('\'')?;
-    let mut content = quoted.strip_suffix('\'')?;
+    let values = character_values(quoted.strip_suffix('\'')?)?;
+    match values.as_slice() {
+        [] => None,
+        [value] => Some(Expression::Literal(*value, false)),
+        _ => Some(Expression::Multicharacter(format!(
+            "multichar {prefix} {values:?}"
+        ))),
+    }
+}
+
+fn character_values(mut content: &str) -> Option<Vec<u64>> {
     let mut values = Vec::new();
     while let Some(c) = content.chars().next() {
         content = &content[c.len_utf8()..];
@@ -381,17 +381,14 @@ fn character_literal(token: &str) -> Option<Expression> {
         };
         values.push(value);
     }
-    match values.as_slice() {
-        [] => None,
-        [value] => Some(Expression::Literal(*value, false)),
-        _ => Some(Expression::Multicharacter(format!(
-            "multichar {prefix} {values:?}"
-        ))),
-    }
+    Some(values)
 }
 
 fn escape_length(s: &str) -> Option<usize> {
     let first = s.chars().next()?;
+    if matches!(first, 'x' | 'o' | 'u') && s.as_bytes().get(1) == Some(&b'{') {
+        return Some(s.find('}')? + 1);
+    }
     Some(match first {
         'u' => s.get(..5)?.len(),
         'U' => s.get(..9)?.len(),
@@ -403,6 +400,38 @@ fn escape_length(s: &str) -> Option<usize> {
             .count(),
         c => c.len_utf8(),
     })
+}
+
+fn condition_text(tokens: &[String], local: &Definitions, cpp: bool) -> Result<String, String> {
+    let mut expanded = macros::expand(tokens, local)?;
+    if cpp {
+        for token in &mut expanded {
+            if let Some(replacement) = normalize_cpp_token(token) {
+                *token = replacement;
+            }
+        }
+    }
+    Ok(expanded.join(" "))
+}
+
+fn normalize_cpp_token(token: &str) -> Option<String> {
+    if token.contains('{') {
+        let (prefix, quoted) = token.split_once('\'')?;
+        if !matches!(prefix, "" | "u" | "U" | "u8" | "L") {
+            return None;
+        }
+        let values = character_values(quoted.strip_suffix('\'')?)?;
+        let mut normalized = String::from(prefix);
+        normalized.push('\'');
+        for value in values {
+            use std::fmt::Write;
+            write!(normalized, "\\x{value:x}").unwrap();
+        }
+        normalized.push('\'');
+        return Some(normalized);
+    }
+    let spelling = cpp_operator(token);
+    (spelling != token).then(|| spelling.to_string())
 }
 
 fn cpp_operator(token: &str) -> &str {
@@ -420,6 +449,10 @@ fn cpp_operator(token: &str) -> &str {
 }
 
 fn escape_value(escaped: &str) -> Option<u64> {
+    if let Some((prefix, digits)) = escaped.strip_suffix('}').and_then(|s| s.split_once('{')) {
+        let radix = if prefix == "o" { 8 } else { 16 };
+        return u64::from_str_radix(digits, radix).ok();
+    }
     Some(match escaped {
         "a" => 7,
         "b" => 8,
