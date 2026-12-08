@@ -1,6 +1,5 @@
 use super::{components, Component, Search};
 use smtlite::Model;
-use std::ops::Range;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Totals {
@@ -22,10 +21,7 @@ impl Totals {
 }
 
 pub(super) struct Partition<'a> {
-    pub layout: &'a str,
-    pub relevant: &'a [bool],
-    pub bodies: &'a [Range<usize>],
-    pub gates: &'a [Vec<usize>],
+    pub structure: &'a super::structure::Structure,
 }
 
 impl Partition<'_> {
@@ -37,13 +33,16 @@ impl Partition<'_> {
         focus: &[bool],
         measure: &mut impl FnMut(&str) -> Result<Totals, String>,
     ) -> Result<Totals, String> {
-        let owners = components::components(
-            self.layout,
-            search.headers,
-            self.bodies,
-            fixed,
-            search.language == "cpp",
-        );
+        let owners = if self.structure.complete {
+            components::components(
+                search.headers,
+                &self.structure.scopes,
+                fixed,
+                search.language == "cpp",
+            )
+        } else {
+            vec![0; search.headers.len()]
+        };
         let root = Component {
             owners: &owners,
             index: owners[0],
@@ -61,7 +60,7 @@ impl Partition<'_> {
         let indices: std::collections::BTreeSet<_> = owners
             .iter()
             .zip(focus)
-            .zip(self.relevant)
+            .zip(&self.structure.relevant)
             .filter(|((_, enabled), relevant)| **enabled && **relevant)
             .map(|((&owner, _), _)| owner)
             .collect();
@@ -89,13 +88,7 @@ impl Partition<'_> {
     ) -> Result<Totals, String> {
         let can_partition = component.fixed.iter().flatten().take(32).count() < 32;
         let gate = can_partition
-            .then(|| {
-                self.gates.iter().find(|g| {
-                    component.owners[g[0]] == component.index
-                        && component.fixed[g[0]].is_none()
-                        && self.splits(search, component, g)
-                })
-            })
+            .then(|| self.gate(search, component))
             .flatten();
         let Some(tests) = gate else {
             search.explore(component, true, |source| {
@@ -138,28 +131,58 @@ impl Partition<'_> {
         }
         Ok(best)
     }
-    fn splits(&self, search: &Search<'_>, component: Component<'_>, gate: &[usize]) -> bool {
-        let mut fixed = component.fixed.to_vec();
-        fixed[gate[0]] = Some(true);
-        let split = components::components(
-            self.layout,
-            search.headers,
-            self.bodies,
-            &fixed,
-            search.language == "cpp",
-        );
-        let mut inner = search.headers.iter().enumerate().filter_map(|(i, h)| {
-            (component.owners[i] == component.index
-                && fixed[i].is_none()
-                && !gate.contains(&i)
-                && matches!(
-                    h.directive,
-                    super::Directive::If(_) | super::Directive::Elif(_)
-                ))
-            .then_some(split[i])
-        });
-        inner
-            .next()
-            .is_some_and(|first| inner.any(|other| other != first))
+    fn gate(&self, search: &Search<'_>, component: Component<'_>) -> Option<&[usize]> {
+        for &id in &self.structure.gates {
+            let group = &self.structure.groups[id];
+            let opener = group.tests[0];
+            if component.owners[opener] != component.index || component.fixed[opener].is_some() {
+                continue;
+            }
+            let ancestors = self.unfixed_ancestors(id, component);
+            let Some(&outer) = ancestors.last() else {
+                continue;
+            };
+            let mut fixed = component.fixed.to_vec();
+            for a in ancestors {
+                fixed[self.structure.groups[a].tests[0]] = Some(true);
+            }
+            let split = components::components(
+                search.headers,
+                &self.structure.scopes,
+                &fixed,
+                search.language == "cpp",
+            );
+            let mut children = (opener + 1..group.end)
+                .filter(|&i| {
+                    component.owners[i] == component.index
+                        && matches!(search.headers[i].directive, super::Directive::If(_))
+                        && component.fixed[i].is_none()
+                })
+                .map(|i| split[i]);
+            if children
+                .next()
+                .is_some_and(|first| children.any(|owner| owner != first))
+            {
+                return Some(&self.structure.groups[outer].tests);
+            }
+        }
+        None
+    }
+    fn unfixed_ancestors(&self, id: usize, component: Component<'_>) -> Vec<usize> {
+        let mut ancestors = Vec::new();
+        let mut candidate = Some(id);
+        while let Some(next) = candidate {
+            let g = &self.structure.groups[next];
+            if component.fixed[g.tests[0]].is_some() {
+                break;
+            }
+            if self.structure.gates.binary_search(&next).is_err() {
+                ancestors.clear();
+                break;
+            }
+            ancestors.push(next);
+            candidate = g.parent;
+        }
+        ancestors
     }
 }

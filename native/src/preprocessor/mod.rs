@@ -4,6 +4,7 @@ mod factor;
 mod macros;
 mod maxima;
 mod search;
+mod structure;
 use crate::util::Source;
 use condition::Environment;
 use macros::Definition;
@@ -51,7 +52,6 @@ pub(crate) fn has_directive_marker(code: &str, language: &str) -> bool {
 pub fn visit(
     source: &Source<'_>,
     language: &str,
-    functions: &[crate::types::FunctionMetrics],
     measure: &mut impl FnMut(&str) -> Result<factor::Totals, String>,
 ) -> Result<Option<factor::Totals>, String> {
     let code = source.code;
@@ -65,8 +65,7 @@ pub fn visit(
         remaining: 256 * 1024 * 1024,
     };
     let layout = source.declaration_layout(language == "csharp");
-    let bodies = components::outer_bodies(functions, &source.compound_bodies);
-    let gates = components::gates(&layout, &headers, &bodies);
+    let structure = structure::Structure::read(&layout, &headers, language)?;
     let fixed = vec![None; headers.len()];
     let all = vec![0; headers.len()];
     let Solution::Sat(empty) = smtlite::Solver::new().check() else {
@@ -87,10 +86,7 @@ pub fn visit(
         .ok_or("no feasible preprocessor configuration")?;
     let models = vec![&baseline; headers.len()];
     factor::Partition {
-        relevant: &components::relevant_headers(&layout, &headers, language),
-        layout: &layout,
-        bodies: &bodies,
-        gates: &gates,
+        structure: &structure,
     }
     .maximize(
         &mut search,

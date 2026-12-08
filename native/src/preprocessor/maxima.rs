@@ -16,7 +16,7 @@ pub(crate) fn apply(
         .collect();
     let mut nesting = 0;
     let mut functions = std::collections::BTreeMap::new();
-    let maximum = super::visit(code, language, physical_functions, &mut |source| {
+    let maximum = super::visit(code, language, &mut |source| {
         let configured = measure(source, &originals)?;
         nesting = nesting.max(configured.nesting_depth);
         for function in configured.functions {

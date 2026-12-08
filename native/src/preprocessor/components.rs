@@ -1,10 +1,8 @@
 use super::{Directive, Header};
-use crate::types::FunctionMetrics;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 pub(super) fn components(
-    code: &str,
     headers: &[Header],
     outer: &[Range<usize>],
     fixed: &[Option<bool>],
@@ -13,7 +11,6 @@ pub(super) fn components(
     let mut groups = Groups::new(outer.len() + headers.len() + 1);
     let mut owners = Vec::with_capacity(headers.len());
     let mut enclosing: Vec<(usize, usize)> = Vec::new();
-    let mut declaration_groups = Vec::new();
     for (i, header) in headers.iter().enumerate() {
         let body = outer
             .partition_point(|b| b.start < header.range.start)
@@ -31,74 +28,26 @@ pub(super) fn components(
         groups.link_inputs(owner, &header.directive, cpp);
         match header.directive {
             Directive::If(_) => {
-                declaration_groups.push(body.is_none().then_some(header.range.end));
                 enclosing.push((i, owner));
             }
             Directive::End => {
-                enclosing.pop();
-                if let Some(start) = declaration_groups.pop().flatten() {
-                    groups.link_fragment(
-                        code,
-                        start..header.range.start,
-                        header.range.end,
-                        owner,
-                        outer,
-                    );
+                let (opener, group) = enclosing.pop().unwrap();
+                let span = headers[opener].range.start..header.range.end;
+                let first = outer.partition_point(|scope| scope.end <= span.start);
+                for (offset, scope) in outer[first..]
+                    .iter()
+                    .enumerate()
+                    .take_while(|(_, scope)| scope.start < span.end)
+                {
+                    if scope.start < span.start || scope.end > span.end {
+                        groups.join(group, first + offset);
+                    }
                 }
             }
             _ => {}
         }
     }
     groups.number_conditions(headers, owners)
-}
-
-pub(super) fn outer_bodies(
-    functions: &[FunctionMetrics],
-    recovered: &[Range<usize>],
-) -> Vec<Range<usize>> {
-    let mut bodies: Vec<_> = functions
-        .iter()
-        .filter_map(|f| f.body_span.clone())
-        .chain(recovered.iter().cloned())
-        .collect();
-    bodies.sort_unstable_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
-    let mut outer = Vec::new();
-    for body in bodies {
-        if outer
-            .last()
-            .is_none_or(|last: &Range<usize>| body.start >= last.end)
-        {
-            outer.push(body);
-        }
-    }
-    outer
-}
-
-fn complete_declarations(text: &str) -> bool {
-    let mut depth = 0i32;
-    let mut last: &str = "";
-    let mut standalone_macro = false;
-    let mut previous_end = 0;
-    for (start, word) in crate::cpp::Tokens::new(text).filter(|(_, w)| !trivia(w)) {
-        match word {
-            "{" => depth += 1,
-            "}" => depth -= 1,
-            _ => {}
-        }
-        if depth < 0 {
-            return false;
-        }
-        let boundary = matches!(last, ";" | "}") || standalone_macro;
-        standalone_macro = boundary
-            && word.bytes().any(|b| b.is_ascii_uppercase())
-            && word
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-            && (last.is_empty() || text[previous_end..start].contains('\n'));
-        previous_end = start + word.len();
-        last = word;
-    }
-    depth == 0 && (matches!(last, "" | ";" | "}") || standalone_macro)
 }
 
 struct Groups<'a> {
@@ -120,27 +69,6 @@ impl<'a> Groups<'a> {
         }
     }
 
-    fn link_fragment(
-        &mut self,
-        code: &str,
-        span: Range<usize>,
-        end: usize,
-        owner: usize,
-        bodies: &[Range<usize>],
-    ) {
-        if complete_declarations(&code[span.clone()]) {
-            return;
-        }
-
-        let first = bodies.partition_point(|body| body.end <= span.start);
-        let next = bodies.partition_point(|body| body.start < end);
-        for intersecting in first..next {
-            self.join(owner, intersecting);
-        }
-        if next < bodies.len() {
-            self.join(owner, next);
-        }
-    }
     fn link_inputs(&mut self, owner: usize, directive: &'a Directive, cpp: bool) {
         match directive {
             Directive::If(tokens) | Directive::Elif(tokens) => {
@@ -229,87 +157,4 @@ impl<'a> Groups<'a> {
             .map(|i| indices.get(&self.root(i)).copied().unwrap_or(0))
             .collect()
     }
-}
-
-// A whole-declaration conditional can be held at one arm while its children vary independently.
-// code-gauge-allow functionCognitiveComplexity -- matching arm boundaries share a nesting stack and an eligibility check
-pub(super) fn gates(code: &str, headers: &[Header], bodies: &[Range<usize>]) -> Vec<Vec<usize>> {
-    let mut stack: Vec<(Vec<usize>, usize, bool)> = Vec::new();
-    let mut result = Vec::new();
-    for (i, h) in headers.iter().enumerate() {
-        match h.directive {
-            Directive::If(_) => {
-                let preceding = bodies.partition_point(|b| b.start < h.range.start);
-                let outside = preceding == 0 || bodies[preceding - 1].end <= h.range.start;
-                stack.push((vec![i], h.range.end, outside));
-            }
-            Directive::Elif(_) | Directive::Else | Directive::End => {
-                let (tests, start, eligible) = stack.last_mut().unwrap();
-                *eligible = *eligible && complete_declarations(&code[*start..h.range.start]);
-                *start = h.range.end;
-                if matches!(h.directive, Directive::Elif(_)) {
-                    tests.push(i);
-                }
-                if matches!(h.directive, Directive::End) {
-                    let (tests, _, eligible) = stack.pop().unwrap();
-                    if eligible
-                        && headers[tests[0] + 1..i]
-                            .iter()
-                            .any(|inner| matches!(inner.directive, Directive::If(_)))
-                    {
-                        result.push(tests);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    result.sort_unstable_by_key(|g| g[0]);
-    result
-}
-
-fn trivia(word: &str) -> bool {
-    word.trim().is_empty() || word.starts_with("//") || word.starts_with("/*")
-}
-
-// A plain typedef contributes no structural metric. Partial declarations and executable syntax
-// remain relevant because projecting them can change a neighboring function.
-pub(super) fn relevant_headers(code: &str, headers: &[Header], language: &str) -> Vec<bool> {
-    let mut relevant = vec![false; headers.len()];
-    let mut enclosing = Vec::new();
-    for (i, header) in headers.iter().enumerate() {
-        match header.directive {
-            Directive::If(_) => enclosing.push(i),
-            Directive::End => {
-                enclosing.pop();
-            }
-            _ => {}
-        }
-        if let Some(&opener) = enclosing.last() {
-            let end = headers
-                .get(i + 1)
-                .map_or(code.len(), |next| next.range.start);
-            if !metric_free(&code[header.range.end..end], language) {
-                relevant[opener] = true;
-            }
-        }
-    }
-    relevant
-}
-
-fn metric_free(code: &str, language: &str) -> bool {
-    let mut in_typedef = false;
-    for (_, word) in crate::cpp::Tokens::new(code).filter(|(_, w)| !trivia(w)) {
-        if !in_typedef {
-            if language == "csharp" || word != "typedef" {
-                return false;
-            }
-            in_typedef = true;
-        } else if word == ";" {
-            in_typedef = false;
-        } else if word != "*" && !word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return false;
-        }
-    }
-    !in_typedef
 }

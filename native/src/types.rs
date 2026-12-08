@@ -43,8 +43,6 @@ pub struct FunctionMetrics {
     pub anchor: usize,
     #[serde(skip)]
     pub tokens: Vec<i32>,
-    #[serde(skip)]
-    pub body_span: Option<std::ops::Range<usize>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The class-like declaration the function is a member of.

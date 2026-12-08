@@ -253,9 +253,6 @@ fn measure_functions<'t>(
                     Vec::new()
                 },
                 anchor,
-                body_span: node
-                    .child_by_field_name("body")
-                    .map(|b| code.utf8_offset(b.start_byte())..code.utf8_offset(b.end_byte())),
                 name,
                 container_name,
                 node_type: node.kind_name().to_string(),
@@ -549,11 +546,7 @@ fn parse_source<'a>(
         if utf16.capacity() > MAX_RETAINED_UTF16 {
             *utf16 = Vec::new();
         }
-        let (tree, mut source) = result?;
-        if crate::preprocessor::has_directive_marker(code, language.name) {
-            source.record_compound_bodies(tree.root_node());
-        }
-        Ok((tree, source))
+        result
     })
 }
 
