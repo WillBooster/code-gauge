@@ -177,7 +177,7 @@ fn fallible_macros(headers: &[Header]) -> BTreeSet<&str> {
         let Directive::Define(def) = &header.directive else {
             continue;
         };
-        if def.replacement.iter().any(|t| fallible_operator(t)) {
+        if fallible(&def.replacement) {
             pending.push(def.name.as_str());
         }
         for token in reads(&def.replacement) {
@@ -196,11 +196,16 @@ fn fallible_macros(headers: &[Header]) -> BTreeSet<&str> {
 }
 
 fn may_affect_validity(tokens: &[String], invalid: &BTreeSet<&str>) -> bool {
-    tokens.iter().any(|t| fallible_operator(t))
+    fallible(tokens)
         || reads(tokens)
             .any(|need| matches!(need, Need::Macro(name,true) if invalid.contains(name)))
 }
 
-fn fallible_operator(token: &str) -> bool {
-    matches!(token, "/" | "%" | "<<" | ">>" | "##" | "%:%:")
+fn fallible(tokens: &[String]) -> bool {
+    tokens
+        .iter()
+        .any(|t| matches!(t.as_str(), "/" | "%" | "<<" | ">>" | "##" | "%:%:"))
+        || tokens
+            .windows(2)
+            .any(|pair| pair[1] == "(" && pair[0] != "defined" && crate::cpp::identifier(&pair[0]))
 }
