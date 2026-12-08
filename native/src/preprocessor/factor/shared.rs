@@ -5,14 +5,14 @@ pub(super) fn separator(
     layout: &Structure,
     search: &Search,
     component: Component,
-) -> Option<String> {
+) -> Option<Vec<String>> {
     if !layout.complete || search.held.len() >= 16 {
         return None;
     }
     let (tests, candidates) = candidates(search, component);
-    for name in candidates {
+    let separates = |names: &[&String]| {
         let mut held = search.held.clone();
-        held.insert(name.clone(), false);
+        held.extend(names.iter().map(|name| ((*name).clone(), false)));
         let owners = components::components(
             search.headers,
             &layout.scopes,
@@ -21,11 +21,42 @@ pub(super) fn separator(
             &search.live,
             &held,
         );
-        if tests.iter().any(|&i| owners[i] != owners[tests[0]]) {
-            return Some(name.clone());
+        tests.iter().any(|&i| owners[i] != owners[tests[0]])
+    };
+    for &name in &candidates {
+        if separates(&[name]) {
+            return Some(vec![name.clone()]);
         }
     }
-    None
+    let mut cut: Vec<_> = candidates
+        .into_iter()
+        .filter(|name| {
+            let mut scopes = BTreeSet::new();
+            tests.iter().any(|&i| {
+                let header = &search.headers[i];
+                let (Directive::If(words) | Directive::Elif(words)) = &header.directive else {
+                    return false;
+                };
+                if words.contains(name) {
+                    let scope = layout
+                        .scopes
+                        .partition_point(|r| r.end <= header.range.start);
+                    scopes.insert(scope);
+                }
+                scopes.len() > 1
+            })
+        })
+        .collect();
+    if cut.len() < 2 || !separates(&cut) {
+        return None;
+    }
+    for i in (0..cut.len()).rev() {
+        let removed = cut.remove(i);
+        if !separates(&cut) {
+            cut.insert(i, removed);
+        }
+    }
+    (cut.len() <= 16 - search.held.len()).then(|| cut.into_iter().cloned().collect())
 }
 
 fn candidates<'a>(search: &Search<'a>, component: Component) -> (Vec<usize>, Vec<&'a String>) {

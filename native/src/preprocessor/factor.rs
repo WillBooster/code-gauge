@@ -54,7 +54,7 @@ pub(super) fn prove(
 
 #[derive(Clone, Copy)]
 pub(super) enum Split<'a> {
-    Symbol(&'a str),
+    Symbols(&'a [String]),
     Arms(&'a [usize]),
 }
 
@@ -142,7 +142,7 @@ impl Partition<'_> {
             .flatten();
         let split = separator
             .as_deref()
-            .map(Split::Symbol)
+            .map(Split::Symbols)
             .or_else(|| gate.map(Split::Arms));
         if !self.prefer_splits || split.is_none() {
             let budget = search.remaining;
@@ -162,7 +162,7 @@ impl Partition<'_> {
                 Err(error) => return Err(error),
             }
         }
-        if let Some(symbol) = separator {
+        if let Some(symbol) = separator.as_ref().and_then(|names| names.first()) {
             for value in [false, true] {
                 search.held.insert(symbol.clone(), value);
                 best = best.max(
@@ -170,7 +170,7 @@ impl Partition<'_> {
                         .unwrap_or_default(),
                 );
             }
-            search.held.remove(&symbol);
+            search.held.remove(symbol);
             return Ok(best);
         }
         let Some(tests) = gate else {

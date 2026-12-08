@@ -56,8 +56,13 @@ pub(super) fn regions(
             regions.owners.iter().flatten().copied(),
             regions.shared.len(),
         );
+        let solver_work = table_cost(
+            regions.owners.iter().flatten().copied(),
+            regions.shared.len(),
+            true,
+        );
         if tables > search.remaining / search.projection_cost()
-            || tables > split_paths(structure, search, component, &regions, split)
+            || solver_work > split_paths(structure, search, component, &regions, split)
         {
             return None;
         }
@@ -93,9 +98,9 @@ fn split_paths(
     let mut held = search.held.clone();
     let mut fixed = component.fixed.to_vec();
     let arms = match split {
-        Split::Symbol(name) => {
-            held.insert(name.to_owned(), false);
-            2
+        Split::Symbols(names) => {
+            held.extend(names.iter().map(|name| (name.clone(), false)));
+            combinations(names.len())
         }
         Split::Arms(tests) => {
             for &i in tests {
@@ -144,20 +149,24 @@ fn split_paths(
                 .clone()
                 .filter(|&i| regions.shared.binary_search(&i).is_ok())
                 .count();
-            table_paths(tests.filter_map(|i| regions.owners[i]), shared)
+            table_cost(tests.filter_map(|i| regions.owners[i]), shared, true)
         })
         .fold(1_usize, usize::saturating_add);
     cost.saturating_mul(arms)
 }
 
 fn table_paths(owners: impl Iterator<Item = usize>, shared: usize) -> usize {
-    let mut counts = std::collections::BTreeMap::new();
+    table_cost(owners, shared, false)
+}
+
+fn table_cost(owners: impl Iterator<Item = usize>, shared: usize, solve: bool) -> usize {
+    let mut counts = BTreeMap::new();
     for scope in owners {
         *counts.entry(scope).or_insert(0_usize) += 1;
     }
     let paths = counts
         .values()
-        .map(|&count| combinations(count))
+        .map(|&count| combinations(count).saturating_mul(if solve { count.max(1) } else { 1 }))
         .fold(0_usize, usize::saturating_add);
     if shared == 0 {
         paths
