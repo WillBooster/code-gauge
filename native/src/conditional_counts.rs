@@ -20,6 +20,7 @@ struct Guard {
 
 #[derive(Default)]
 struct Occurrences {
+    clauses: FxHashSet<usize>,
     statements: FxHashMap<(usize, u16), u64>,
     tokens: FxHashMap<usize, (bool, String)>,
     guards: FxHashMap<usize, u8>,
@@ -113,7 +114,7 @@ impl<'a> ConditionalCounts<'a> {
             else {
                 continue;
             };
-            f.ncss = events.statements.values().sum();
+            f.ncss = events.statements.values().sum::<u64>() + events.clauses.len() as u64;
             let mut totals = TokenCounts::default();
             for (_, (op, text)) in events.tokens {
                 totals.add(op, &text);
@@ -135,12 +136,20 @@ impl Occurrences {
     fn record(&mut self, root: Node<'_>, anchor: usize, code: &Source<'_>, sets: &LanguageSets) {
         let mut pending = vec![(root, true)];
         while let Some((node, visit_tokens)) = pending.pop() {
-            let own = crate::ncss::ncss_contribution(
+            let own = crate::ncss::visit_ncss(
                 node,
                 node.parent(),
                 &sets.ncss_nodes,
                 &sets.ncss_containers,
                 &sets.ncss_bare_body_parents,
+                |alternative| {
+                    let keyword =
+                        std::iter::successors(alternative.prev_sibling(), |n| n.prev_sibling())
+                            .find(|n| !n.is_extra())
+                            .filter(|n| n.kind() == "else");
+                    self.clauses
+                        .insert(keyword.unwrap_or(alternative).start_byte());
+                },
             );
             if own > 0 || node == root {
                 let position = if node == root {
