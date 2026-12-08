@@ -9,8 +9,14 @@ pub(super) struct Group {
     pub parent: Option<usize>,
     arms: Vec<Arm>,
     width: usize,
-    pub block: Option<Range<usize>>,
+    pub statements: Option<StatementRegion>,
     splittable: bool,
+}
+
+#[derive(PartialEq)]
+pub(super) struct StatementRegion {
+    block: Range<usize>,
+    pub function: Range<usize>,
 }
 
 #[derive(Default)]
@@ -200,7 +206,7 @@ impl Group {
     fn new(parent: Option<usize>, opener: usize) -> Self {
         Self {
             parent,
-            block: None,
+            statements: None,
             splittable: true,
             tests: vec![opener],
             end: opener,

@@ -915,6 +915,34 @@ int f(int n) {
     });
   });
 
+  it('reports each guarded function at its own maximum inside a header guard', () => {
+    const code = `#ifndef COUNTERS_H
+#define COUNTERS_H
+int first(int x) {
+#ifdef TRACE_FIRST
+  if (x) x++;
+#endif
+#ifdef DEBUG
+  if (x > 1) x++;
+#endif
+  return x;
+}
+int second(int x) {
+#ifdef TRACE_SECOND
+  if (x) x++;
+#endif
+#ifndef DEBUG
+  if (x > 1) x++;
+  if (x > 2) x++;
+#endif
+  return x;
+}
+#endif`;
+    const metrics = measureCode(code, { language: 'c' });
+    expect(metrics.functions.map((f) => f.cyclomaticComplexity)).toEqual([3, 4]);
+    expect(metrics.cyclomaticComplexity).toBe(6);
+  });
+
   it('keeps a C# symbol named defined consistent across methods', () => {
     const code = `class A {
       int F(int x) {

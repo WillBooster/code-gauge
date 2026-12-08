@@ -26,7 +26,7 @@ pub(super) fn regions(structure: &Structure, text: &str, search: &Search) -> Opt
             preamble += group.tests.len();
             continue;
         }
-        group.block.as_ref()?;
+        group.statements.as_ref()?;
         let scope = containing_scope(structure, start, end)?;
         *sizes.entry(scope).or_insert(0) += group.tests.len();
         for &i in &group.tests {

@@ -118,8 +118,16 @@ fn siblings(layout: &Structure, search: &Search, component: Component) -> Option
     }
 
     let mut tests = Vec::new();
+    let mut function = None;
     for group in active_groups(layout, search, component) {
-        group.block.as_ref()?;
+        let enclosing = &group.statements.as_ref()?.function;
+        if function
+            .replace(enclosing)
+            .is_some_and(|old| old != enclosing)
+        {
+            return None;
+        }
+
         tests.extend(group.tests.iter().copied());
     }
     (tests.len() > 1).then_some(tests)
@@ -136,7 +144,7 @@ pub(super) fn residual<'a>(
     let mut complete = 0;
     let mut residual = None;
     for group in active_groups(layout, search, component) {
-        if group.block.is_some() {
+        if group.statements.is_some() {
             complete += 1;
         } else if residual.is_none() {
             residual = Some(group.tests.as_slice());

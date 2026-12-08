@@ -1,4 +1,4 @@
-use super::{Directive, Group, Header, LanguageSets};
+use super::{Directive, Group, Header, LanguageSets, StatementRegion};
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -27,19 +27,19 @@ pub(super) fn record(
         let block = statement_block(root, span.start + first..span.start + last, sets);
         if block.is_none()
             || group
-                .block
+                .statements
                 .as_ref()
                 .is_some_and(|old| Some(old) != block.as_ref())
         {
             group.splittable = false;
-            group.block = None;
+            group.statements = None;
         } else {
-            group.block = block;
+            group.statements = block;
         }
     }
 }
 
-fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Option<Range<usize>> {
+fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Option<StatementRegion> {
     let mut node = root.descendant_for_byte_range(span.start, span.start + 1)?;
     loop {
         let parent = node.parent()?;
@@ -62,7 +62,10 @@ fn statement_block(root: Node, span: Range<usize>, sets: &LanguageSets) -> Optio
             return None;
         }
         if node.end_byte() == span.end {
-            return Some(parent.byte_range());
+            return Some(StatementRegion {
+                block: parent.byte_range(),
+                function: function.byte_range(),
+            });
         }
         node = node.next_named_sibling()?;
     }
