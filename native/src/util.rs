@@ -125,6 +125,17 @@ impl<'a> Source<'a> {
         }
     }
 
+    pub fn visit_inactive_syntax(
+        &self,
+        inactive: Node<'_>,
+        mut visit: impl FnMut(Node<'_>, &std::ops::Range<usize>) -> bool,
+    ) {
+        if let Some(plan) = &self.csharp_arms {
+            plan.get_or_init(|| crate::csharp_arms::PhysicalArms::new(self))
+                .visit_syntax(self, inactive, &mut visit);
+        }
+    }
+
     pub fn declaration_layout(&self, csharp: bool) -> String {
         let mut bytes = self.code.as_bytes().to_vec();
         let mut mask = |range: std::ops::Range<usize>| {

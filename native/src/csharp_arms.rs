@@ -118,6 +118,45 @@ impl PhysicalArms {
         }
     }
 
+    pub fn visit_syntax(
+        &self,
+        source: &Source<'_>,
+        inactive: Node<'_>,
+        visit: &mut impl FnMut(Node<'_>, &Range<usize>) -> bool,
+    ) {
+        self.visit(source, inactive, |root, clip| {
+            self.visit_clip(source, root, clip, visit)
+        });
+    }
+
+    fn visit_clip(
+        &self,
+        source: &Source<'_>,
+        root: Node<'_>,
+        clip: Range<usize>,
+        visit: &mut impl FnMut(Node<'_>, &Range<usize>) -> bool,
+    ) {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            let start = source.utf8_offset(node.start_byte());
+            let end = source.utf8_offset(node.end_byte());
+            if start >= clip.end || end <= clip.start {
+                continue;
+            }
+            if node.kind() == "preproc_inactive" {
+                if start > clip.start && end < clip.end {
+                    self.visit_syntax(source, node, visit);
+                }
+                continue;
+            }
+            if start < clip.start || visit(node, &clip) {
+                let first = pending.len();
+                pending.extend(node.children(&mut node.walk()));
+                pending[first..].reverse();
+            }
+        }
+    }
+
     fn enclosing_arm(&self, mut arm: Arm, clip: &Range<usize>) -> Option<(Arm, Range<usize>)> {
         let mut span = self.body(arm)?;
         while let Some(parent) = self.groups[arm.group].parent {

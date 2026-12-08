@@ -98,6 +98,11 @@ ${suffix}
 }`;
     const metrics = measureCode(code, { language: 'csharp', duplication: { minTokens: 10 } });
     expect(metrics.duplication.duplicateLineCount).toBeGreaterThanOrEqual(12);
+    const oneCopy = measureCode(code.replaceAll(right.replace('BODY', body), right.replace('BODY', '')), {
+      language: 'csharp',
+    });
+    expect(metrics.ncssCount - oneCopy.ncssCount).toBe(6);
+    expect(metrics.functions[0]!.halstead.totalOperands - oneCopy.functions[0]!.halstead.totalOperands).toBe(12);
   });
 
   it('detects a statement run copied between C++ try blocks split across preprocessor conditionals, without their guards', () => {

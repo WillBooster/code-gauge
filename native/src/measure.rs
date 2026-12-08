@@ -193,7 +193,7 @@ fn measure_functions<'t>(
         })
         .collect();
 
-    let body_metrics = measure_function_body_metrics(root, sets, code);
+    let body_metrics = physical_body_metrics(root, code, sets);
     let (file_counts, mut halstead, dep_degrees) = if original.is_none() {
         let (file_counts, halstead) = measure_halstead(root, &functions, code);
         (
@@ -319,6 +319,48 @@ pub fn is_initializer_block(node: Node<'_>) -> bool {
             || node.parent_node().is_some_and(|parent| {
                 matches!(parent.kind_name(), "class_body" | "enum_body_declarations")
             }))
+}
+
+fn physical_body_metrics(
+    root: Node<'_>,
+    code: &Source<'_>,
+    sets: &LanguageSets,
+) -> crate::complexity::BodyMetrics {
+    let mut metrics = measure_function_body_metrics(root, sets, code);
+    if code.csharp_arms.is_none() {
+        return metrics;
+    }
+    visit_named_nodes(root, |leaf| {
+        if leaf.kind_name() != "preproc_inactive" {
+            return;
+        }
+        let mut extra = 0;
+        code.visit_inactive_syntax(leaf, |node, clip| {
+            let shared_body = sets.function_nodes.contains(node)
+                && node
+                    .child_by_field_name("body")
+                    .is_some_and(|body| code.utf8_offset(body.start_byte()) >= clip.end);
+            if !shared_body {
+                extra += crate::ncss::ncss_contribution(
+                    node,
+                    node.parent_node(),
+                    &sets.ncss_nodes,
+                    &sets.ncss_containers,
+                    &sets.ncss_bare_body_parents,
+                );
+            }
+            true
+        });
+        metrics.ncss += extra;
+        let mut parent = leaf.parent_node();
+        while let Some(node) = parent {
+            if let Some(entry) = metrics.by_function.get_mut(&node.id()) {
+                entry.ncss += extra;
+            }
+            parent = node.parent_node();
+        }
+    });
+    metrics
 }
 
 fn count_initializer_blocks(candidates: &[Node<'_>]) -> u64 {
@@ -990,55 +1032,44 @@ fn count_halstead<'a>(
     function_ids: &FxHashSet<usize>,
     code: &'a Source<'_>,
 ) -> (HalsteadCounts, FxHashMap<usize, HalsteadCounts>) {
-    struct Walk<'a, 'w> {
-        code: &'a Source<'a>,
-        function_ids: &'w FxHashSet<usize>,
-        /// The tally of the walked subtree, then that of each function being walked.
-        tallies: Vec<HalsteadTally<'a>>,
-        by_function: FxHashMap<usize, HalsteadCounts>,
-    }
-
-    impl<'a> Walk<'a, '_> {
-        fn visit(&mut self, node: Node<'a>) {
-            let tally = self.tallies.last_mut().expect("the walked subtree's tally");
-            if !count_halstead_token(node, self.code, tally) {
-                return;
-            }
-            let is_function = self.function_ids.contains(&node.id());
-            if is_function {
-                self.tallies.push(HalsteadTally::default());
-            }
-            for child in all_children(node) {
-                self.visit(child);
-            }
-            if is_function {
-                let tally = self.tallies.pop().expect("pushed above");
-                self.by_function.insert(node.id(), tally.counts());
-                self.tallies
-                    .last_mut()
-                    .expect("the walked subtree's tally")
-                    .absorb(tally);
-            }
+    let mut tallies = vec![HalsteadTally::default()];
+    let mut by_function = FxHashMap::default();
+    let mut pending = vec![(root, false)];
+    while let Some((node, closing)) = pending.pop() {
+        if closing {
+            let tally = tallies.pop().expect("opened function");
+            by_function.insert(node.id(), tally.counts());
+            tallies.last_mut().expect("parent tally").absorb(tally);
+            continue;
         }
+        if !count_halstead_token(node, code, tallies.last_mut().expect("current tally")) {
+            continue;
+        }
+        if function_ids.contains(&node.id()) {
+            tallies.push(HalsteadTally::default());
+            pending.push((node, true));
+        }
+        pending.extend(
+            all_children(node)
+                .into_iter()
+                .rev()
+                .map(|child| (child, false)),
+        );
     }
-
-    let mut walk = Walk {
-        code,
-        function_ids,
-        tallies: vec![HalsteadTally::default()],
-        by_function: FxHashMap::default(),
-    };
-    walk.visit(root);
-    (walk.tallies[0].counts(), walk.by_function)
+    (tallies[0].counts(), by_function)
 }
 
 /// Counts the node into `tally` if it is a token or an atomic operand, returning whether its
 /// children are to be counted instead.
 fn count_halstead_token<'a>(
-    node: Node<'a>,
+    node: Node<'_>,
     code: &'a Source<'_>,
     tally: &mut HalsteadTally<'a>,
 ) -> bool {
+    if node.kind_name() == "preproc_inactive" {
+        count_inactive_halstead(node, code, tally);
+        return false;
+    }
     if matches!(
         node.kind_name(),
         "comment" | "line_comment" | "block_comment"
@@ -1067,13 +1098,25 @@ fn count_halstead_token<'a>(
         && is_countable_contextual_token(node, text)
     {
         let key = if text.is_empty() {
-            node.kind_name()
+            operator_texts()
+                .get(node.kind_name())
+                .copied()
+                .unwrap_or(text)
         } else {
             text
         };
         *tally.operators.entry(key).or_insert(0) += 1;
     }
     false
+}
+
+#[inline(never)]
+fn count_inactive_halstead<'a>(
+    node: Node<'_>,
+    code: &'a Source<'_>,
+    tally: &mut HalsteadTally<'a>,
+) {
+    code.visit_inactive_syntax(node, |n, _| count_halstead_token(n, code, tally));
 }
 
 fn is_atomic_operand(node: Node<'_>) -> bool {
