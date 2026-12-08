@@ -218,8 +218,11 @@ impl Header {
         name: &str,
         language: &str,
         starts: &[usize],
-        directive: Directive,
+        mut directive: Directive,
     ) -> Self {
+        if language == "csharp" {
+            qualify_csharp_symbols(&mut directive);
+        }
         let line = starts.partition_point(|p| *p <= range.start);
         let next_line = starts.partition_point(|p| *p <= range.end);
         let token_lines = if language != "csharp" && matches!(name, "if" | "elif" | "line") {
@@ -234,6 +237,22 @@ impl Header {
             next_line,
             token_lines,
         }
+    }
+}
+
+fn qualify_csharp_symbols(directive: &mut Directive) {
+    let qualify = |token: &mut String| {
+        if !matches!(token.as_str(), "true" | "false")
+            && token.starts_with(|c: char| c == '_' || c.is_alphabetic())
+        {
+            token.insert_str(0, "cs_");
+        }
+    };
+    match directive {
+        Directive::If(tokens) | Directive::Elif(tokens) => tokens.iter_mut().for_each(qualify),
+        Directive::Define(definition) => qualify(&mut definition.name),
+        Directive::Undef(name) => qualify(name),
+        _ => {}
     }
 }
 

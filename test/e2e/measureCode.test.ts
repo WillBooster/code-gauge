@@ -833,6 +833,26 @@ int check(int x) {
     expect(measureCode(high, { language: 'c' }).cyclomaticComplexity).toBe(1);
   });
 
+  it('keeps a C# symbol named defined consistent across methods', () => {
+    const code = `class A {
+      int F(int x) {
+#if defined
+        if (x > 0) return 1;
+#endif
+        return 0;
+      }
+      int G(int x) {
+#if !defined
+        if (x < 0) return 2;
+#endif
+        return 0;
+      }
+    }`;
+    const metrics = measureCode(code, { language: 'csharp' });
+    expect(metrics.functions.map((f) => f.cyclomaticComplexity)).toEqual([2, 2]);
+    expect(metrics.cyclomaticComplexity).toBe(3);
+  });
+
   it('rescans a macro name built from a configurable line number', () => {
     const code = `#define SWITCH_100(x) (x)
 #define JOIN_(a, b) a ## b
