@@ -1,3 +1,5 @@
+mod identifier;
+pub(crate) use identifier::identifier;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -239,12 +241,6 @@ pub(crate) struct Tokens<'a> {
     offset: usize,
 }
 
-pub(crate) fn identifier(token: &str) -> bool {
-    static IDENTIFIER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\A[_\p{XID_Start}]\p{XID_Continue}*\z").unwrap());
-    IDENTIFIER.is_match(token)
-}
-
 impl<'a> Tokens<'a> {
     pub fn new(source: &'a str) -> Self {
         Self { source, offset: 0 }
@@ -284,7 +280,11 @@ impl<'a> Tokens<'a> {
             if part == "\n" {
                 break;
             }
-            parts.push_str(if is_comment(part) { " " } else { part });
+            if is_comment(part) {
+                parts.push(' ');
+            } else {
+                parts.push_str(&identifier::normalize(part));
+            }
         }
         let parts = parts.trim_start();
         let end = Tokens::new(parts)
@@ -305,7 +305,7 @@ impl<'a> Iterator for Tokens<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-            r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | (?:u8|u|U|L)? '(?: \\. | [^'\\\n] )* '? | :: | && | \|\| | == | != | >= | <= | << | >> | %:%: | %: | \#\# | [0-9][\p{XID_Continue}'.]* | [_\p{XID_Start}]\p{XID_Continue}* | [\x20\t\r\x0B\x0C]+ | . )"#
+            &r#"(?xs)\A(?: //[^\n]* | /\* .*? (?: \*/ | \z ) | "(?: \\. | [^"\\\n] )* "? | (?:u8|u|U|L)? '(?: \\. | [^'\\\n] )* '? | :: | && | \|\| | == | != | >= | <= | << | >> | %:%: | %: | \#\# | [0-9][\p{XID_Continue}'.]* | (?:[_\p{XID_Start}]|@ucn)(?:\p{XID_Continue}|@ucn)* | [\x20\t\r\x0B\x0C]+ | . )"#.replace("@ucn", identifier::UNIVERSAL)
         ).unwrap()
         });
         let text = self.source.get(self.offset..)?;
