@@ -1,5 +1,6 @@
 mod components;
 mod condition;
+mod factor;
 mod macros;
 mod maxima;
 mod search;
@@ -30,7 +31,8 @@ struct Header {
 struct Component<'a> {
     owners: &'a [usize],
     index: usize,
-    baseline: &'a Model,
+    baseline: &'a [&'a Model],
+    fixed: &'a [Option<bool>],
 }
 
 struct Arm {
@@ -50,35 +52,48 @@ pub fn visit(
     source: &Source<'_>,
     language: &str,
     functions: &[crate::types::FunctionMetrics],
-    measure: &mut impl FnMut(usize, &str) -> Result<(), String>,
-) -> Result<bool, String> {
+    measure: &mut impl FnMut(&str) -> Result<factor::Totals, String>,
+) -> Result<Option<factor::Totals>, String> {
     let code = source.code;
     let Some(headers) = headers(source, language)? else {
-        return Ok(false);
+        return Ok(None);
     };
-    let owners = components::components(code, &headers, functions);
     let mut search = Search {
         code,
         language,
         headers: &headers,
         remaining: 256 * 1024 * 1024,
     };
+    let gates = components::gates(code, &headers, functions);
+    let fixed = vec![None; headers.len()];
     let all = vec![0; headers.len()];
-    let baseline = search.baseline(&all)?;
-    for index in 0..=owners.iter().copied().max().unwrap_or(0) {
-        search.explore(
+    let Solution::Sat(empty) = smtlite::Solver::new().check() else {
+        unreachable!()
+    };
+    let empty = vec![&empty; headers.len()];
+    let (_, baseline) = search
+        .explore(
             Component {
-                owners: &owners,
-                index,
-                baseline: &baseline,
+                owners: &all,
+                index: 0,
+                baseline: &empty,
+                fixed: &fixed,
             },
-            |s| {
-                measure(index, s)?;
-                Ok(false)
-            },
-        )?;
-    }
-    Ok(true)
+            false,
+            |_| Ok(true),
+        )?
+        .ok_or("no feasible preprocessor configuration")?;
+    let models = vec![&baseline; headers.len()];
+    factor::maximize(
+        &mut search,
+        functions,
+        &gates,
+        &fixed,
+        &models,
+        &vec![true; headers.len()],
+        measure,
+    )
+    .map(Some)
 }
 
 struct Search<'a> {
@@ -89,31 +104,15 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    fn baseline(&mut self, owners: &[usize]) -> Result<Model, String> {
-        let solver = smtlite::Solver::new();
-        let Solution::Sat(empty) = solver.check() else {
-            return Err("no baseline preprocessor configuration".into());
-        };
-        self.explore(
-            Component {
-                owners,
-                index: 0,
-                baseline: &empty,
-            },
-            |_| Ok(true),
-        )?
-        .ok_or_else(|| "no feasible preprocessor configuration".into())
-    }
-
     // code-gauge-allow functionCognitiveComplexity -- each feasible solver assignment can stop the search or provide its next unexplored branch
     fn explore(
         &mut self,
         component: Component<'_>,
+        mut first: bool,
         mut visit: impl FnMut(&str) -> Result<bool, String>,
-    ) -> Result<Option<Model>, String> {
+    ) -> Result<Option<(bool, Model)>, String> {
         let mut env = Environment::new(self.language)?;
         let mut paths = search::Paths::default();
-        let mut first = true;
         loop {
             self.remaining=self.remaining.checked_sub(self.code.len().max(65536)).ok_or("preprocessor configuration analysis exceeded its work limit before proving the maximum")?;
             let mut path = Vec::new();
@@ -126,17 +125,16 @@ impl Search<'_> {
                         .into(),
                 ),
                 Solution::Sat(model) => {
-                    let assignment = if first { component.baseline } else { &model };
                     if let Some(source) = project(
                         self.code,
                         self.headers,
                         &mut env,
-                        assignment,
+                        (!first).then_some(&model),
                         &mut path,
                         component,
                     )? {
                         if visit(&source)? {
-                            return Ok(Some(model));
+                            return Ok(Some((first, model)));
                         }
                     }
                 }
@@ -225,7 +223,7 @@ fn project(
     code: &str,
     headers: &[Header],
     env: &mut Environment,
-    model: &Model,
+    model: Option<&Model>,
     path: &mut Vec<Bv>,
     component: Component,
 ) -> Result<Option<String>, String> {
@@ -235,12 +233,12 @@ fn project(
     let mut definitions = BTreeMap::new();
     let mut end = 0;
     let mut evaluated = BTreeMap::new();
-    for (header, &owner) in headers.iter().zip(component.owners) {
+    for (i, (header, &owner)) in headers.iter().zip(component.owners).enumerate() {
         let mut ignored = Vec::new();
         let (model, path) = if component.index == owner {
-            (model, &mut *path)
+            (model.unwrap_or(component.baseline[i]), &mut *path)
         } else {
-            (component.baseline, &mut ignored)
+            (component.baseline[i], &mut ignored)
         };
         append(&mut result, &code[end..header.range.start], active);
         let mut keep = false;
@@ -292,6 +290,9 @@ fn project(
             }
             Directive::Error if active => return Ok(None),
             _ => {}
+        }
+        if component.fixed[i].is_some_and(|expected| expected != active) {
+            return Ok(None);
         }
         append(&mut result, &code[header.range.clone()], keep);
         end = header.range.end;

@@ -7,29 +7,40 @@ pub(super) fn components(
     code: &str,
     headers: &[Header],
     functions: &[FunctionMetrics],
+    fixed: &[Option<bool>],
+    cpp: bool,
 ) -> Vec<usize> {
     let outer = outer_bodies(functions);
     let mut groups = Groups::new(outer.len() + headers.len() + 1);
     let mut owners = Vec::with_capacity(headers.len());
-    let mut enclosing = Vec::new();
+    let mut enclosing: Vec<(usize, usize)> = Vec::new();
     let mut top_start = None;
     for (i, header) in headers.iter().enumerate() {
         let body = outer
             .partition_point(|b| b.start < header.range.start)
             .checked_sub(1)
             .filter(|i| header.range.end <= outer[*i].end);
-        let owner =
-            body.unwrap_or_else(|| enclosing.last().copied().unwrap_or(outer.len() + 1 + i));
-        if enclosing.is_empty() && body.is_none() && matches!(header.directive, Directive::If(_)) {
+        let starts = matches!(header.directive, Directive::If(_));
+        let parent = enclosing.last().copied();
+        let owner = body.unwrap_or_else(|| {
+            if starts {
+                outer.len() + 1 + i
+            } else {
+                parent.map_or(outer.len() + 1 + i, |(_, owner)| owner)
+            }
+        });
+        if enclosing.is_empty() && body.is_none() && starts {
             top_start = Some(header.range.end);
         }
-        if let Some(parent) = enclosing.last() {
-            groups.join(owner, *parent);
+        if let Some((opener, parent)) = parent {
+            if fixed[opener].is_none() || !starts {
+                groups.join(owner, parent);
+            }
         }
         owners.push(owner);
-        groups.link_inputs(owner, &header.directive);
+        groups.link_inputs(owner, &header.directive, cpp);
         match header.directive {
-            Directive::If(_) => enclosing.push(owner),
+            Directive::If(_) => enclosing.push((i, owner)),
             Directive::End => {
                 enclosing.pop();
                 if enclosing.is_empty() {
@@ -117,24 +128,25 @@ impl<'a> Groups<'a> {
         owner: usize,
         bodies: &[Range<usize>],
     ) {
-        if complete_declarations(&code[span]) {
+        if complete_declarations(&code[span.clone()]) {
             return;
         }
-        self.join(owner, bodies.len());
+
+        let first = bodies.partition_point(|body| body.end <= span.start);
         let next = bodies.partition_point(|body| body.start < end);
+        for intersecting in first..next {
+            self.join(owner, intersecting);
+        }
         if next < bodies.len() {
             self.join(owner, next);
         }
-        if let Some(prev) = next.checked_sub(1) {
-            self.join(owner, prev);
-        }
     }
-    fn link_inputs(&mut self, owner: usize, directive: &'a Directive) {
+    fn link_inputs(&mut self, owner: usize, directive: &'a Directive, cpp: bool) {
         match directive {
-            Directive::If(tokens) | Directive::Elif(tokens) => self.link_tokens(owner, tokens),
+            Directive::If(tokens) | Directive::Elif(tokens) => self.link_tokens(owner, tokens, cpp),
             Directive::Define(def) => {
                 self.link(owner, &def.name);
-                self.link_tokens(owner, &def.replacement);
+                self.link_tokens(owner, &def.replacement, cpp);
                 if def.replacement.iter().any(|t| t == "##") {
                     self.pasted.push((owner, &def.name));
                 }
@@ -143,10 +155,11 @@ impl<'a> Groups<'a> {
             _ => {}
         }
     }
-    fn link_tokens(&mut self, owner: usize, tokens: &'a [String]) {
+    fn link_tokens(&mut self, owner: usize, tokens: &'a [String], cpp: bool) {
         for token in tokens {
             if token.starts_with(|c: char| c == '_' || c.is_alphabetic())
                 && !matches!(token.as_str(), "defined" | "true" | "false")
+                && !(cpp && super::condition::cpp_operator(token) != token)
             {
                 self.reads.insert(token);
                 self.link(owner, token);
@@ -193,4 +206,45 @@ impl<'a> Groups<'a> {
             .map(|i| indices.get(&self.root(i)).copied().unwrap_or(0))
             .collect()
     }
+}
+
+// A whole-declaration conditional can be held at one arm while its children vary independently.
+pub(super) fn gates(
+    code: &str,
+    headers: &[Header],
+    functions: &[FunctionMetrics],
+) -> Vec<Vec<usize>> {
+    let bodies = outer_bodies(functions);
+    let mut stack: Vec<(Vec<usize>, usize, bool)> = Vec::new();
+    let mut result = Vec::new();
+    for (i, h) in headers.iter().enumerate() {
+        match h.directive {
+            Directive::If(_) => {
+                let preceding = bodies.partition_point(|b| b.start < h.range.start);
+                let outside = preceding == 0 || bodies[preceding - 1].end <= h.range.start;
+                stack.push((vec![i], h.range.end, outside));
+            }
+            Directive::Elif(_) | Directive::Else | Directive::End => {
+                let (tests, start, eligible) = stack.last_mut().unwrap();
+                *eligible = *eligible && complete_declarations(&code[*start..h.range.start]);
+                *start = h.range.end;
+                if matches!(h.directive, Directive::Elif(_)) {
+                    tests.push(i);
+                }
+                if matches!(h.directive, Directive::End) {
+                    let (tests, _, eligible) = stack.pop().unwrap();
+                    if eligible
+                        && headers[tests[0] + 1..i]
+                            .iter()
+                            .any(|inner| matches!(inner.directive, Directive::If(_)))
+                    {
+                        result.push(tests);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    result.sort_unstable_by_key(|g| g[0]);
+    result
 }

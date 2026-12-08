@@ -434,7 +434,7 @@ fn normalize_cpp_token(token: &str) -> Option<String> {
     (spelling != token).then(|| spelling.to_string())
 }
 
-fn cpp_operator(token: &str) -> &str {
+pub(super) fn cpp_operator(token: &str) -> &str {
     match token {
         "and" => "&&",
         "or" => "||",
