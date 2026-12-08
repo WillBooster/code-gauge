@@ -386,7 +386,7 @@ fn character_values(mut content: &str) -> Option<Vec<u64>> {
 
 fn escape_length(s: &str) -> Option<usize> {
     let first = s.chars().next()?;
-    if matches!(first, 'x' | 'o' | 'u') && s.as_bytes().get(1) == Some(&b'{') {
+    if matches!(first, 'x' | 'o' | 'u' | 'N') && s.as_bytes().get(1) == Some(&b'{') {
         return Some(s.find('}')? + 1);
     }
     Some(match first {
@@ -450,6 +450,9 @@ pub(super) fn cpp_operator(token: &str) -> &str {
 
 fn escape_value(escaped: &str) -> Option<u64> {
     if let Some((prefix, digits)) = escaped.strip_suffix('}').and_then(|s| s.split_once('{')) {
+        if prefix == "N" {
+            return unicode_names2::character(digits).map(u64::from);
+        }
         let radix = if prefix == "o" { 8 } else { 16 };
         return u64::from_str_radix(digits, radix).ok();
     }
