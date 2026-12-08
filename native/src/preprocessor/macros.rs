@@ -70,7 +70,13 @@ pub fn expand(input: &[String], local: &Definitions<'_>) -> Result<Vec<String>, 
     let input = input.iter().cloned().map(Token::new).collect();
     Ok(rescan(input, local, &mut work, 0)?
         .into_iter()
-        .map(|t| t.text)
+        .map(|t| {
+            if local.contains_key(t.text.as_str()) {
+                "0".into()
+            } else {
+                t.text
+            }
+        })
         .collect())
 }
 
@@ -98,22 +104,30 @@ fn rescan(
             continue;
         };
         let Some(def) = def.filter(|_| !token.hidden.contains(&token.text)) else {
-            output.push(Token::new("0".into()));
+            output.push(token);
             continue;
         };
-        let mut hidden = token.hidden;
-        let replacement = if let Some(params) = &def.parameters {
+        let (args, mut hidden) = if def.parameters.is_some() {
             if !input.front().is_some_and(|t| t.text == "(") {
-                output.push(Token::new("0".into()));
+                output.push(token);
                 continue;
             }
             input.pop_front();
             let (args, close) = arguments(&mut input)?;
+            let mut hidden = token.hidden;
             hidden.retain(|s| close.hidden.contains(s));
-            substitute(&def.replacement, params, &args, local, work, depth)?
+            (args, hidden)
         } else {
-            def.replacement.iter().cloned().map(Token::new).collect()
+            (Vec::new(), token.hidden)
         };
+        let replacement = substitute(
+            &def.replacement,
+            def.parameters.as_deref().unwrap_or_default(),
+            &args,
+            local,
+            work,
+            depth,
+        )?;
         hidden.insert(token.text);
         if replacement.len() > *work {
             return Err("preprocessor macro expansion token limit exceeded".into());
