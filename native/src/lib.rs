@@ -3,10 +3,15 @@
 use crate::duplication::DuplicationSettings;
 
 mod complexity;
+mod conditional_counts;
 mod container;
+mod cpp;
+mod csharp;
+mod csharp_arms;
 mod dep_degree;
 mod duplication;
 mod functions;
+mod halstead;
 mod languages;
 mod measure;
 #[cfg(not(target_family = "wasm"))]
@@ -14,6 +19,7 @@ mod napi;
 mod ncss;
 mod near_miss;
 mod near_miss_groups;
+mod preprocessor;
 mod tokenize;
 mod tree_index;
 mod types;

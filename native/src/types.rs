@@ -39,6 +39,14 @@ pub struct LineMetrics {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FunctionMetrics {
+    #[serde(skip)]
+    pub anchor: usize,
+    #[serde(skip)]
+    pub body_range: Option<std::ops::Range<usize>>,
+    #[serde(skip)]
+    pub alternate_anchors: Vec<usize>,
+    #[serde(skip)]
+    pub tokens: Vec<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The class-like declaration the function is a member of.
@@ -157,7 +165,7 @@ pub struct CrossFileTokenRange {
     pub end_line: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HalsteadCounts {
     pub distinct_operators: usize,

@@ -518,6 +518,10 @@ The `duplication` section tunes how clones are detected:
 
 ## Metrics
 
+For C, C++, and C#, function and file complexity use the maximum over preprocessor configurations allowed by the supplied source. Each configuration assigns a consistent value to each external symbol throughout the file and applies local definitions in source order. A file maximum can be lower than the sum of its function maxima when different configurations maximize different functions. Function locations use the original source lines, including declarations present in only one configuration. Physical line counts and duplication still describe the submitted source.
+
+The input is one file without build flags or included header contents. External conditions can therefore vary. When the analysis reaches its work limit before establishing a maximum, it reports a measurement error. To measure a particular build, supply its preprocessed source.
+
 `measureCode` reports, per file:
 
 - Physical LOC, code lines (with their line numbers), comment-only lines, and blank lines
@@ -565,6 +569,8 @@ C, and C++. The language set is fixed by design: every metric is calibrated per 
 supporting arbitrary grammars would mean shipping incomplete metrics for them.
 
 ## Native (Rust) engine
+
+Windows MSVC source builds also require LLVM’s `clang-cl` on PATH to compile the grammar scanners.
 
 Parsing and every metric pass run in a Rust addon (tree-sitter); the thin TypeScript layer handles
 the CLI, cross-file matching, and the Halstead float derivations. Releases include prebuilt addons

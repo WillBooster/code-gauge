@@ -111,6 +111,7 @@ const CSHARP_DECLARATION_LIST_PARENT_TYPES: &[&str] = &[
     "struct_declaration",
     "interface_declaration",
     "record_declaration",
+    "union_declaration",
     "namespace_declaration",
 ];
 
@@ -389,90 +390,146 @@ fn recycle_empty_tokens(used: &mut Vec<Token<'_>>, retained: &mut Vec<Token<'sta
     recycle_vec(&mut empty, retained, MAX_RETAINED_TOKENS);
 }
 
-// code-gauge-allow functionCognitiveComplexity -- one walk emits the tokens, block ranges, and statement runs, which index into one token stream
-// code-gauge-allow functionNcss -- same walk; splitting it would thread the three outputs through every helper
 fn collect_tokens<'a>(
     root: Node<'_>,
     code: &'a Source<'_>,
     tokens: &mut Vec<Token<'a>>,
     structure: &mut SourceStructure,
 ) {
-    /// `statement_list_statements` receives the statements of a Go `statement_list`, which wraps
-    /// the statements of blocks and case clauses and whose statements belong to the run of the
-    /// enclosing container.
-    fn visit<'a>(
-        node: Node<'_>,
-        code: &'a Source<'_>,
-        tokens: &mut Vec<Token<'a>>,
-        structure: &mut SourceStructure,
-        statement_list_statements: &mut Vec<TokenRange>,
-    ) -> TokenRange {
-        let start_token_index = tokens.len();
-        // The span of the node's tokens, which can be narrower than the node: a Python block
-        // starts at its header's colon, and a Rust declaration starts at its doc comment.
-        let mut token_span: Option<SourceSpan> = None;
-        let is_token = is_token(node);
-        let atomic_kind = if is_token {
-            None
-        } else {
-            atomic_literal_kind(node)
-        };
-        if is_token {
-            append_leaf_token(node, code, tokens);
-        } else if let Some(atomic_kind) = atomic_kind {
-            // Interpolation-free strings collapse to their kind tag so copies differing only in
-            // quote style or content still match.
-            tokens.push(make_text_token(
-                atomic_kind,
-                Some(literal_value_text(node, atomic_kind, code)),
-                false,
-                node.start_position().row,
-                node.end_position().row,
-            ));
-        } else if !is_tokenless(node, code) {
-            let mut statement_ranges: Vec<TokenRange> = Vec::new();
-            let is_statement_list = node.kind_name() == "statement_list";
-            let is_container = is_statement_list || is_statement_container(node);
-            for child in all_children(node) {
-                let mut child_statements = Vec::new();
-                let child_range = visit(child, code, tokens, structure, &mut child_statements);
-                token_span = widen_token_span(token_span, &child_range);
-                if is_container && is_run_statement(node, child, code) {
-                    if child.kind_name() == "statement_list" {
-                        statement_ranges.append(&mut child_statements);
-                    } else {
-                        statement_ranges.push(child_range);
-                    }
-                }
-            }
-            if is_statement_list {
-                *statement_list_statements = statement_ranges;
-            } else if is_container && !statement_ranges.is_empty() {
-                record_statement_run(node, statement_ranges, structure);
-            }
-        }
+    collect_node_tokens(root, code, tokens, structure, &mut Vec::new());
+}
 
-        let span = token_span.unwrap_or(SourceSpan {
-            start_index: node.start_byte(),
-            end_index: node.end_byte(),
-            start_line: node.start_position().row + 1,
-            end_line: node.end_position().row + 1,
-        });
-        let range = TokenRange {
-            start_token_index,
-            end_token_index: tokens.len(),
-            start_index: span.start_index,
-            end_index: span.end_index,
-            start_line: span.start_line,
-            end_line: span.end_line,
-        };
-        if is_duplicate_block(node) {
-            structure.block_ranges.push(TokenRange { ..range });
+/// `statement_list_statements` receives the statements of a Go `statement_list`, which wraps
+/// the statements of blocks and case clauses and whose statements belong to the run of the
+/// enclosing container.
+fn collect_node_tokens<'a>(
+    node: Node<'_>,
+    code: &'a Source<'_>,
+    tokens: &mut Vec<Token<'a>>,
+    structure: &mut SourceStructure,
+    statement_list_statements: &mut Vec<TokenRange>,
+) -> TokenRange {
+    let start_token_index = tokens.len();
+    // The span of the node's tokens, which can be narrower than the node: a Python block
+    // starts at its header's colon, and a Rust declaration starts at its doc comment.
+    let mut token_span: Option<SourceSpan> = None;
+    let is_token = is_token(node);
+    let atomic_kind = if is_token {
+        None
+    } else {
+        atomic_literal_kind(node)
+    };
+    if node.kind_name() == "preproc_inactive" {
+        if let Some(plan) = &code.csharp_arms {
+            plan.get_or_init(|| crate::csharp_arms::PhysicalArms::new(code))
+                .visit(code, node, |root, clip| {
+                    collect_arm_tokens(root, &clip, code, tokens, structure);
+                });
         }
-        range
+    } else if is_token {
+        append_leaf_token(node, code, tokens);
+    } else if let Some(atomic_kind) = atomic_kind {
+        // Interpolation-free strings collapse to their kind tag so copies differing only in
+        // quote style or content still match.
+        tokens.push(make_text_token(
+            atomic_kind,
+            Some(literal_value_text(node, atomic_kind, code)),
+            false,
+            node.start_position().row,
+            node.end_position().row,
+        ));
+    } else if !is_tokenless(node, code) {
+        token_span = collect_child_tokens(node, code, tokens, structure, statement_list_statements);
     }
 
-    visit(root, code, tokens, structure, &mut Vec::new());
+    let span = token_span.unwrap_or(SourceSpan {
+        start_index: node.start_byte(),
+        end_index: node.end_byte(),
+        start_line: node.start_position().row + 1,
+        end_line: node.end_position().row + 1,
+    });
+    let range = TokenRange {
+        start_token_index,
+        end_token_index: tokens.len(),
+        start_index: span.start_index,
+        end_index: span.end_index,
+        start_line: span.start_line,
+        end_line: span.end_line,
+    };
+    if is_duplicate_block(node) {
+        structure.block_ranges.push(TokenRange { ..range });
+    }
+    range
+}
+
+fn collect_child_tokens<'a>(
+    node: Node<'_>,
+    code: &'a Source<'_>,
+    tokens: &mut Vec<Token<'a>>,
+    structure: &mut SourceStructure,
+    statement_list_statements: &mut Vec<TokenRange>,
+) -> Option<SourceSpan> {
+    let mut token_span = None;
+    let mut statement_ranges: Vec<TokenRange> = Vec::new();
+    let mut inside_guarded_try = false;
+    let is_statement_list = node.kind_name() == "statement_list";
+    let is_container = is_statement_list || is_statement_container(node);
+    for child in all_children(node) {
+        let mut child_statements = Vec::new();
+        let child_range =
+            collect_node_tokens(child, code, tokens, structure, &mut child_statements);
+        token_span = widen_token_span(token_span, &child_range);
+        if !is_container {
+            continue;
+        }
+        if let Some(opening) = guarded_try_boundary(child) {
+            record_statement_run(
+                std::mem::take(&mut statement_ranges),
+                inside_guarded_try,
+                structure,
+            );
+            inside_guarded_try = opening;
+        } else if child.kind_name() == "statement_list" {
+            statement_ranges.append(&mut child_statements);
+        } else if is_run_statement(child, code) {
+            statement_ranges.push(child_range);
+        }
+    }
+    if is_statement_list {
+        *statement_list_statements = statement_ranges;
+    } else if is_container && !statement_ranges.is_empty() {
+        record_statement_run(statement_ranges, inside_guarded_try, structure);
+    }
+    token_span
+}
+
+fn collect_arm_tokens<'a>(
+    node: Node<'_>,
+    clip: &std::ops::Range<usize>,
+    code: &'a Source<'_>,
+    tokens: &mut Vec<Token<'a>>,
+    structure: &mut SourceStructure,
+) {
+    let mut statements = Vec::new();
+    for child in crate::util::all_children(node) {
+        let start = code.utf8_offset(child.start_byte());
+        let end = code.utf8_offset(child.end_byte());
+        if start >= clip.end || end <= clip.start {
+            continue;
+        }
+        if child.kind_name() == "preproc_inactive" && (start <= clip.start || end >= clip.end) {
+            continue;
+        }
+        if start < clip.start || end > clip.end {
+            collect_arm_tokens(child, clip, code, tokens, structure);
+            continue;
+        }
+        let range = collect_node_tokens(child, code, tokens, structure, &mut Vec::new());
+        if is_statement_container(node) && is_run_statement(child, code) {
+            statements.push(range);
+        }
+    }
+    record_statement_run(statements, false, structure);
 }
 
 /// Whole-subtree duplicate candidates: DUPLICATE_BLOCK_TYPES plus Kotlin's `try_expression`, which
@@ -496,28 +553,22 @@ fn is_statement_container(node: Node<'_>) -> bool {
             CSHARP_DECLARATION_LIST_PARENT_TYPES.contains(&parent.kind_name())
         });
     }
-    STATEMENT_CONTAINER_TYPES.contains(&node.kind_name()) || is_split_try_statement(node)
+    STATEMENT_CONTAINER_TYPES.contains(&node.kind_name())
 }
 
-/// Whether `child` is one of the statements in the run of `container`. A Kotlin lambda's
-/// parameters sit beside its statements, and the conditionals that open and close a split
-/// `try_statement` stay out of its run like the braces and handlers of an ordinary one.
-fn is_run_statement(container: Node<'_>, child: Node<'_>, code: &Source<'_>) -> bool {
-    child.is_named()
-        && !is_tokenless(child, code)
-        && child.kind_name() != "lambda_parameters"
-        && !(container.kind_name() == "try_statement" && is_split_try_seam(child))
+fn is_run_statement(child: Node<'_>, code: &Source<'_>) -> bool {
+    child.is_named() && !is_tokenless(child, code) && child.kind_name() != "lambda_parameters"
 }
 
-/// Records the non-empty statement run of the container `node`. Single-statement runs are
-/// recorded too: window enumeration needs two statements and yields nothing for them, but
-/// cross-file matching catalogues each container's full run.
 fn record_statement_run(
-    node: Node<'_>,
     statements: Vec<TokenRange>,
+    inside_guarded_try: bool,
     structure: &mut SourceStructure,
 ) {
-    if is_split_try_statement(node) {
+    if statements.is_empty() {
+        return;
+    }
+    if inside_guarded_try {
         structure
             .split_try_body_ranges
             .push(spanning_range(&statements));
@@ -525,15 +576,27 @@ fn record_statement_run(
     structure.container_statement_ranges.push(statements);
 }
 
-/// A C++ `try_statement` whose braces sit in two preprocessor conditionals (`#if X` / `try {` /
-/// `#endif` ... `#if X` / `} catch (...) { ... }` / `#endif`) has no block: the guarded statements
-/// are its own children, between the two conditionals. Every other `try_statement` starts with
-/// the `try` keyword.
-fn is_split_try_statement(node: Node<'_>) -> bool {
-    node.kind_name() == "try_statement"
-        && node
-            .child(0)
-            .is_some_and(|first| first.kind_name().starts_with("preproc_"))
+fn guarded_try_boundary(node: Node<'_>) -> Option<bool> {
+    if !node.has_error()
+        || !matches!(node.kind_name(), "preproc_if" | "preproc_ifdef")
+        || crate::tree_index::language_name() != "cpp"
+    {
+        return None;
+    }
+    for child in crate::util::named_children(node) {
+        match child.kind_name() {
+            "try_statement"
+                if child
+                    .child_by_field_name("body")
+                    .is_some_and(|body| body.has_error()) =>
+            {
+                return Some(true)
+            }
+            "catch_clause" => return Some(false),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The range from the first of `statements` through the last; `statements` is not empty.
@@ -545,15 +608,6 @@ fn spanning_range(statements: &[TokenRange]) -> TokenRange {
         end_line: last.end_line,
         ..*first
     }
-}
-
-fn is_split_try_seam(child: Node<'_>) -> bool {
-    child.kind_name().starts_with("preproc_")
-        && (0..child.child_count()).any(|index| {
-            child
-                .child(index)
-                .is_some_and(|part| matches!(part.kind_name(), "try" | "catch_clause"))
-        })
 }
 
 #[derive(Clone, Copy)]
@@ -581,7 +635,11 @@ fn widen_token_span(span: Option<SourceSpan>, child: &TokenRange) -> Option<Sour
 /// Comments and dependency declarations contribute no tokens, so no clone consists of them; the
 /// tokens around them stay adjacent, so a clone may still extend across one.
 fn is_tokenless(node: Node<'_>, code: &Source<'_>) -> bool {
-    COMMENT_TYPES.contains(&node.kind_name()) || is_dependency_declaration(node, code)
+    is_ignored_token(node) || is_dependency_declaration(node, code)
+}
+
+pub(crate) fn is_ignored_token(node: Node<'_>) -> bool {
+    node.kind_name() == "preproc_inactive" || COMMENT_TYPES.contains(&node.kind_name())
 }
 
 /// Every module must spell out its own dependencies, so a clone made of them has no refactoring
@@ -676,7 +734,7 @@ fn atomic_literal_kind(node: Node<'_>) -> Option<&'static str> {
 }
 
 fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<Token<'a>>) {
-    if COMMENT_TYPES.contains(&node.kind_name()) {
+    if is_ignored_token(node) {
         return;
     }
 

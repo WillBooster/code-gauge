@@ -16,7 +16,6 @@ const BODY_REQUIRED_FUNCTION_TYPES: &[&str] = &[
     "function_definition",
     "function_declaration",
     "method_declaration",
-    "conditional_method_declaration",
     "constructor_declaration",
     "destructor_declaration",
     "operator_declaration",
@@ -32,10 +31,12 @@ const BODY_REQUIRED_FUNCTION_TYPES: &[&str] = &[
 ];
 
 pub fn is_implemented_function(node: Node<'_>) -> bool {
-    if !BODY_REQUIRED_FUNCTION_TYPES.contains(&node.kind_name())
-        || node.child_by_field_name("body").is_some()
-    {
+    if !BODY_REQUIRED_FUNCTION_TYPES.contains(&node.kind_name()) {
         return true;
+    }
+    if let Some(body) = node.child_by_field_name("body") {
+        return crate::tree_index::language_name() != "cpp"
+            || matches!(body.kind_name(), "compound_statement" | "try_statement");
     }
 
     if node.kind_name() == "property_declaration" || node.kind_name() == "indexer_declaration" {
@@ -144,7 +145,6 @@ fn is_void_parameter(node: Node<'_>, code: &Source<'_>) -> bool {
 }
 
 fn find_parameters_node(node: Node<'_>) -> Option<Node<'_>> {
-    let node = find_conditional_signature(node).unwrap_or(node);
     if let Some(direct) = node.child_by_field_name("parameters") {
         return Some(direct);
     }
@@ -315,27 +315,7 @@ pub fn find_value_binding<'t>(node: Node<'t>, code: &Source<'_>) -> Option<(Node
     Some((holder, value))
 }
 
-/// A C# method whose header is chosen by `#if` keeps its body outside the directive and its
-/// alternative headers inside; the first one names the method and declares its parameters.
-fn find_conditional_signature(node: Node<'_>) -> Option<Node<'_>> {
-    if node.kind_name() != "conditional_method_declaration" {
-        return None;
-    }
-    let mut pending = named_children(node);
-    pending.reverse();
-    while let Some(current) = pending.pop() {
-        if current.kind_name() == "method_signature" {
-            return Some(current);
-        }
-        if current.kind_name().starts_with("preproc_") {
-            pending.extend(named_children(current).into_iter().rev());
-        }
-    }
-    None
-}
-
 pub fn find_function_name(node: Node<'_>, code: &Source<'_>) -> Option<String> {
-    let node = find_conditional_signature(node).unwrap_or(node);
     // JS truthiness: empty strings from MISSING nodes act like "no name" at every `if (name)`.
     find_wrapped_component_name(node, code)
         .filter(|name| !name.is_empty())
@@ -1320,20 +1300,25 @@ fn declares_deduced_type(declarator: Node<'_>) -> bool {
 
 /// Unwraps a C/C++ declarator chain to the declared name.
 fn unwrap_declarator_name(declarator: Option<Node<'_>>, code: &Source<'_>) -> Option<String> {
+    let node = declarator_name_node(declarator)?;
+    if node.kind_name() == "operator_cast" {
+        let type_text = node
+            .child_by_field_name("type")
+            .map(|n| node_text(n, code))
+            .unwrap_or("");
+        Some(format!("operator {type_text}").trim_end().to_string())
+    } else {
+        Some(node_text(node, code).to_string())
+    }
+}
+
+pub(crate) fn declarator_name_node(declarator: Option<Node<'_>>) -> Option<Node<'_>> {
     let mut current = declarator;
     while let Some(node) = current {
         match node.kind_name() {
             "identifier" | "field_identifier" | "type_identifier" | "destructor_name"
-            | "operator_name" => {
-                return Some(node_text(node, code).to_string());
-            }
-            // A C++ conversion operator (`operator int()`) is its own declarator node.
-            "operator_cast" => {
-                let type_text = node
-                    .child_by_field_name("type")
-                    .map(|type_node| node_text(type_node, code))
-                    .unwrap_or("");
-                return Some(format!("operator {type_text}").trim_end().to_string());
+            | "operator_name" | "operator_cast" => {
+                return Some(node);
             }
             // Template specializations (`id<int>`) and qualified names both carry a `name` field.
             "template_function" | "qualified_identifier" => {

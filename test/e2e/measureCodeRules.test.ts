@@ -1316,13 +1316,14 @@ describe('NCSS: declarations of recent language versions', () => {
     expect(measureCode(code, { language }).ncssCount).toBe(expected);
   });
 
-  it('measures a C# method whose header is chosen by #if under its first header', () => {
+  it('reports each feasible C# method header with its shared body', () => {
     const functions = functionsOf(
       'csharp',
       'class A {\n#if X\n void M(int a)\n#else\n void N(int a, int b)\n#endif\n { if (a > 0) return; }\n}'
     );
     expect(functions.map((fn) => [fn.name, fn.containerName, fn.parameterCount, fn.cyclomaticComplexity])).toEqual([
       ['M', 'A', 1, 2],
+      ['N', 'A', 2, 2],
     ]);
     // A destructor split the same way parses as a bare header and a declaration with the body.
     expect(
@@ -1336,7 +1337,7 @@ describe('NCSS: declarations of recent language versions', () => {
       functionsOf('csharp', 'class A {\n#if X\n int M(int a)\n#else\n int N(int a, int b)\n#endif\n => a;\n}').map(
         (fn) => fn.name
       )
-    ).toEqual(['M']);
+    ).toEqual(['M', 'N']);
   });
 });
 

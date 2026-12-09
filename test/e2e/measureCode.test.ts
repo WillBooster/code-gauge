@@ -108,6 +108,15 @@ const languageCases: LanguageCase[] = [
 ];
 
 describe('measureCode: per-language parsing', () => {
+  it('counts C++ implementations whose bodies are visible in the source', () => {
+    const code = `struct Reader {
+      int read() FORWARD_BODY(value)
+      int value;
+      void reset() REQUIRES(lock) {}
+    };`;
+    expect(measureCode(code, { language: 'cpp' }).functions.map((fn) => fn.name)).toEqual(['reset']);
+  });
+
   for (const testCase of languageCases) {
     it(`measures ${testCase.name} code from the syntax tree`, () => {
       const code = readFixture(testCase.fixture);
@@ -692,6 +701,439 @@ describe('measureCode: grammar-specific token handling', () => {
     // An infix function name (`a and b` vs `a or b`) is an API name, like `a.and(b)`.
     expect(groups(kotlinInfixClone('maskAnd', 'and') + kotlinInfixClone('maskOr', 'or'), 'kotlin')).toBe(0);
     expect(groups(kotlinInfixClone('maskAnd', 'and') + kotlinInfixClone('maskBoth', 'and'), 'kotlin')).toBe(1);
+  });
+
+  it('reports declarations from both C# conditional arms at their physical lines', () => {
+    const code = [
+      '#if FEATURE',
+      'class A { int Run() { return 1; } }',
+      '#else',
+      'class B { int Get() { return 2; } }',
+      '#pragma warning disable CS0168',
+      '#endif',
+    ].join('\n');
+    expect(measureCode(code, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.startLine])).toEqual([
+      ['Run', 2],
+      ['Get', 4],
+    ]);
+  });
+
+  it.each(['c', 'cpp', 'csharp'])('takes the largest feasible function complexity in %s', (language) => {
+    const source = [
+      'int f(int x) {',
+      '#if FEATURE',
+      '  if (x > 1) return 1;',
+      '  if (x > 2) return 2;',
+      '#else',
+      '  if (x > 3) return 3;',
+      '#endif',
+      '#if !FEATURE',
+      '  if (x > 4) return 4;',
+      '  if (x > 5) return 5;',
+      '  if (x > 6) return 6;',
+      '#endif',
+      '  return 0;',
+      '}',
+    ].join('\n');
+    const code = language === 'csharp' ? `class Example {\n${source}\n}` : source;
+    const metrics = measureCode(code, { language });
+    expect(metrics.cyclomaticComplexity).toBe(5);
+    expect(metrics.functions).toMatchObject([{ name: 'f', cyclomaticComplexity: 5 }]);
+  });
+
+  it('measures the file under a consistent configuration when different functions peak in different builds', () => {
+    const code = [
+      '#define ENABLED(value) ((value) == 3)',
+      'int first(int x) {',
+      '#if ENABLED(MODE)',
+      '  if (x) return 1;',
+      '#endif',
+      '#if defined(TRACE)',
+      '  if (x < 0) return 3;',
+      '#endif',
+      '  return 0;',
+      '}',
+      'int second(int x) {',
+      '#if MODE != 3',
+      '  if (x) return 2;',
+      '#endif',
+      '#if !defined(TRACE)',
+      '  if (x < 0) return 4;',
+      '#endif',
+      '  return 0;',
+      '}',
+    ].join('\n');
+    const metrics = measureCode(code, { language: 'c' });
+    expect(metrics.functions.map((fn) => fn.cyclomaticComplexity)).toEqual([3, 3]);
+    expect(metrics.cyclomaticComplexity).toBe(4);
+  });
+
+  it('counts a single C# top-level body when independent guards enable multiple statements', () => {
+    const code = `#if FIRST
+if (a) Print(a);
+#endif
+#if SECOND
+if (b) Print(b);
+#endif`;
+    expect(measureCode(code, { language: 'csharp' }).cyclomaticComplexity).toBe(3);
+  });
+
+  it.each(['c', 'cpp'])('measures alternative signatures with their shared body in %s', (language) => {
+    const source = `#ifndef API_H
+#define API_H
+#ifdef WIDE
+int wide_sum(long n)
+#else
+int narrow_sum(int n)
+#endif
+{
+#ifdef CHECKED
+  if (n) return n;
+#endif
+  return 0;
+}
+#endif`;
+    const metrics = measureCode(source, { language });
+    expect(metrics.functions.map((fn) => [fn.name, fn.cyclomaticComplexity])).toEqual([
+      ['wide_sum', 2],
+      ['narrow_sum', 2],
+    ]);
+    expect(metrics.cyclomaticComplexity).toBe(2);
+  });
+
+  it('includes the C17 configuration where true is an undefined preprocessing name', () => {
+    const code = `int check(int x) {
+#if true
+      if (x) return 1;
+#else
+      if (x < 0) return -1;
+      if (x > 0) return 1;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(code, { language: 'c' }).functions[0]?.cyclomaticComplexity).toBe(3);
+    expect(measureCode(code, { language: 'cpp' }).functions[0]?.cyclomaticComplexity).toBe(2);
+  });
+
+  it.each(['c', 'cpp'])('measures guards that use the line of a macro invocation in %s', (language) => {
+    const code = `#define HERE __LINE__
+int check(int x) {
+#if HERE == 3
+      if (x < 0) return -1;
+#endif
+#line 100 "generated.h"
+#if HERE == 100
+      if (x > 0) return 1;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(code, { language }).functions[0]).toMatchObject({ cyclomaticComplexity: 3, startLine: 2 });
+  });
+
+  it('uses one line number for a pasted integer and the rest of its guard', () => {
+    const code = `#define JOIN_(a, b) a ## b
+#define JOIN(a, b) JOIN_(a, b)
+#line FIRST_LINE
+int check(int x) {
+#if __LINE__ == 100 && JOIN(1, __LINE__) == 2100
+      if (x < 0) return -1;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(code, { language: 'c' }).cyclomaticComplexity).toBe(1);
+    expect(measureCode(code.replace('2100', '1100'), { language: 'c' }).cyclomaticComplexity).toBe(2);
+    const hex = code.replace('__LINE__ == 100 && JOIN(1, __LINE__) == 2100', 'JOIN(0x, __LINE__) == 0x123');
+    expect(measureCode(hex, { language: 'c' }).cyclomaticComplexity).toBe(2);
+    const high = hex.replace('JOIN(0x, __LINE__) == 0x123', '__LINE__ == 100 && JOIN(0x8000000000000, __LINE__) < 0');
+    expect(measureCode(high, { language: 'c' }).cyclomaticComplexity).toBe(1);
+  });
+
+  it.each([
+    ['c', 'wb'],
+    ['cpp', 'z'],
+  ] as const)('preserves the signedness of current integer suffixes in %s guards', (language, suffix) => {
+    const source = `int f(int x) {
+#if -1 < 1${suffix}
+      if (x) return x;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(source, { language }).cyclomaticComplexity).toBe(2);
+    expect(measureCode(source.replace(`1${suffix}`, `1u${suffix}`), { language }).cyclomaticComplexity).toBe(1);
+  });
+
+  it('uses one configuration value for repeated scoped C++ attribute queries', () => {
+    const source = `#define ATTR gnu::always_inline
+int f(int x) {
+#if __has_cpp_attribute(ATTR)
+  if (x > 0) return 1;
+#endif
+#if !__has_cpp_attribute(gnu :: always_inline)
+  if (x < 0) return 2;
+#endif
+  return 0;
+}`;
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+  });
+
+  it('keeps repeated external macro calls with token-fragment arguments consistent', () => {
+    const source = `int f(int x) {
+#if CHECK(VERSION, < 5)
+  if (x > 0) return 1;
+#endif
+#if !CHECK(VERSION, < 5)
+  if (x < 0) return 2;
+#endif
+  return 0;
+}`;
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+  });
+
+  it('uses the same header availability for an expanded stringified path and a literal', () => {
+    const source = `#define QUOTE_(x) #x
+#define QUOTE(x) QUOTE_(x)
+#define HEADER foo.h
+int f(int n) {
+#if __has_include(QUOTE(HEADER))
+  if (n > 0) return 1;
+#endif
+#if !__has_include("foo.h")
+  if (n < 0) return 2;
+#endif
+  return 0;
+}`;
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    const optional = source
+      .replace('#define HEADER foo.h', '#define PATH(opt) opt config.h\n#define EMPTY')
+      .replace('QUOTE(HEADER)', 'QUOTE(platform/PATH(EMPTY))')
+      .replace('"foo.h"', '"platform/config.h"');
+    expect(measureCode(optional, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+  });
+
+  it('finds independent sibling choices for cyclomatic and cognitive complexity', () => {
+    const code = `int f(int x, int y, int z) {
+#if A
+  if (x) { if (y) return 1; }
+#else
+  if (x || y || z) return 2;
+#endif
+#if B
+  while (z) { if (y) break; }
+#else
+  if (y && x && z) return 3;
+#endif
+  return 0;
+}`;
+    expect(measureCode(code, { language: 'cpp' }).functions[0]).toMatchObject({
+      cyclomaticComplexity: 7,
+      cognitiveComplexity: 6,
+    });
+  });
+
+  it('reports each guarded function at its own maximum inside a header guard', () => {
+    const code = `#ifndef COUNTERS_H
+#define COUNTERS_H
+int first(int x) {
+#ifdef TRACE_FIRST
+  if (x) x++;
+#endif
+#ifdef DEBUG
+  if (x > 1) x++;
+#endif
+  return x;
+}
+int second(int x) {
+#ifdef TRACE_SECOND
+  if (x) x++;
+#endif
+#ifndef DEBUG
+  if (x > 1) x++;
+  if (x > 2) x++;
+#endif
+  return x;
+}
+#endif`;
+    const metrics = measureCode(code, { language: 'c' });
+    expect(metrics.functions.map((f) => f.cyclomaticComplexity)).toEqual([3, 4]);
+    expect(metrics.cyclomaticComplexity).toBe(6);
+  });
+
+  it('keeps a C# symbol named defined consistent across methods', () => {
+    const code = `class A {
+      int F(int x) {
+#if defined
+        if (x > 0) return 1;
+#endif
+        return 0;
+      }
+      int G(int x) {
+#if !defined
+        if (x < 0) return 2;
+#endif
+        return 0;
+      }
+    }`;
+    const metrics = measureCode(code, { language: 'csharp' });
+    expect(metrics.functions.map((f) => f.cyclomaticComplexity)).toEqual([2, 2]);
+    expect(metrics.cyclomaticComplexity).toBe(3);
+  });
+
+  it('rescans a macro name built from a configurable line number', () => {
+    const code = `#define SWITCH_100(x) (x)
+#define JOIN_(a, b) a ## b
+#define JOIN(a, b) JOIN_(a, b)
+#line FIRST_LINE
+int check(int x) {
+#if __LINE__ == 100 && JOIN(SWITCH_, __LINE__)(1)
+      if (x) return 1;
+#endif
+      return 0;
+    }`;
+    expect(measureCode(code, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    expect(
+      measureCode(code.replace('SWITCH_100(x) (x)', 'SWITCH_100(x) 0'), { language: 'cpp' }).cyclomaticComplexity
+    ).toBe(1);
+  });
+
+  it('keeps macro-expanded conditions consistent inside a guarded C++ header', () => {
+    const source = String.raw`#ifndef EXAMPLE_H
+#define EXAMPLE_H
+#define CODE(...) (0 __VA_OPT__(+ (__VA_ARGS__)))
+int first(int x) {
+#if MODE == CODE(U'\N{LATIN CAPITAL LETTER A}')
+  if (x) return 1;
+#endif
+  return 0;
+}
+int second(int x) {
+#if MODE != 65 && CODE() == 0
+  if (x) return 2;
+#endif
+  return 0;
+}
+#endif`;
+    const metrics = measureCode(source, { language: 'cpp' });
+    expect(metrics.functions.map((fn) => fn.cyclomaticComplexity)).toEqual([2, 2]);
+    expect(metrics.cyclomaticComplexity).toBe(3);
+  });
+
+  it('includes decisions after mutually exclusive C++ closing braces', () => {
+    const guarded = [
+      'int f(int x) {',
+      '  if (x) {',
+      '    x++;',
+      '#ifdef FEATURE',
+      '  } else { x--; }',
+      '#else',
+      '  } else { x *= 2; }',
+      '#endif',
+      '  while (x > 0) --x;',
+      '  return x;',
+      '}',
+    ].join('\n');
+    expect(measureCode(guarded, { language: 'cpp' }).functions).toMatchObject([
+      { name: 'f', cyclomaticComplexity: 3, endLine: 11 },
+    ]);
+  });
+
+  it('attributes conditional C# statements and tokens to each feasible method', () => {
+    const source = `class Example {
+#if FAST
+int Fast(int x) {
+#else
+int Slow(int x) {
+#endif
+#if FAST
+x += 1;
+#else
+x *= 2;
+x -= 3;
+#endif
+#if CHECK
+if (x > 0) return x;
+return 0;
+}
+#else
+return x;
+}
+#endif
+}`;
+    const endings = 'if (x > 0) return x; return 0; return x;';
+    const control = `class Example {
+      int Fast(int x) { x += 1; ${endings} }
+      int Slow(int x) { x *= 2; x -= 3; ${endings} }
+    }`;
+    const [actual, expected] = [source, control].map((code) =>
+      measureCode(code, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.ncss, fn.halstead])
+    );
+    expect(actual).toEqual(expected);
+  });
+
+  it('measures C# code containing directive-like text in an interpolated template', () => {
+    const source = `class Example {
+      string Template(int value) => @$"Value {value.ToString("G")}
+#if example template
+#endif
+";
+      int Size(int n) {
+#if CHECK
+        if (n < 0) return 0;
+#endif
+        return n;
+      }
+    }`;
+    expect(
+      measureCode(source, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.cyclomaticComplexity])
+    ).toEqual([
+      ['Template', 1],
+      ['Size', 2],
+    ]);
+  });
+
+  it('retains statements from compatible C# conditional arms inside a method', () => {
+    const body = 'class A { void Run() {\n#if FEATURE\nOne();\n#else\nTwo();\n#endif\n} }';
+    expect(measureCode(body, { language: 'csharp' }).functions[0]?.ncss).toBe(3);
+  });
+
+  it('retains the return after a conditionally compiled C++ catch clause', () => {
+    const code = [
+      'int f() {',
+      '#ifdef CHECK',
+      'try {',
+      '#endif',
+      '  run();',
+      '#ifdef CHECK',
+      '} catch (...) { fail(); }',
+      '#endif',
+      '  return 1;',
+      '}',
+    ].join('\n');
+    expect(measureCode(code, { language: 'cpp' }).functions).toMatchObject([
+      { name: 'f', cyclomaticComplexity: 2, endLine: 10 },
+    ]);
+  });
+
+  it('counts a guarded C operand inside parentheses as part of the enclosing boolean run', () => {
+    const code = [
+      'int f(int a, int b, int c) {',
+      '  if ((a',
+      '#ifdef FEATURE',
+      '    && b',
+      '#endif',
+      '  ) && c) return 1;',
+      '  return 0;',
+      '}',
+    ].join('\n');
+    expect(measureCode(code, { language: 'c' }).functions).toMatchObject([
+      { name: 'f', cyclomaticComplexity: 4, cognitiveComplexity: 2 },
+    ]);
+  });
+
+  it('reports the logical name and physical range of a spliced C identifier', () => {
+    const code = ['int mea\\', 'sure(void) { return 0; }'].join('\n');
+    expect(measureCode(code, { language: 'c' }).functions).toMatchObject([
+      { name: 'measure', startLine: 1, endLine: 2 },
+    ]);
   });
 
   it('counts C# keyword operators (nameof, default) and Kotlin suffixed literals as Halstead tokens', () => {

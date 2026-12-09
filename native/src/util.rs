@@ -58,6 +58,19 @@ impl SplicedCText {
             splice.joined_offset + physical.saturating_sub(splice.end)
         })
     }
+
+    fn physical_offset(&self, logical: usize) -> usize {
+        self.token_offset(logical, false)
+    }
+
+    fn token_offset(&self, logical: usize, before_splices: bool) -> usize {
+        let count = self.offsets.partition_point(|splice| {
+            splice.joined_offset < logical || !before_splices && splice.joined_offset == logical
+        });
+        self.offsets[..count].last().map_or(logical, |splice| {
+            splice.end + (logical - splice.joined_offset)
+        })
+    }
 }
 
 /// The measured source. Trees are parsed from UTF-16 (matching node-tree-sitter, which parses
@@ -65,6 +78,9 @@ impl SplicedCText {
 /// node "byte" offsets and columns are UTF-16 code units x 2; this maps them back to UTF-8 slices
 /// of the original string without allocating per node.
 pub struct Source<'a> {
+    csharp_headers: std::cell::OnceCell<Vec<(std::ops::Range<usize>, String, String)>>,
+    pub csharp_arms: Option<std::cell::OnceCell<crate::csharp_arms::PhysicalArms>>,
+    pub header_comments: Vec<std::ops::Range<usize>>,
     pub code: &'a str,
     spliced: Option<SplicedCText>,
     /// UTF-16 unit -> UTF-8 byte offset. None for pure-ASCII sources, where the two coincide, so
@@ -73,14 +89,174 @@ pub struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    pub fn new(code: &'a str, language: &str, root: Node<'_>) -> Self {
-        let mut source = Self {
+    pub fn plain(code: &'a str) -> Self {
+        Self {
             code,
+            csharp_headers: Default::default(),
+            csharp_arms: None,
+            header_comments: Vec::new(),
             utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
             spliced: None,
-        };
+        }
+    }
+
+    pub fn new(code: &'a str, language: &str, root: Node<'_>) -> Self {
+        let mut source = Self::plain(code);
         source.spliced = SplicedCText::new(&source, language, root);
         source
+    }
+
+    pub fn directives(&self, csharp: bool) -> Vec<(std::ops::Range<usize>, String, String)> {
+        if csharp {
+            return self.csharp_headers().to_vec();
+        }
+        let text = self.spliced.as_ref().map_or(self.code, |s| &s.joined);
+        let mut headers = crate::cpp::Tokens::directives(text);
+        if let Some(s) = &self.spliced {
+            for (range, _, _) in &mut headers {
+                *range = s.physical_offset(range.start)..s.physical_offset(range.end);
+            }
+        }
+        headers
+    }
+
+    fn csharp_headers(&self) -> &[(std::ops::Range<usize>, String, String)] {
+        self.csharp_headers
+            .get_or_init(|| crate::csharp::directives(self.code))
+    }
+
+    pub fn directive_token_lines(
+        &self,
+        span: &std::ops::Range<usize>,
+        starts: &[usize],
+        skip: usize,
+    ) -> Vec<usize> {
+        if !self.code[span.clone()]
+            .trim_end_matches(['\r', '\n'])
+            .contains('\n')
+        {
+            return Vec::new();
+        }
+        let (text, at, end) = self
+            .spliced
+            .as_ref()
+            .map_or((self.code, span.start, span.end), |s| {
+                (s.joined.as_str(), s.offset(span.start), s.offset(span.end))
+            });
+        crate::cpp::Tokens::new(&text[at..end])
+            .filter(|(_, t)| !t.trim().is_empty() && !t.starts_with("//") && !t.starts_with("/*"))
+            .skip(skip)
+            .map(|(offset, token)| {
+                // A closing delimiter can start with a spliced newline. Its first physical byte
+                // locates a function-like macro's replacement list in Clang.
+                let real = self
+                    .spliced
+                    .as_ref()
+                    .map_or(at + offset, |s| s.token_offset(at + offset, token == ")"));
+                starts.partition_point(|p| *p <= real)
+            })
+            .collect()
+    }
+
+    pub fn visit_inactive_syntax(
+        &self,
+        inactive: Node<'_>,
+        mut visit: impl FnMut(Node<'_>, &std::ops::Range<usize>) -> bool,
+    ) {
+        if let Some(plan) = &self.csharp_arms {
+            plan.get_or_init(|| crate::csharp_arms::PhysicalArms::new(self))
+                .visit_syntax(self, inactive, &mut visit);
+        }
+    }
+
+    pub fn declaration_layout(&self, csharp: bool) -> String {
+        let mut bytes = self.code.as_bytes().to_vec();
+        let mut mask = |range: std::ops::Range<usize>| {
+            for b in &mut bytes[range] {
+                if !matches!(*b, b'\n' | b'\r') {
+                    *b = b' ';
+                }
+            }
+        };
+        for (range, _, _) in self.directives(csharp) {
+            mask(range);
+        }
+        String::from_utf8(bytes).unwrap()
+    }
+
+    pub fn csharp_groups(&self, root: Node<'_>) -> Vec<Vec<std::ops::Range<usize>>> {
+        let mut open = Vec::new();
+        let mut groups = Vec::new();
+        for (word, span, parent) in self.csharp_directives(root) {
+            if word == "if" {
+                open.push((parent, vec![span]));
+            } else if let Some((_, group)) = open.last_mut() {
+                group.push(span);
+                if word == "endif" {
+                    let (first, group) = open.pop().unwrap();
+                    if group.len() >= 2
+                        && compatible_csharp_context(first, parent, self, group.last().unwrap().end)
+                    {
+                        groups.push(group);
+                    }
+                }
+            }
+        }
+        groups.sort_unstable_by_key(|group| group[0].start);
+        groups
+    }
+
+    fn csharp_directives<'t>(
+        &self,
+        root: Node<'t>,
+    ) -> Vec<(&str, std::ops::Range<usize>, Node<'t>)> {
+        let mut directives = Vec::new();
+        crate::tree_index::visit_named_nodes(root, |node| {
+            if !matches!(
+                node.kind_name(),
+                "preproc_if" | "preproc_endif" | "preproc_inactive"
+            ) {
+                return;
+            }
+            let start = self.utf8_offset(node.start_byte());
+            let end = self.utf8_offset(node.end_byte());
+            let headers = self.csharp_headers();
+            let first = headers.partition_point(|(span, _, _)| span.start < start);
+            for (span, word, _) in headers[first..]
+                .iter()
+                .take_while(|(span, _, _)| span.start < end)
+            {
+                if matches!(word.as_str(), "if" | "elif" | "else" | "endif") {
+                    directives.push((
+                        word.as_str(),
+                        span.clone(),
+                        node.parent_node().unwrap_or(root),
+                    ));
+                }
+            }
+        });
+        directives
+    }
+
+    pub fn parsing_ranges(&mut self, language: &str, root: Node<'_>) -> Vec<tree_sitter::Range> {
+        let mut gaps = Vec::new();
+        if let Some(text) = &self.spliced {
+            gaps.extend(text.offsets.iter().map(|s| s.start..s.end));
+        }
+        if language == "cpp" && root.has_error() {
+            let text = self.spliced.as_ref().map_or(self.code, |text| &text.joined);
+            let adjustments = crate::cpp::adjustments(text);
+            let physical = |range: std::ops::Range<usize>| match &self.spliced {
+                Some(text) => text.physical_offset(range.start)..text.physical_offset(range.end),
+                None => range,
+            };
+            gaps.extend(adjustments.gaps.into_iter().map(physical));
+            self.header_comments = adjustments.comments.into_iter().map(physical).collect();
+        }
+        if gaps.is_empty() {
+            return Vec::new();
+        }
+        included_ranges(self.code, gaps)
     }
 
     fn raw_string_ranges(&self, root: Node<'_>) -> Vec<std::ops::Range<usize>> {
@@ -108,12 +284,39 @@ impl<'a> Source<'a> {
         ranges
     }
 
-    fn utf8_offset(&self, node_byte: usize) -> usize {
+    pub fn utf8_offset(&self, node_byte: usize) -> usize {
         match &self.utf8_offset_by_unit {
             None => node_byte / 2,
             Some(map) => map[node_byte / 2] as usize,
         }
     }
+}
+
+fn compatible_csharp_context(
+    first: Node<'_>,
+    last: Node<'_>,
+    source: &Source<'_>,
+    group_end: usize,
+) -> bool {
+    // A conditional value cannot supply two expressions. A directive inside a method
+    // signature whose body follows it also cannot separate complete sibling declarations.
+    first.kind_name() != "arrow_expression_clause"
+        && !(last.kind_name() == "method_declaration"
+            && first != last
+            && last
+                .child_by_field_name("body")
+                .is_some_and(|body| source.utf8_offset(body.start_byte()) >= group_end)
+            && first.kind_name() == "declaration_list")
+}
+
+pub fn csharp_conditional(line: &str) -> Option<&str> {
+    let tail = line
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .strip_prefix('#')?
+        .trim_start();
+    let (_, name) = crate::cpp::Tokens::new(tail).next()?;
+    matches!(name, "if" | "elif" | "else" | "endif").then_some(name)
 }
 
 fn utf8_offsets(code: &str) -> Vec<u32> {
@@ -123,6 +326,51 @@ fn utf8_offsets(code: &str) -> Vec<u32> {
     }
     offsets.push(code.len() as u32);
     offsets
+}
+
+pub fn included_ranges(
+    code: &str,
+    mut gaps: Vec<std::ops::Range<usize>>,
+) -> Vec<tree_sitter::Range> {
+    gaps.sort_unstable_by_key(|gap| gap.start);
+    let mut ranges = Vec::new();
+    let mut end = 0;
+    let mut offset = 0;
+    let mut point = tree_sitter::Point::new(0, 0);
+    for gap in gaps
+        .into_iter()
+        .chain(std::iter::once(code.len()..code.len()))
+    {
+        let start_byte = offset;
+        let start_point = point;
+        if gap.start > end {
+            advance_position(&code[end..gap.start], &mut offset, &mut point);
+            ranges.push(tree_sitter::Range {
+                start_byte,
+                start_point,
+                end_byte: offset,
+                end_point: point,
+            });
+            end = gap.start;
+        }
+        if gap.end > end {
+            advance_position(&code[end..gap.end], &mut offset, &mut point);
+            end = gap.end;
+        }
+    }
+    ranges
+}
+
+fn advance_position(text: &str, offset: &mut usize, point: &mut tree_sitter::Point) {
+    for unit in text.encode_utf16() {
+        *offset += 2;
+        if unit == 10 {
+            point.row += 1;
+            point.column = 0;
+        } else {
+            point.column += 2;
+        }
+    }
 }
 
 pub fn node_text<'a>(node: Node<'_>, code: &'a Source<'_>) -> &'a str {
@@ -257,22 +505,8 @@ pub fn to_int32(value: i64) -> i32 {
     value as i32
 }
 
-/// A flat `else if` that stands for the `if` it continues instead of nesting one: Rust's
-/// `else_clause` holding a condition (a final `else` holds only its block), and C++'s
-/// `else_continuation` (a preprocessor conditional that closes an if block with `} else if ... {`,
-/// leaving the branch body to its following siblings) holding an `if` token. The C++ check is on
-/// the token because `else if consteval` has no `condition` field.
-// Inlined into the recursive visit, its child scans enlarge every frame enough to cut the depth the
-// Workers runtime's stack can measure by ~10%.
-#[inline(never)]
 pub fn is_else_if_clause(node: Node<'_>) -> bool {
-    match node.kind_name() {
-        "else_clause" => node.child_by_field_name("condition").is_some(),
-        "else_continuation" => all_children(node)
-            .iter()
-            .any(|child| !child.is_named() && child.kind_name() == "if"),
-        _ => false,
-    }
+    node.kind_name() == "else_clause" && node.child_by_field_name("condition").is_some()
 }
 
 /// Kotlin's `try { } catch { }` shares its node kind with Rust's `?` operator; only the Kotlin form

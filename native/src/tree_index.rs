@@ -180,10 +180,15 @@ pub fn visit_named_nodes<'t>(root: Node<'t>, mut visit: impl FnMut(Node<'t>)) {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         visit(node);
-        with_indexed_children(node, |children| {
+        if with_indexed_children(node, |children| {
             pending.extend(children.iter().rev().copied().filter(Node::is_named));
         })
-        .expect("every visited node belongs to the indexed tree");
+        .is_none()
+        {
+            let start = pending.len();
+            pending.extend(node.named_children(&mut node.walk()));
+            pending[start..].reverse();
+        }
     }
 }
 

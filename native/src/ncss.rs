@@ -39,7 +39,6 @@ const INTERFACE_MEMBER_NODE_TYPES: &[&str] = &[
 
 /// Member signatures counted by their place in a TypeScript class body: method signatures without a
 /// body (overloads, ambient classes) and index signatures (`static [key: string]: number;`).
-/// Abstract method signatures count through the language's NCSS node types instead.
 const CLASS_MEMBER_SIGNATURE_NODE_TYPES: &[&str] = &["method_signature", "index_signature"];
 
 /// An if-branch wrapped in one of these already counts through ncss_node_types; a bare
@@ -67,6 +66,26 @@ pub fn ncss_contribution(
     countable: &KindSet,
     containers: &KindSet,
     bare_body_parents: &KindSet,
+) -> u64 {
+    let mut clauses = 0;
+    let own = visit_ncss(
+        node,
+        parent,
+        countable,
+        containers,
+        bare_body_parents,
+        |_| clauses += 1,
+    );
+    own + clauses
+}
+
+pub(crate) fn visit_ncss<'t>(
+    node: Node<'t>,
+    parent: Option<Node<'t>>,
+    countable: &KindSet,
+    containers: &KindSet,
+    bare_body_parents: &KindSet,
+    bare_clause: impl FnMut(Node<'t>),
 ) -> u64 {
     if !node.is_named()
         || COMMENT_NODE_TYPES.contains(&node.kind_name())
@@ -104,14 +123,19 @@ pub fn ncss_contribution(
         contribution += 1;
     }
 
-    // A bare else branch (Java/Go/Kotlin `alternative:` without an else-clause wrapper) counts 1
-    // like the `else` keyword does in PMD; an `else if` chain charges the nested if separately on
-    // top.
-    if IF_NODE_TYPES.contains(&node.kind_name()) {
-        contribution += count_bare_alternatives(node);
-    }
-
+    visit_bare_alternatives(node, bare_clause);
     contribution
+}
+
+fn visit_bare_alternatives<'t>(node: Node<'t>, mut bare_clause: impl FnMut(Node<'t>)) {
+    if IF_NODE_TYPES.contains(&node.kind_name()) {
+        for alternative in find_children_by_field_name(node, "alternative") {
+            if !alternative.is_extra() && !ELSE_CLAUSE_NODE_TYPES.contains(&alternative.kind_name())
+            {
+                bare_clause(alternative);
+            }
+        }
+    }
 }
 
 fn counts_through_node_type(node: Node<'_>, countable: &KindSet) -> bool {
@@ -275,13 +299,4 @@ fn is_field_of_parent(node: Node<'_>, parent: Option<Node<'_>>, field_name: &str
     find_children_by_field_name(parent, field_name)
         .iter()
         .any(|child| child.id() == node.id())
-}
-
-fn count_bare_alternatives(node: Node<'_>) -> u64 {
-    // Extras (comments) inherit the preceding sibling's field in find_children_by_field_name, so a
-    // comment between an `elif_clause` and `else_clause` must not be miscounted as a bare branch.
-    find_children_by_field_name(node, "alternative")
-        .iter()
-        .filter(|child| !child.is_extra() && !ELSE_CLAUSE_NODE_TYPES.contains(&child.kind_name()))
-        .count() as u64
 }
