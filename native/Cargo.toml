@@ -19,7 +19,7 @@ rustc-hash = "2"
 tree-sitter = { package = "willbooster-tree-sitter", version = "=33.3.1" }
 tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=61.0.1" }
 tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=39.0.1" }
-tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=51.0.3" }
+tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=52.0.0" }
 tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=19.0.2" }
 tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=38.1.1" }
 tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=32.1.1" }
