@@ -26,12 +26,13 @@ const manifest = z
   .parse(JSON.parse(readFileSync(path.join(OssDir, ManifestName), 'utf8')));
 
 test('the manifest lists every file kept with the OSS fixtures', () => {
-  // Git decides what a commit would hold: tracked files and new ones it does not ignore.
-  const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+  // Git decides what a commit would hold: tracked files and new ones it does not ignore. With -z it prints each
+  // name as it is; otherwise it quotes names that hold non-ASCII characters.
+  const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
     cwd: OssDir,
     encoding: 'utf8',
   })
-    .split('\n')
+    .split('\0')
     .filter((name) => name !== '' && name !== ManifestName && name !== 'README.md');
   const listed = manifest.flatMap((entry) => [entry.file, ...entry.licenseFiles]);
   expect([...new Set(listed)].toSorted()).toEqual(files.toSorted());
