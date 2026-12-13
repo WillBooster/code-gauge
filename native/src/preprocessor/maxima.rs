@@ -18,14 +18,12 @@ pub(crate) fn apply(
     let mut bodies = bodies::Bodies::default();
     let mut nesting = 0;
     let mut functions = std::collections::BTreeMap::new();
-    let groups = Groups::new(code, language);
     let maximum = super::visit(code, language, &mut |source, include_scores| {
         let configured = measure(source, &originals)?;
         nesting = nesting.max(configured.nesting_depth);
         let mut scores = Vec::new();
-        let conditions = groups.lines(&source.conditions);
         for mut function in configured.functions {
-            function.maximizing_configurations = witness(&conditions, &function);
+            function.maximizing_configurations = witness(&source.condition_lines, &function);
             if include_scores {
                 scores.push((
                     (function.anchor, function.name.clone()),
@@ -86,51 +84,6 @@ fn witness(
         cognitive_complexity: witness.clone(),
         cyclomatic_complexity: witness.clone(),
         nesting_depth: witness,
-    }
-}
-
-struct Groups {
-    line_starts: Vec<usize>,
-    /// The directive start offset of each `#if`/`#elif` mapped to the end of its `#endif`.
-    ends: rustc_hash::FxHashMap<usize, usize>,
-}
-
-impl Groups {
-    fn new(code: &crate::util::Source<'_>, language: &str) -> Self {
-        let mut ends = rustc_hash::FxHashMap::default();
-        let mut open = Vec::<Vec<usize>>::new();
-        for (range, name, _) in code.directives(language == "csharp") {
-            match name.as_str() {
-                "if" | "ifdef" | "ifndef" => open.push(vec![range.start]),
-                "elif" | "elifdef" | "elifndef" => {
-                    if let Some(group) = open.last_mut() {
-                        group.push(range.start);
-                    }
-                }
-                "endif" => {
-                    for start in open.pop().unwrap_or_default() {
-                        ends.insert(start, range.end);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let line_starts = std::iter::once(0)
-            .chain(code.code.match_indices('\n').map(|(i, _)| i + 1))
-            .collect();
-        Self { line_starts, ends }
-    }
-
-    /// Each condition's line, the line ending its group, and its value.
-    fn lines(&self, conditions: &[(usize, bool)]) -> Vec<(usize, usize, bool)> {
-        let line_of = |offset: usize| self.line_starts.partition_point(|&start| start <= offset);
-        conditions
-            .iter()
-            .map(|&(at, satisfied)| {
-                let end = self.ends.get(&at).map_or(at, |&end| end - 1);
-                (line_of(at), line_of(end), satisfied)
-            })
-            .collect()
     }
 }
 

@@ -78,6 +78,7 @@ pub fn visit(
         language,
         headers: &headers,
         live: dependencies::required(&headers, &structure, |i| structure.relevant[i]),
+        group_end_lines: group_end_lines(&headers),
         held: Default::default(),
         remaining: 256 * 1024 * 1024,
         used_regions: false,
@@ -106,6 +107,8 @@ pub fn visit(
 pub(crate) struct Projection {
     pub text: String,
     pub conditions: Vec<(usize, bool)>,
+    /// Each entry of `conditions` as its directive's line, its `#endif` line, and its value.
+    pub condition_lines: Vec<(usize, usize, bool)>,
 }
 
 const WORK_LIMIT: &str =
@@ -116,6 +119,7 @@ struct Search<'a> {
     language: &'a str,
     headers: &'a [Header],
     live: Vec<bool>,
+    group_end_lines: Vec<usize>,
     remaining: usize,
     used_regions: bool,
     held: BTreeMap<String, bool>,
@@ -342,6 +346,7 @@ fn project(
     let code = search.code;
     let mut mapping = location::Mapping::default();
     let mut conditions = Vec::new();
+    let mut condition_lines = Vec::new();
     let mut result = String::with_capacity(code.len());
     let mut state = Active {
         active: true,
@@ -381,6 +386,7 @@ fn project(
             }
             if let Some(&Some(value)) = pinned.get(i) {
                 conditions.push((header.range.start, value));
+                condition_lines.push((header.line, search.group_end_lines[i], value));
                 return Ok(Some(value));
             }
             let site = location::Site {
@@ -399,6 +405,7 @@ fn project(
             let selected = value.borrow_mut()(text)?;
             if let Some(value) = selected {
                 conditions.push((header.range.start, value));
+                condition_lines.push((header.line, search.group_end_lines[i], value));
             }
             Ok(selected)
         };
@@ -420,7 +427,27 @@ fn project(
     Ok(Some(Projection {
         text: result,
         conditions,
+        condition_lines,
     }))
+}
+
+/// The line of the `#endif` closing the group of each `#if`/`#elif` header, by header index.
+fn group_end_lines(headers: &[Header]) -> Vec<usize> {
+    let mut ends = vec![0; headers.len()];
+    let mut open = Vec::<Vec<usize>>::new();
+    for (i, header) in headers.iter().enumerate() {
+        match header.directive {
+            Directive::If(_) => open.push(vec![i]),
+            Directive::Elif(_) => open.last_mut().unwrap().push(i),
+            Directive::End => {
+                for j in open.pop().unwrap() {
+                    ends[j] = header.line;
+                }
+            }
+            _ => {}
+        }
+    }
+    ends
 }
 
 struct Active<'a> {
