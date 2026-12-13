@@ -1,8 +1,8 @@
 # Real-world OSS fixture corpus
 
 Verbatim single files from open-source projects, each pinned to a commit, used by the E2E tests to
-measure every supported metric on real-world code, to compare the TypeScript and native Rust
-backends on it, and to reproduce the defects that fixes were made for. Each file keeps its original
+measure every supported metric on real-world code, to compare the WebAssembly build with the
+native addon on it, and to reproduce the defects that fixes were made for. Each file keeps its original
 license header.
 
 `manifest.json` records the repository, commit, path, and license of each file, and
@@ -14,7 +14,7 @@ package (`files` in `package.json` covers `dist/` only).
 ## Licenses
 
 The `LICENSES/` directory carries the verbatim upstream license text for every vendored file,
-downloaded from the same tag (`<project>-<tag>.txt`), so each copy is accompanied by its copyright
+downloaded from the same commit (`<project>-<tag>.txt`), so each copy is accompanied by its copyright
 and permission notice as those licenses require. Files whose header already embeds the full
 license text (redis' `intset.c`) additionally have the project license alongside for completeness.
 `requests-2.31.0-NOTICE.txt` is requests' Apache-2.0 NOTICE, and
