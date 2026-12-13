@@ -1,6 +1,6 @@
 mod bodies;
 use crate::measure::{Configuration, PhysicalFunctions};
-use crate::types::FunctionMetrics;
+use crate::types::{DirectiveCondition, FunctionMetrics, MaximizingConfigurations};
 type FunctionKey = (usize, Option<String>);
 pub(crate) fn apply(
     physical_functions: &mut Vec<FunctionMetrics>,
@@ -22,7 +22,8 @@ pub(crate) fn apply(
         let configured = measure(source, &originals)?;
         nesting = nesting.max(configured.nesting_depth);
         let mut scores = Vec::new();
-        for function in configured.functions {
+        for mut function in configured.functions {
+            function.maximizing_configurations = witness(&source.condition_lines, &function);
             if include_scores {
                 scores.push((
                     (function.anchor, function.name.clone()),
@@ -69,19 +70,58 @@ fn record(
     }
 }
 
-fn update(best: &mut FunctionMetrics, function: FunctionMetrics) {
-    let nesting = best.nesting_depth.max(function.nesting_depth);
+/// The conditions of the projection whose `#if`...`#endif` group overlaps the function.
+fn witness(
+    conditions: &[(usize, usize, bool)],
+    function: &FunctionMetrics,
+) -> MaximizingConfigurations {
+    let witness: Vec<_> = conditions
+        .iter()
+        .filter(|&&(line, end, _)| line <= function.end_line && end >= function.start_line)
+        .map(|&(line, _, satisfied)| DirectiveCondition { line, satisfied })
+        .collect();
+    MaximizingConfigurations {
+        cognitive_complexity: witness.clone(),
+        cyclomatic_complexity: witness.clone(),
+        nesting_depth: witness,
+    }
+}
+
+fn update(best: &mut FunctionMetrics, mut function: FunctionMetrics) {
     let start =
         (best.start_line, best.start_column).min((function.start_line, function.start_column));
-    let cyclomatic = best
-        .cyclomatic_complexity
-        .max(function.cyclomatic_complexity);
+    let mut nesting = (
+        best.nesting_depth,
+        std::mem::take(&mut best.maximizing_configurations.nesting_depth),
+    );
+    if function.nesting_depth > nesting.0 {
+        nesting = (
+            function.nesting_depth,
+            std::mem::take(&mut function.maximizing_configurations.nesting_depth),
+        );
+    }
+    let mut cyclomatic = (
+        best.cyclomatic_complexity,
+        std::mem::take(&mut best.maximizing_configurations.cyclomatic_complexity),
+    );
+    if function.cyclomatic_complexity > cyclomatic.0 {
+        cyclomatic = (
+            function.cyclomatic_complexity,
+            std::mem::take(&mut function.maximizing_configurations.cyclomatic_complexity),
+        );
+    }
     if function.cognitive_complexity > best.cognitive_complexity {
         *best = function;
     }
     (best.start_line, best.start_column) = start;
-    best.nesting_depth = nesting;
-    best.cyclomatic_complexity = cyclomatic;
+    (
+        best.nesting_depth,
+        best.maximizing_configurations.nesting_depth,
+    ) = nesting;
+    (
+        best.cyclomatic_complexity,
+        best.maximizing_configurations.cyclomatic_complexity,
+    ) = cyclomatic;
 }
 
 fn merge_functions(
@@ -99,6 +139,7 @@ fn merge_functions(
             f.nesting_depth = best.nesting_depth;
             f.cognitive_complexity = best.cognitive_complexity;
             f.cognitive_blocks = best.cognitive_blocks;
+            f.maximizing_configurations = best.maximizing_configurations;
         }
         true
     });

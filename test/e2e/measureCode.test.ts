@@ -741,6 +741,47 @@ describe('measureCode: grammar-specific token handling', () => {
     expect(metrics.functions).toMatchObject([{ name: 'f', cyclomaticComplexity: 5 }]);
   });
 
+  it('reports the directive conditions of the configuration maximizing each complexity', () => {
+    const code = [
+      '#if FEATURE',
+      'int f(int x) {',
+      '#ifdef FAST',
+      '  if (x) { if (x > 1) return 1; }',
+      '#else',
+      '  switch (x) { case 1: return 1; case 2: return 2; case 3: return 3; }',
+      '#endif',
+      '  return 0;',
+      '}',
+      '#endif',
+      'int g(void) { return 0; }',
+    ].join('\n');
+    const functions = measureCode(code, { language: 'c' }).functions;
+    expect(functions).toMatchObject([
+      {
+        name: 'f',
+        cognitiveComplexity: 3,
+        cyclomaticComplexity: 4,
+        nestingDepth: 2,
+        maximizingConfigurations: {
+          cognitiveComplexity: [
+            { line: 1, satisfied: true },
+            { line: 3, satisfied: true },
+          ],
+          cyclomaticComplexity: [
+            { line: 1, satisfied: true },
+            { line: 3, satisfied: false },
+          ],
+          nestingDepth: [
+            { line: 1, satisfied: true },
+            { line: 3, satisfied: true },
+          ],
+        },
+      },
+      { name: 'g' },
+    ]);
+    expect(functions[1]?.maximizingConfigurations).toBeUndefined();
+  });
+
   it('measures the file under a consistent configuration when different functions peak in different builds', () => {
     const code = [
       '#define ENABLED(value) ((value) == 3)',

@@ -310,6 +310,7 @@ fn measure_functions<'t>(
                 // implementations (PMD, SonarQube analyzers) omit it.
                 cognitive_complexity: body_metrics.cognitive_complexity,
                 cognitive_blocks: body_metrics.cognitive_blocks.clone(),
+                maximizing_configurations: Default::default(),
                 nesting_depth: body_metrics.nesting_depth,
                 ncss: body_metrics.ncss,
                 parameter_count: count_parameters(*node, code),

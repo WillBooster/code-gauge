@@ -18,6 +18,7 @@ export {
 export type {
   CodeMetrics,
   CognitiveBlock,
+  DirectiveCondition,
   DuplicationMetrics,
   DuplicationOptions,
   FunctionMetrics,
@@ -25,6 +26,7 @@ export type {
   LanguageDefinition,
   LanguageName,
   LineMetrics,
+  MaximizingConfigurations,
   MeasureOptions,
   SupportedLanguage,
 } from './types.js';
