@@ -127,7 +127,7 @@ impl Groups {
         conditions
             .iter()
             .map(|&(at, satisfied)| {
-                let end = self.ends.get(&at).copied().unwrap_or(at);
+                let end = self.ends.get(&at).map_or(at, |&end| end - 1);
                 (line_of(at), line_of(end), satisfied)
             })
             .collect()
