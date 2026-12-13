@@ -63,6 +63,10 @@ pub struct FunctionMetrics {
     /// The blocks adding the most cognitive complexity, largest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cognitive_blocks: Vec<CognitiveBlock>,
+    /// The conditional directives on the function's lines that the configuration maximizing its
+    /// cognitive complexity evaluates, in source order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cognitive_configuration: Vec<DirectiveCondition>,
     pub nesting_depth: u64,
     pub ncss: u64,
     pub parameter_count: usize,
@@ -82,6 +86,13 @@ pub struct CognitiveBlock {
     pub start_line: usize,
     pub end_line: usize,
     pub cognitive_complexity: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectiveCondition {
+    pub line: usize,
+    pub satisfied: bool,
 }
 
 #[derive(Serialize)]

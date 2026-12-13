@@ -18,6 +18,7 @@ export {
 export type {
   CodeMetrics,
   CognitiveBlock,
+  DirectiveCondition,
   DuplicationMetrics,
   DuplicationOptions,
   FunctionMetrics,

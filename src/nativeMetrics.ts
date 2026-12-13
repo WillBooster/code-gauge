@@ -16,9 +16,14 @@ export interface NativeHalsteadCounts {
   totalOperands: number;
 }
 
-export interface NativeFunctionMetricsPayload extends Omit<FunctionMetrics, 'halstead' | 'cognitiveBlocks'> {
+export interface NativeFunctionMetricsPayload extends Omit<
+  FunctionMetrics,
+  'halstead' | 'cognitiveBlocks' | 'cognitiveConfiguration'
+> {
   /** Absent when the function has none. */
   cognitiveBlocks?: FunctionMetrics['cognitiveBlocks'];
+  /** Absent when the function has none. */
+  cognitiveConfiguration?: FunctionMetrics['cognitiveConfiguration'];
   halsteadCounts: NativeHalsteadCounts;
 }
 

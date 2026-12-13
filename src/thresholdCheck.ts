@@ -18,7 +18,7 @@ import {
   testShareThreshold,
   type Threshold,
 } from './thresholds.js';
-import type { CodeMetrics, CognitiveBlock, FunctionMetrics } from './types.js';
+import type { CodeMetrics, CognitiveBlock, DirectiveCondition, FunctionMetrics } from './types.js';
 
 /** A measured file to check, under the path cross-file duplication knows it by. */
 export interface CheckedFile {
@@ -89,6 +89,11 @@ export interface CodeViolation extends BlockLocation {
    * construct add to the complexity without being one.
    */
   largestBlocks?: CognitiveBlock[];
+  /**
+   * The conditional directives of the function and whether the build that maximizes its cognitive
+   * complexity satisfies each, for a function that exceeds a limit of it and has such directives.
+   */
+  cognitiveConfiguration?: DirectiveCondition[];
   /** The other copies of the block, most matched tokens first, for kind `duplication`. */
   partners?: BlockLocation[];
 }
@@ -376,6 +381,8 @@ function toFunctionViolation(file: string, fn: FunctionMetrics, exceeded: Exceed
     ...toViolation({ file, startLine, endLine }, 'function', exceeded),
     name: qualifyFunctionName(fn),
     ...(exceedsCognitiveComplexity && fn.cognitiveBlocks.length > 0 && { largestBlocks: fn.cognitiveBlocks }),
+    ...(exceedsCognitiveComplexity &&
+      fn.cognitiveConfiguration.length > 0 && { cognitiveConfiguration: fn.cognitiveConfiguration }),
   };
 }
 

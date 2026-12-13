@@ -84,6 +84,12 @@ export interface CognitiveBlock {
   cognitiveComplexity: number;
 }
 
+/** A conditional directive (`#if`, `#elif`, ...) and whether a preprocessor configuration satisfies its condition. */
+export interface DirectiveCondition {
+  line: number;
+  satisfied: boolean;
+}
+
 export interface FunctionMetrics {
   name?: string;
   /**
@@ -147,6 +153,12 @@ export interface FunctionMetrics {
    * quarters of its own) is replaced by the blocks inside it, unless it is a named function.
    */
   cognitiveBlocks: CognitiveBlock[];
+  /**
+   * For C, C++, and C#, the conditional directives on the function's lines that the preprocessor
+   * configuration maximizing `cognitiveComplexity` evaluates, in source order, so that the measured
+   * build can be reproduced. A directive in a branch the configuration leaves out is not evaluated.
+   */
+  cognitiveConfiguration: DirectiveCondition[];
   nestingDepth: number;
   /**
    * Non-commenting source statements in the function, PMD-style: the declaration itself, each

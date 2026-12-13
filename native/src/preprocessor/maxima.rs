@@ -1,6 +1,6 @@
 mod bodies;
 use crate::measure::{Configuration, PhysicalFunctions};
-use crate::types::FunctionMetrics;
+use crate::types::{DirectiveCondition, FunctionMetrics};
 type FunctionKey = (usize, Option<String>);
 pub(crate) fn apply(
     physical_functions: &mut Vec<FunctionMetrics>,
@@ -18,11 +18,24 @@ pub(crate) fn apply(
     let mut bodies = bodies::Bodies::default();
     let mut nesting = 0;
     let mut functions = std::collections::BTreeMap::new();
+    let line_starts: Vec<_> = std::iter::once(0)
+        .chain(code.code.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
     let maximum = super::visit(code, language, &mut |source, include_scores| {
         let configured = measure(source, &originals)?;
         nesting = nesting.max(configured.nesting_depth);
         let mut scores = Vec::new();
-        for function in configured.functions {
+        let conditions: Vec<_> = source
+            .conditions
+            .iter()
+            .map(|&(at, satisfied)| (line_starts.partition_point(|&start| start <= at), satisfied))
+            .collect();
+        for mut function in configured.functions {
+            function.cognitive_configuration = conditions
+                .iter()
+                .filter(|(line, _)| (function.start_line..=function.end_line).contains(line))
+                .map(|&(line, satisfied)| DirectiveCondition { line, satisfied })
+                .collect();
             if include_scores {
                 scores.push((
                     (function.anchor, function.name.clone()),
@@ -99,6 +112,7 @@ fn merge_functions(
             f.nesting_depth = best.nesting_depth;
             f.cognitive_complexity = best.cognitive_complexity;
             f.cognitive_blocks = best.cognitive_blocks;
+            f.cognitive_configuration = best.cognitive_configuration;
         }
         true
     });

@@ -144,6 +144,7 @@ function assembleNativeMetrics(payload: NativeMetricsPayload, includeSyntaxTree:
       cyclomaticComplexity: fn.cyclomaticComplexity,
       cognitiveComplexity: fn.cognitiveComplexity,
       cognitiveBlocks: fn.cognitiveBlocks ?? [],
+      cognitiveConfiguration: fn.cognitiveConfiguration ?? [],
       nestingDepth: fn.nestingDepth,
       ncss: fn.ncss,
       parameterCount: fn.parameterCount,
