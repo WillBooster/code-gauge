@@ -65,7 +65,7 @@ import type { LanguageName } from '../../src/index.js';
  * Aggregate float values (duplicationRatio, halstead) are rounded to 4 decimals by the same
  * rounding the test applies to measured values before comparison.
  *
- * Regeneration: run the tools above at the pinned versions over test/fixtures/oss, join their
+ * Regeneration: run the tools above at the pinned versions over the files listed below, join their
  * per-function rows to code-gauge functions by start/end line, and re-emit this file; expected
  * values only change when the measurer's semantics change, in which case the affected entries
  * must be re-verified against the tools.
