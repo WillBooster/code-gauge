@@ -741,21 +741,35 @@ describe('measureCode: grammar-specific token handling', () => {
     expect(metrics.functions).toMatchObject([{ name: 'f', cyclomaticComplexity: 5 }]);
   });
 
-  it('reports the directive conditions of the configuration maximizing cognitive complexity', () => {
+  it('reports the directive conditions of the configuration maximizing each complexity', () => {
     const code = [
       '#if FEATURE',
       'int f(int x) {',
       '#ifdef FAST',
-      '  return x;',
-      '#else',
       '  if (x) { if (x > 1) return 1; }',
+      '#else',
+      '  switch (x) { case 1: return 1; case 2: return 2; case 3: return 3; }',
       '#endif',
       '  return 0;',
       '}',
       '#endif',
     ].join('\n');
     expect(measureCode(code, { language: 'c' }).functions).toMatchObject([
-      { name: 'f', cognitiveComplexity: 3, cognitiveConfiguration: [{ line: 3, satisfied: false }] },
+      {
+        name: 'f',
+        cognitiveComplexity: 3,
+        cyclomaticComplexity: 4,
+        maximizingConfigurations: {
+          cognitiveComplexity: [
+            { line: 1, satisfied: true },
+            { line: 3, satisfied: true },
+          ],
+          cyclomaticComplexity: [
+            { line: 1, satisfied: true },
+            { line: 3, satisfied: false },
+          ],
+        },
+      },
     ]);
   });
 

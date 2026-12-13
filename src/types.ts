@@ -90,6 +90,12 @@ export interface DirectiveCondition {
   satisfied: boolean;
 }
 
+export interface MaximizingConfigurations {
+  cognitiveComplexity?: DirectiveCondition[];
+  cyclomaticComplexity?: DirectiveCondition[];
+  nestingDepth?: DirectiveCondition[];
+}
+
 export interface FunctionMetrics {
   name?: string;
   /**
@@ -154,11 +160,13 @@ export interface FunctionMetrics {
    */
   cognitiveBlocks: CognitiveBlock[];
   /**
-   * For C, C++, and C#, the conditional directives on the function's lines that the preprocessor
-   * configuration maximizing `cognitiveComplexity` evaluates, in source order, so that the measured
-   * build can be reproduced. A directive in a branch the configuration leaves out is not evaluated.
+   * For C, C++, and C#, per metric maximized over preprocessor configurations, the conditional
+   * directives that the maximizing configuration evaluates and whose `#if`...`#endif` group
+   * overlaps the function, in source order, so that the measured build can be reproduced. A
+   * directive in a branch the configuration leaves out is not evaluated. Absent without such
+   * directives.
    */
-  cognitiveConfiguration: DirectiveCondition[];
+  maximizingConfigurations?: MaximizingConfigurations;
   nestingDepth: number;
   /**
    * Non-commenting source statements in the function, PMD-style: the declaration itself, each

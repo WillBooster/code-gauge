@@ -45,6 +45,8 @@ export interface ExceededLimit {
   level: Level;
   /** That level's limit: the value is allowed up to it; a duplicated block is allowed below it. */
   limit: number;
+  /** The conditional directives, and whether each is satisfied, of the preprocessor configuration that yields the value. */
+  configuration?: DirectiveCondition[];
 }
 
 export interface BlockLocation {
@@ -89,11 +91,6 @@ export interface CodeViolation extends BlockLocation {
    * construct add to the complexity without being one.
    */
   largestBlocks?: CognitiveBlock[];
-  /**
-   * The conditional directives of the function and whether the build that maximizes its cognitive
-   * complexity satisfies each, for a function that exceeds a limit of it and has such directives.
-   */
-  cognitiveConfiguration?: DirectiveCondition[];
   /** The other copies of the block, most matched tokens first, for kind `duplication`. */
   partners?: BlockLocation[];
 }
@@ -381,9 +378,13 @@ function toFunctionViolation(file: string, fn: FunctionMetrics, exceeded: Exceed
     ...toViolation({ file, startLine, endLine }, 'function', exceeded),
     name: qualifyFunctionName(fn),
     ...(exceedsCognitiveComplexity && fn.cognitiveBlocks.length > 0 && { largestBlocks: fn.cognitiveBlocks }),
-    ...(exceedsCognitiveComplexity &&
-      fn.cognitiveConfiguration.length > 0 && { cognitiveConfiguration: fn.cognitiveConfiguration }),
   };
+}
+
+/** How the text reports show the configuration that yields a value, empty without one. */
+export function describeConfiguration(configuration: readonly DirectiveCondition[] = []): string {
+  const conditions = configuration.map(({ line, satisfied }) => `L${line} ${satisfied ? 'true' : 'false'}`);
+  return conditions.length > 0 ? `maximal with directive conditions ${conditions.join(', ')}` : '';
 }
 
 /** How reports name a function: with the type or module it is a member of, so that it can be found. */
@@ -413,6 +414,7 @@ function findExceeded<Subject>(
 ): ExceededLimit[] {
   const value = threshold.measure(subject);
   const level = levels.findLast((candidate) => violates(value, limits[candidate][threshold.metric] as number));
+  const configuration = threshold.configuration?.(subject);
   return level
     ? [
         {
@@ -421,6 +423,7 @@ function findExceeded<Subject>(
           value,
           level,
           limit: limits[level][threshold.metric] as number,
+          ...(configuration && { configuration }),
         },
       ]
     : [];

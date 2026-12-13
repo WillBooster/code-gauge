@@ -63,10 +63,8 @@ pub struct FunctionMetrics {
     /// The blocks adding the most cognitive complexity, largest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cognitive_blocks: Vec<CognitiveBlock>,
-    /// The conditional directives on the function's lines that the configuration maximizing its
-    /// cognitive complexity evaluates, in source order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub cognitive_configuration: Vec<DirectiveCondition>,
+    #[serde(skip_serializing_if = "MaximizingConfigurations::is_empty")]
+    pub maximizing_configurations: MaximizingConfigurations,
     pub nesting_depth: u64,
     pub ncss: u64,
     pub parameter_count: usize,
@@ -88,7 +86,28 @@ pub struct CognitiveBlock {
     pub cognitive_complexity: u64,
 }
 
-#[derive(Serialize)]
+/// Per metric maximized over preprocessor configurations, the conditional directives that the
+/// maximizing configuration evaluates and whose `#if`...`#endif` group overlaps the function.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaximizingConfigurations {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cognitive_complexity: Vec<DirectiveCondition>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cyclomatic_complexity: Vec<DirectiveCondition>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nesting_depth: Vec<DirectiveCondition>,
+}
+
+impl MaximizingConfigurations {
+    pub fn is_empty(&self) -> bool {
+        self.cognitive_complexity.is_empty()
+            && self.cyclomatic_complexity.is_empty()
+            && self.nesting_depth.is_empty()
+    }
+}
+
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectiveCondition {
     pub line: usize,

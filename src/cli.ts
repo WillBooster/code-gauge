@@ -19,9 +19,9 @@ import {
   writeStderr,
   writeStdout,
 } from './scan.js';
-import { qualifyFunctionName } from './thresholdCheck.js';
+import { describeConfiguration, qualifyFunctionName } from './thresholdCheck.js';
 import { type Level, thresholds } from './thresholds.js';
-import type { FunctionMetrics } from './types.js';
+import type { FunctionMetrics, MaximizingConfigurations } from './types.js';
 
 /** The worst (highest-cognitive-complexity) function of a file, reported as the ranking evidence. */
 interface WorstFunction {
@@ -31,6 +31,7 @@ interface WorstFunction {
   cognitiveComplexity: number;
   ncss: number;
   nestingDepth: number;
+  maximizingConfigurations?: Pick<MaximizingConfigurations, 'cognitiveComplexity' | 'nestingDepth'>;
 }
 
 /**
@@ -277,6 +278,12 @@ function findWorstFunction(functions: FunctionMetrics[]): WorstFunction | undefi
     cognitiveComplexity: worst.cognitiveComplexity,
     ncss: worst.ncss,
     nestingDepth: worst.nestingDepth,
+    ...(worst.maximizingConfigurations && {
+      maximizingConfigurations: {
+        cognitiveComplexity: worst.maximizingConfigurations.cognitiveComplexity,
+        nestingDepth: worst.maximizingConfigurations.nestingDepth,
+      },
+    }),
   };
 }
 
@@ -352,7 +359,7 @@ function formatRankedFile(ranked: RankedFile): string {
   if (ranked.worstFunction) {
     const fn = ranked.worstFunction;
     reasons.push(
-      `worst function ${fn.name} (L${fn.startLine}-${fn.endLine}) cognitive ${fn.cognitiveComplexity}, NCSS ${fn.ncss}, nesting ${fn.nestingDepth}`
+      `worst function ${fn.name} (L${fn.startLine}-${fn.endLine}) cognitive ${fn.cognitiveComplexity}${describeRankedConfiguration(fn.maximizingConfigurations?.cognitiveComplexity)}, NCSS ${fn.ncss}, nesting ${fn.nestingDepth}${describeRankedConfiguration(fn.maximizingConfigurations?.nestingDepth)}`
     );
   }
   if (ranked.duplicatedLineCount > 0) {
@@ -366,6 +373,11 @@ function formatRankedFile(ranked: RankedFile): string {
   }
   reasons.push(`file NCSS ${ranked.ncss}`);
   return `${ranked.file} (score ${ranked.score.toFixed(2)}): ${reasons.join('; ')}`;
+}
+
+function describeRankedConfiguration(configuration: MaximizingConfigurations['nestingDepth']): string {
+  const text = describeConfiguration(configuration);
+  return text && ` (${text})`;
 }
 
 function summarize(files: FileMetrics[]): {

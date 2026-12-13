@@ -233,11 +233,13 @@ adding the most to it (none when all of it comes from operator sequences and jum
 branching construct, which add to the score without being such a part), largest first, each with its lines, its name when it is a nested function,
 and what it adds: the outermost branching constructs and nested functions of the body or, where one
 of them merely wraps most of the function (a loop or an unnamed callback around the whole body),
-the ones inside it. In C, C++, and C#, it also lists the conditional directives on the function's lines
-that the [preprocessor configuration](#metrics) maximizing the complexity evaluates, each with
-its line and whether that configuration satisfies its condition
-(`maximal with directive conditions L12 true, L20 false`), so that the measured build can be
-reproduced. A file-level violation prints the path without a line span, and a duplicated block lists
+the ones inside it. In C, C++, and C#, an exceeded cognitive complexity, cyclomatic complexity, or
+nesting depth also lists the conditional directives that the
+[preprocessor configuration](#metrics) maximizing the value evaluates and whose `#if`...`#endif`
+group overlaps the function, each with its line and whether that configuration satisfies its
+condition (`maximal with directive conditions L12 true, L20 false`), so that the measured build can
+be reproduced; the ranking command lists them likewise for the worst function's cognitive
+complexity and nesting depth. A file-level violation prints the path without a line span, and a duplicated block lists
 up to three of its other copies, the largest first.
 Paths are relative to the repository root, or to the target directory outside a git repository.
 
@@ -382,15 +384,14 @@ touches.
   - `exceeded`: every violated threshold with its `metric` (the rule's name in the config and on
     the command line, e.g. `functionNcss`), the `label` the text report prints
     for it, the measured `value`, the most severe
-    `level` whose limit the value violates, and that `limit`. A value violates when it is above the
+    `level` whose limit the value violates, that `limit`, and, for a value maximized over
+    preprocessor configurations, the `configuration` the text report lists, each directive with its
+    `line` and whether it is `satisfied`. A value violates when it is above the
     limit; `duplicateLines`, the lines of the block matched in another copy, violates from the limit on;
   - `largestBlocks`: only for a function exceeding a cognitive-complexity limit that has a
     branching construct or a nested function adding to it; the parts the
     text report names, each with its line span, the `cognitiveComplexity` it adds to the function,
     and its `name` when it is a named nested function;
-  - `cognitiveConfiguration`: only for a function exceeding a cognitive-complexity limit that has
-    a conditional directive the text report lists; each with its `line` and whether the maximizing
-    configuration has it `satisfied`;
   - `partners`: only for kind `duplication`; every other copy of the block, largest first. A
     place repeating only a part of the block (less than `minSimilarityPercent` of its tokens) is
     not a copy of it, and is listed only for a block that no place copies as a whole, its parts
@@ -525,7 +526,7 @@ The `duplication` section tunes how clones are detected:
 
 ## Metrics
 
-For C, C++, and C#, function and file complexity use the maximum over preprocessor configurations allowed by the supplied source. Each configuration assigns a consistent value to each external symbol throughout the file and applies local definitions in source order. A file maximum can be lower than the sum of its function maxima when different configurations maximize different functions. Function locations use the original source lines, including declarations present in only one configuration. A function's `cognitiveConfiguration` lists, in source order, the conditional directives on its lines that the configuration maximizing its cognitive complexity evaluates, with whether it satisfies each. Physical line counts and duplication still describe the submitted source.
+For C, C++, and C#, function and file complexity use the maximum over preprocessor configurations allowed by the supplied source. Each configuration assigns a consistent value to each external symbol throughout the file and applies local definitions in source order. A file maximum can be lower than the sum of its function maxima when different configurations maximize different functions. Function locations use the original source lines, including declarations present in only one configuration. A function's `maximizingConfigurations` lists, for each of its cognitive complexity, cyclomatic complexity, and nesting depth, the conditional directives that the configuration maximizing the value evaluates and whose `#if`...`#endif` group overlaps the function, in source order, with whether it satisfies each. The file maximum has no such list. Physical line counts and duplication still describe the submitted source.
 
 The input is one file without build flags or included header contents. External conditions can therefore vary. When the analysis reaches its work limit before establishing a maximum, it reports a measurement error. To measure a particular build, supply its preprocessed source.
 

@@ -26,6 +26,7 @@ export type {
   LanguageDefinition,
   LanguageName,
   LineMetrics,
+  MaximizingConfigurations,
   MeasureOptions,
   SupportedLanguage,
 } from './types.js';

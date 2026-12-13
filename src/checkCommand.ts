@@ -44,6 +44,7 @@ import {
   checkThresholds,
   type CodeViolation,
   compareStrings,
+  describeConfiguration,
   type LocatedDirectiveProblem,
   type ProjectViolation,
   type Violation,
@@ -666,7 +667,7 @@ function byLocation(left: { file: string; line: number }, right: { file: string;
 /** One violation as a single line: its level, the location, then every limit it exceeds. */
 function formatViolation(violation: Violation, checksChange: boolean): string {
   const exceeded = violation.exceeded
-    .map(({ metric, label, value, level, limit }) => {
+    .map(({ metric, label, value, level, limit, configuration }) => {
       // Halstead values are fractional; rounding up keeps a violating value above the printed maximum.
       const roundedValue = Math.ceil(value * 10) / 10;
       const levelPrefix = level === violation.level ? '' : `${level} `;
@@ -675,9 +676,10 @@ function formatViolation(violation: Violation, checksChange: boolean): string {
       const maxAllowed = violation.kind === 'duplication' ? Math.max(Math.ceil(limit) - 1, 0) : limit;
       const blocks =
         metric === 'functionCognitiveComplexity' && violation.kind === 'function'
-          ? `${describeLargestBlocks(violation)}${describeCognitiveConfiguration(violation)}`
+          ? describeLargestBlocks(violation)
           : '';
-      return `${label} ${roundedValue} (${levelPrefix}max ${maxAllowed}${blocks})`;
+      const configurationText = describeConfiguration(configuration);
+      return `${label} ${roundedValue} (${levelPrefix}max ${maxAllowed}${blocks}${configurationText && `; ${configurationText}`})`;
     })
     .join(', ');
   return `${violation.level}: ${describeViolation(violation, exceeded, checksChange)}`;
@@ -689,11 +691,6 @@ function describeLargestBlocks({ largestBlocks = [] }: CodeViolation): string {
       `L${startLine}${endLine === startLine ? '' : `-${endLine}`}${name ? ` ${toOneLine(name)}` : ''} ${cognitiveComplexity}`
   );
   return blocks.length > 0 ? `; largest parts ${blocks.join(', ')}` : '';
-}
-
-function describeCognitiveConfiguration({ cognitiveConfiguration = [] }: CodeViolation): string {
-  const conditions = cognitiveConfiguration.map(({ line, satisfied }) => `L${line} ${satisfied ? 'true' : 'false'}`);
-  return conditions.length > 0 ? `; maximal with directive conditions ${conditions.join(', ')}` : '';
 }
 
 function describeViolation(violation: Violation, exceeded: string, checksChange: boolean): string {

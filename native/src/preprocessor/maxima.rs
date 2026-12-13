@@ -1,6 +1,6 @@
 mod bodies;
 use crate::measure::{Configuration, PhysicalFunctions};
-use crate::types::{DirectiveCondition, FunctionMetrics};
+use crate::types::{DirectiveCondition, FunctionMetrics, MaximizingConfigurations};
 type FunctionKey = (usize, Option<String>);
 pub(crate) fn apply(
     physical_functions: &mut Vec<FunctionMetrics>,
@@ -18,24 +18,14 @@ pub(crate) fn apply(
     let mut bodies = bodies::Bodies::default();
     let mut nesting = 0;
     let mut functions = std::collections::BTreeMap::new();
-    let line_starts: Vec<_> = std::iter::once(0)
-        .chain(code.code.match_indices('\n').map(|(i, _)| i + 1))
-        .collect();
+    let groups = Groups::new(code, language);
     let maximum = super::visit(code, language, &mut |source, include_scores| {
         let configured = measure(source, &originals)?;
         nesting = nesting.max(configured.nesting_depth);
         let mut scores = Vec::new();
-        let conditions: Vec<_> = source
-            .conditions
-            .iter()
-            .map(|&(at, satisfied)| (line_starts.partition_point(|&start| start <= at), satisfied))
-            .collect();
+        let conditions = groups.lines(&source.conditions);
         for mut function in configured.functions {
-            function.cognitive_configuration = conditions
-                .iter()
-                .filter(|(line, _)| (function.start_line..=function.end_line).contains(line))
-                .map(|&(line, satisfied)| DirectiveCondition { line, satisfied })
-                .collect();
+            function.maximizing_configurations = witness(&conditions, &function);
             if include_scores {
                 scores.push((
                     (function.anchor, function.name.clone()),
@@ -82,19 +72,103 @@ fn record(
     }
 }
 
-fn update(best: &mut FunctionMetrics, function: FunctionMetrics) {
-    let nesting = best.nesting_depth.max(function.nesting_depth);
+/// The conditions of the projection whose `#if`...`#endif` group overlaps the function.
+fn witness(
+    conditions: &[(usize, usize, bool)],
+    function: &FunctionMetrics,
+) -> MaximizingConfigurations {
+    let witness: Vec<_> = conditions
+        .iter()
+        .filter(|&&(line, end, _)| line <= function.end_line && end >= function.start_line)
+        .map(|&(line, _, satisfied)| DirectiveCondition { line, satisfied })
+        .collect();
+    MaximizingConfigurations {
+        cognitive_complexity: witness.clone(),
+        cyclomatic_complexity: witness.clone(),
+        nesting_depth: witness,
+    }
+}
+
+struct Groups {
+    line_starts: Vec<usize>,
+    /// The directive start offset of each `#if`/`#elif` mapped to the end of its `#endif`.
+    ends: rustc_hash::FxHashMap<usize, usize>,
+}
+
+impl Groups {
+    fn new(code: &crate::util::Source<'_>, language: &str) -> Self {
+        let mut ends = rustc_hash::FxHashMap::default();
+        let mut open = Vec::<Vec<usize>>::new();
+        for (range, name, _) in code.directives(language == "csharp") {
+            match name.as_str() {
+                "if" | "ifdef" | "ifndef" => open.push(vec![range.start]),
+                "elif" | "elifdef" | "elifndef" => {
+                    if let Some(group) = open.last_mut() {
+                        group.push(range.start);
+                    }
+                }
+                "endif" => {
+                    for start in open.pop().unwrap_or_default() {
+                        ends.insert(start, range.end);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let line_starts = std::iter::once(0)
+            .chain(code.code.match_indices('\n').map(|(i, _)| i + 1))
+            .collect();
+        Self { line_starts, ends }
+    }
+
+    /// Each condition's line, the line ending its group, and its value.
+    fn lines(&self, conditions: &[(usize, bool)]) -> Vec<(usize, usize, bool)> {
+        let line_of = |offset: usize| self.line_starts.partition_point(|&start| start <= offset);
+        conditions
+            .iter()
+            .map(|&(at, satisfied)| {
+                let end = self.ends.get(&at).copied().unwrap_or(at);
+                (line_of(at), line_of(end), satisfied)
+            })
+            .collect()
+    }
+}
+
+fn update(best: &mut FunctionMetrics, mut function: FunctionMetrics) {
     let start =
         (best.start_line, best.start_column).min((function.start_line, function.start_column));
-    let cyclomatic = best
-        .cyclomatic_complexity
-        .max(function.cyclomatic_complexity);
+    let mut nesting = (
+        best.nesting_depth,
+        std::mem::take(&mut best.maximizing_configurations.nesting_depth),
+    );
+    if function.nesting_depth > nesting.0 {
+        nesting = (
+            function.nesting_depth,
+            std::mem::take(&mut function.maximizing_configurations.nesting_depth),
+        );
+    }
+    let mut cyclomatic = (
+        best.cyclomatic_complexity,
+        std::mem::take(&mut best.maximizing_configurations.cyclomatic_complexity),
+    );
+    if function.cyclomatic_complexity > cyclomatic.0 {
+        cyclomatic = (
+            function.cyclomatic_complexity,
+            std::mem::take(&mut function.maximizing_configurations.cyclomatic_complexity),
+        );
+    }
     if function.cognitive_complexity > best.cognitive_complexity {
         *best = function;
     }
     (best.start_line, best.start_column) = start;
-    best.nesting_depth = nesting;
-    best.cyclomatic_complexity = cyclomatic;
+    (
+        best.nesting_depth,
+        best.maximizing_configurations.nesting_depth,
+    ) = nesting;
+    (
+        best.cyclomatic_complexity,
+        best.maximizing_configurations.cyclomatic_complexity,
+    ) = cyclomatic;
 }
 
 fn merge_functions(
@@ -112,7 +186,7 @@ fn merge_functions(
             f.nesting_depth = best.nesting_depth;
             f.cognitive_complexity = best.cognitive_complexity;
             f.cognitive_blocks = best.cognitive_blocks;
-            f.cognitive_configuration = best.cognitive_configuration;
+            f.maximizing_configurations = best.maximizing_configurations;
         }
         true
     });
