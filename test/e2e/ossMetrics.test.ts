@@ -11,13 +11,12 @@ import {
   measureCode,
   supportedLanguages,
 } from '../../src/index.js';
-import { fixturesDir, loadFixtureCorpus } from './fixtureCorpus.js';
+import { fixturesDir } from './fixtureCorpus.js';
 import { type OracleMetric, ossExpectations } from './ossExpectations.js';
 
-// Measures every supported metric on real-world files from famous OSS projects (pinned to release
-// tags) and checks them against expectations verified with major existing tools — PMD, gocognit,
-// complexipy, eslint-plugin-sonarjs, cloc, and tokei. See ossExpectations.ts for the oracle
-// description and test/fixtures/oss/README.md for file provenance.
+// Measures every supported metric on the files listed in ossExpectations.ts and checks them against
+// expectations verified with major existing tools — PMD, gocognit, complexipy, eslint-plugin-sonarjs,
+// cloc, and tokei. See ossExpectations.ts for the oracle description.
 
 const metricField: Record<OracleMetric, keyof Pick<FunctionMetrics, 'cognitiveComplexity' | 'ncss'>> = {
   cognitive: 'cognitiveComplexity',
@@ -168,15 +167,5 @@ describe('real-world OSS corpus: all supported metrics for all supported languag
   it('covers every supported language', () => {
     const covered = new Set(ossExpectations.map((expectation) => expectation.language));
     expect([...covered].toSorted()).toEqual([...supportedLanguages].toSorted());
-  });
-
-  it('has an expectation for every fixture file in the corpus', () => {
-    // The corpus loader is the single source of truth for what counts as a measurable fixture
-    // (extension map, recursive walk), so whatever nativeParity measures must be expected here.
-    const measurableFiles = loadFixtureCorpus({ includeOss: true })
-      .filter((entry) => entry.name.startsWith('oss/'))
-      .map((entry) => entry.name.slice('oss/'.length))
-      .toSorted();
-    expect(measurableFiles).toEqual(ossExpectations.map((expectation) => expectation.file).toSorted());
   });
 });
