@@ -14,10 +14,9 @@ import {
 import { fixturesDir } from './fixtureCorpus.js';
 import { type OracleMetric, ossExpectations } from './ossExpectations.js';
 
-// Measures every supported metric on real-world files from famous OSS projects (pinned to commits)
-// and checks them against expectations verified with major existing tools — PMD, gocognit,
-// complexipy, eslint-plugin-sonarjs, cloc, and tokei. See ossExpectations.ts for the oracle
-// description and test/fixtures/oss/manifest.json for the origin of each file.
+// Measures every supported metric on the files listed in ossExpectations.ts and checks them against
+// expectations verified with major existing tools — PMD, gocognit, complexipy, eslint-plugin-sonarjs,
+// cloc, and tokei. See ossExpectations.ts for the oracle description.
 
 const metricField: Record<OracleMetric, keyof Pick<FunctionMetrics, 'cognitiveComplexity' | 'ncss'>> = {
   cognitive: 'cognitiveComplexity',

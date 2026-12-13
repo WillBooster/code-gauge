@@ -17,10 +17,9 @@ export const fixturesDir = path.join(import.meta.dirname, '..', 'fixtures');
  * TS-vs-native parity suites cover the identical corpus. The CRLF fixture is stored with LF
  * (editors and git would silently rewrite it) and converted here.
  *
- * The real-world OSS corpus (test/fixtures/oss) is excluded by default: its metrics are pinned
- * against external-tool oracles in ossMetrics.test.ts instead of golden snapshots, whose complete
- * per-function output would dwarf the snapshot file. The native parity suite opts in so both
- * backends are also compared bit-for-bit on real-world code.
+ * test/fixtures/oss is excluded by default: golden snapshots of its complete per-function output
+ * would dwarf the snapshot file. The Workers suite opts in so both builds are also compared on
+ * real-world code.
  */
 export function loadFixtureCorpus(options?: { includeOss?: boolean }): CorpusEntry[] {
   const entries: CorpusEntry[] = [];

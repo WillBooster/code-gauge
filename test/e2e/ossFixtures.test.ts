@@ -25,17 +25,10 @@ test('every OSS fixture is what its origin publishes', { timeout: 180_000 }, asy
     manifest.map(async (entry) => {
       const published = await fetchPublishedFile(entry.repository, entry.commit, entry.path);
       const kept = readFileSync(path.join(OssDir, entry.file));
-      expect(withLfLineEndings(kept).equals(withLfLineEndings(published)), entry.file).toBe(true);
+      expect(kept.equals(published), entry.file).toBe(true);
     })
   );
 });
-
-// Git stores text files with LF line endings here, so a copy may differ from its origin in line endings alone.
-function withLfLineEndings(content: Buffer): Buffer {
-  return Buffer.from(content.toString('latin1').replaceAll('\r\n', '\n'), 'latin1');
-}
-
-class AnsweredError extends Error {}
 
 async function fetchPublishedFile(repository: string, commit: string, filePath: string): Promise<Buffer> {
   const url = `${repository}/raw/${commit}/${filePath
@@ -46,11 +39,9 @@ async function fetchPublishedFile(repository: string, commit: string, filePath: 
     async () => {
       // The deadline covers the body too: a stalled download counts as an unreachable host.
       const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-      if (response.ok) return Buffer.from(await response.arrayBuffer());
-      // A missing file is an answer; only an unreachable or overloaded host is worth another attempt.
-      const retryable = response.status === 429 || response.status >= 500;
-      throw new (retryable ? Error : AnsweredError)(`${url}: ${response.status}`);
+      if (!response.ok) throw new Error(`${url}: ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
     },
-    { retryCount: 3, shouldRetry: (error) => !(error instanceof AnsweredError), sleepMilliseconds: 2000 }
+    { retryCount: 3, sleepMilliseconds: 2000 }
   );
 }
