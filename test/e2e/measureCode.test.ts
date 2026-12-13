@@ -761,6 +761,7 @@ describe('measureCode: grammar-specific token handling', () => {
         name: 'f',
         cognitiveComplexity: 3,
         cyclomaticComplexity: 4,
+        nestingDepth: 2,
         maximizingConfigurations: {
           cognitiveComplexity: [
             { line: 1, satisfied: true },
@@ -769,6 +770,10 @@ describe('measureCode: grammar-specific token handling', () => {
           cyclomaticComplexity: [
             { line: 1, satisfied: true },
             { line: 3, satisfied: false },
+          ],
+          nestingDepth: [
+            { line: 1, satisfied: true },
+            { line: 3, satisfied: true },
           ],
         },
       },

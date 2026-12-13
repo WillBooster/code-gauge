@@ -78,7 +78,7 @@ pub fn visit(
         language,
         headers: &headers,
         live: dependencies::required(&headers, &structure, |i| structure.relevant[i]),
-        group_end_lines: group_end_lines(&headers),
+        group_end_lines: group_end_lines(&headers, &structure),
         held: Default::default(),
         remaining: 256 * 1024 * 1024,
         used_regions: false,
@@ -432,19 +432,11 @@ fn project(
 }
 
 /// The line of the `#endif` closing the group of each `#if`/`#elif` header, by header index.
-fn group_end_lines(headers: &[Header]) -> Vec<usize> {
+fn group_end_lines(headers: &[Header], structure: &structure::Structure) -> Vec<usize> {
     let mut ends = vec![0; headers.len()];
-    let mut open = Vec::<Vec<usize>>::new();
-    for (i, header) in headers.iter().enumerate() {
-        match header.directive {
-            Directive::If(_) => open.push(vec![i]),
-            Directive::Elif(_) => open.last_mut().unwrap().push(i),
-            Directive::End => {
-                for j in open.pop().unwrap() {
-                    ends[j] = header.line;
-                }
-            }
-            _ => {}
+    for group in &structure.groups {
+        for &test in &group.tests {
+            ends[test] = headers[group.end].line;
         }
     }
     ends
