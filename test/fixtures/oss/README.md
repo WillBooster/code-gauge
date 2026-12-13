@@ -5,7 +5,7 @@ measure every supported metric on real-world code, to compare the WebAssembly bu
 native addon on it, and to reproduce the defects that fixes were made for. Each file keeps its original
 license header.
 
-`manifest.json` records the repository, commit, path, and license of each file, and
+`manifest.json` records the repository, commit, and path of each file, and
 `test/unit/ossFixtures.test.ts` compares every file with what that commit publishes.
 
 The files are test fixtures only; they are not compiled into or distributed with the published
