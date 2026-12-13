@@ -384,9 +384,9 @@ touches.
   - `exceeded`: every violated threshold with its `metric` (the rule's name in the config and on
     the command line, e.g. `functionNcss`), the `label` the text report prints
     for it, the measured `value`, the most severe
-    `level` whose limit the value violates, that `limit`, and, for a value maximized over
-    preprocessor configurations, the `configuration` the text report lists, each directive with its
-    `line` and whether it is `satisfied`. A value violates when it is above the
+    `level` whose limit the value violates, that `limit`, and, only when the text report lists
+    directive conditions for it, the `configuration`, each directive with its `line` and whether it
+    is `satisfied`. A value violates when it is above the
     limit; `duplicateLines`, the lines of the block matched in another copy, violates from the limit on;
   - `largestBlocks`: only for a function exceeding a cognitive-complexity limit that has a
     branching construct or a nested function adding to it; the parts the
