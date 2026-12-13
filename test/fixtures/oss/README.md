@@ -6,7 +6,7 @@ native addon on it, and to reproduce the defects that fixes were made for. Each 
 license header.
 
 `manifest.json` records the repository, commit, and path of each file, and
-`test/unit/ossFixtures.test.ts` compares every file with what that commit publishes.
+`test/e2e/ossFixtures.test.ts` compares every file with what that commit publishes.
 
 The files are test fixtures only; they are not compiled into or distributed with the published
 package (`files` in `package.json` covers `dist/` only).
