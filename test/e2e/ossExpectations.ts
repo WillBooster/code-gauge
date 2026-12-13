@@ -2,7 +2,8 @@ import type { LanguageName } from '../../src/index.js';
 
 /**
  * Expected metrics for the real-world OSS corpus under test/fixtures/oss (famous open-source
- * files pinned to commits; see test/fixtures/oss/manifest.json for their origins and licenses).
+ * files pinned to commits; see test/fixtures/oss/manifest.json for their origins and
+ * test/fixtures/oss/README.md for their licenses).
  *
  * The per-function complexity/NCSS oracle values were produced by major existing tools, NOT by
  * code-gauge itself, so these tests verify code-gauge against independent implementations:
