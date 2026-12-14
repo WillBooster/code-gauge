@@ -1402,16 +1402,18 @@ describe('measureCode: conditional directives as written', () => {
     // In Curl_http_target, the #ifndef group at lines 1789-1873 ends inside the `if` it opens, before its `else`.
     for (const file of ['curl-http.c', 'curl-multi.c', 'curl-openssl.c']) {
       for (const f of measureCode(readFixture(`oss/${file}`), { language: 'c' }).functions) {
-        const contained = f.cognitiveBlocks.filter((inner, i) =>
+        // Adjacent parts may share one line (`} else {`); overlapping ones share more or contain the other.
+        const overlapping = f.cognitiveBlocks.filter((a, i) =>
           f.cognitiveBlocks.some(
-            (outer, j) =>
+            (b, j) =>
               i !== j &&
-              outer.startLine <= inner.startLine &&
-              inner.endLine <= outer.endLine &&
-              outer.endLine - outer.startLine > inner.endLine - inner.startLine
+              (Math.min(a.endLine, b.endLine) > Math.max(a.startLine, b.startLine) ||
+                (b.startLine <= a.startLine &&
+                  a.endLine <= b.endLine &&
+                  b.endLine - b.startLine > a.endLine - a.startLine))
           )
         );
-        expect(contained, `${file} ${f.name}`).toEqual([]);
+        expect(overlapping, `${file} ${f.name}`).toEqual([]);
       }
     }
   }, 60_000);
