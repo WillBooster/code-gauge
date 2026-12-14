@@ -236,6 +236,18 @@ fn is_trivia(token: &str) -> bool {
     token.as_bytes()[0].is_ascii_whitespace() || is_comment(token)
 }
 
+/// Whether `text` holds a token other than whitespace and comments.
+pub(crate) fn has_code(text: &str) -> bool {
+    Tokens::new(text).any(|(_, token)| !is_trivia(token))
+}
+
+/// The ranges of the raw string literals among the tokens of `text`.
+pub(crate) fn raw_string_literals(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    Tokens::new(text)
+        .filter(|(_, token)| raw_length(token).is_some())
+        .map(|(at, token)| at..at + token.len())
+}
+
 pub(crate) struct Tokens<'a> {
     source: &'a str,
     offset: usize,

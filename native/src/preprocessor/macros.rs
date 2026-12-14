@@ -22,15 +22,6 @@ pub struct Definition {
 pub type Definitions<'a> = BTreeMap<&'a str, Option<&'a Definition>>;
 
 impl Definition {
-    pub(super) fn is_flag(&self) -> bool {
-        self.parameters.is_none()
-            && matches!(self.replacement.as_slice(), [] | [_])
-            && self
-                .replacement
-                .iter()
-                .all(|word| word.bytes().all(|b| b.is_ascii_digit()))
-    }
-
     pub(super) fn retain_spelling(&mut self, argument: &str) {
         if !self.replacement.is_empty() {
             let raw = tokens(argument);

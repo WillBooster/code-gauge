@@ -76,5 +76,77 @@
     "repository": "https://github.com/square/okhttp",
     "commit": "4984568367caaf359b82c452bd28b5e192824d1c",
     "path": "okhttp/src/main/kotlin/okhttp3/Cookie.kt"
+  },
+  {
+    "file": "curl-http.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/http.c"
+  },
+  {
+    "file": "curl-ldap.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/ldap.c"
+  },
+  {
+    "file": "curl-multi.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/multi.c"
+  },
+  {
+    "file": "curl-openssl.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/vtls/openssl.c"
+  },
+  {
+    "file": "curl-vauth.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/vauth/vauth.c"
+  },
+  {
+    "file": "curl-tool_cb_soc.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "src/tool_cb_soc.c"
+  },
+  {
+    "file": "curl-upload-pausing.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "tests/http/clients/upload-pausing.c"
+  },
+  {
+    "file": "newtonsoft-json-DefaultSerializationBinder.cs",
+    "repository": "https://github.com/JamesNK/Newtonsoft.Json",
+    "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+    "path": "Src/Newtonsoft.Json/Serialization/DefaultSerializationBinder.cs"
+  },
+  {
+    "file": "polly-KeyHelper.cs",
+    "repository": "https://github.com/App-vNext/Polly",
+    "commit": "c1ef2cfe03998ea6f62747e02d60b1337f2046aa",
+    "path": "src/Polly/Utilities/KeyHelper.cs"
+  },
+  {
+    "file": "zstd-zstd_zlibwrapper.c",
+    "repository": "https://github.com/facebook/zstd",
+    "commit": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+    "path": "zlibWrapper/zstd_zlibwrapper.c"
+  },
+  {
+    "file": "nlohmann-json-hedley.hpp",
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "path": "include/nlohmann/thirdparty/hedley/hedley.hpp"
+  },
+  {
+    "file": "realm-core-sync_client.hpp",
+    "repository": "https://github.com/realm/realm-core",
+    "commit": "f8752e180b7f288feadffafdef818068755efe0a",
+    "path": "src/realm/object-store/sync/impl/sync_client.hpp"
   }
 ]

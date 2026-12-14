@@ -1,0 +1,391 @@
+//! Merges the measurements of the configurations of a file by original position: each increment
+//! counts once at its largest, for every function that holds it and for the file.
+
+use std::ops::Range;
+
+use rustc_hash::FxHashMap;
+
+use crate::complexity::CognitiveBlockNode;
+use crate::recording::{Block, Increment, Origin, Recording};
+use crate::types::FunctionMetrics;
+
+/// A node kind no grammar uses, for a sequence of logical operators.
+const SEQUENCE_KIND: u16 = u16::MAX - 2;
+
+/// The measurements of every configuration, merged by original position.
+#[derive(Default)]
+pub(crate) struct Merged {
+    occurrences: Vec<Occurrence>,
+    increments: Vec<Increment>,
+    sequences: Joined<(u8, usize)>,
+    /// The owner and position of each sequence item of `sequences`.
+    sequence_items: Vec<(Option<usize>, usize)>,
+    blocks: Vec<Block>,
+    /// Functions, joined wherever two share a name position or an end.
+    identities: Joined<(bool, u16, u32, usize)>,
+    max_nesting: u64,
+    global_statements: bool,
+    initializers: u64,
+}
+
+/// One function as one configuration shows it.
+struct Occurrence {
+    metrics: Option<FunctionMetrics>,
+    parent: Option<usize>,
+    entry_cognitive: u64,
+    nesting_depth: u64,
+}
+
+/// The file-level complexity that `Merged::finish` gives.
+pub(crate) struct FileComplexity {
+    pub cyclomatic: u64,
+    pub cognitive: u64,
+    pub nesting: u64,
+}
+
+impl Merged {
+    pub(super) fn add(
+        &mut self,
+        recording: Recording,
+        functions: Vec<FunctionMetrics>,
+        global_statements: usize,
+        initializers: u64,
+    ) {
+        let base = self.occurrences.len();
+        let global = |local: Option<usize>| local.map(|i| base + i);
+        let mut metrics: FxHashMap<usize, FunctionMetrics> = functions
+            .into_iter()
+            .zip(&recording.functions)
+            .map(|(metrics, occurrence)| (occurrence.node_id, metrics))
+            .collect();
+        for occurrence in &recording.functions {
+            let (kind, depth) = (occurrence.kind, occurrence.depth);
+            self.identities.record([
+                (false, kind, depth, occurrence.anchor),
+                (true, kind, depth, occurrence.end),
+            ]);
+            self.occurrences.push(Occurrence {
+                metrics: metrics.remove(&occurrence.node_id),
+                parent: global(occurrence.parent),
+                entry_cognitive: occurrence.entry_cognitive,
+                nesting_depth: occurrence.nesting_depth,
+            });
+        }
+        for mut increment in recording.increments {
+            increment.owner = global(increment.owner);
+            self.increments.push(increment);
+        }
+        for sequence in recording.sequences {
+            self.sequences.record(sequence.parts);
+            self.sequence_items
+                .push((global(sequence.owner), sequence.position));
+        }
+        for mut block in recording.blocks {
+            block.owner += base;
+            self.blocks.push(block);
+        }
+        self.max_nesting = self.max_nesting.max(recording.max_nesting);
+        self.global_statements |= global_statements > 0;
+        self.initializers = self.initializers.max(initializers);
+    }
+
+    /// The functions of every configuration, each written function once, replacing `functions`,
+    /// whose entries describe the physical file and are kept where a configuration shows the same
+    /// function.
+    pub fn finish(mut self, functions: &mut Vec<FunctionMetrics>) -> FileComplexity {
+        let physical = std::mem::take(functions);
+        let identity: Vec<usize> = (0..self.occurrences.len())
+            .map(|i| self.identities.root(i))
+            .collect();
+        let chain = |occurrence: Option<usize>| {
+            std::iter::successors(occurrence, |&i| self.occurrences[i].parent)
+        };
+        // The largest increment of each origin, per function and for the file.
+        let mut cognitive: FxHashMap<(usize, Origin), u64> = FxHashMap::default();
+        let mut cyclomatic: FxHashMap<(usize, Origin), u64> = FxHashMap::default();
+        let mut file_cognitive: FxHashMap<Origin, u64> = FxHashMap::default();
+        let mut file_cyclomatic: FxHashMap<Origin, u64> = FxHashMap::default();
+        for increment in &self.increments {
+            for i in chain(increment.owner) {
+                let entry = self.occurrences[i].entry_cognitive;
+                keep(
+                    &mut cognitive,
+                    (identity[i], increment.origin),
+                    increment.cognitive(entry),
+                );
+            }
+            keep(
+                &mut file_cognitive,
+                increment.origin,
+                increment.cognitive(0),
+            );
+            match increment.owner.filter(|_| increment.own_body) {
+                Some(owner) => keep(
+                    &mut cyclomatic,
+                    (identity[owner], increment.origin),
+                    increment.cyclomatic,
+                ),
+                None => keep(&mut file_cyclomatic, increment.origin, increment.cyclomatic),
+            }
+        }
+        let file_sequences = self.score_sequences(&identity, &mut cognitive);
+        let blocks = self.merge_blocks(&identity);
+        let mut built = self.build(physical, &identity, &cyclomatic, &cognitive, blocks);
+        built.sort_by_key(|f| (f.start_line, f.start_column, f.anchor));
+        let file = FileComplexity {
+            cyclomatic: built.iter().map(|f| f.cyclomatic_complexity).sum::<u64>()
+                + file_cyclomatic.values().sum::<u64>()
+                + u64::from(self.global_statements)
+                + self.initializers,
+            cognitive: file_cognitive.values().sum::<u64>() + file_sequences,
+            nesting: self.max_nesting,
+        };
+        *functions = built;
+        file
+    }
+
+    /// Scores each joined sequence once for each function it is in, in `cognitive`, and returns
+    /// how many sequences the file has.
+    fn score_sequences(
+        &mut self,
+        identity: &[usize],
+        cognitive: &mut FxHashMap<(usize, Origin), u64>,
+    ) -> u64 {
+        let mut sequences: FxHashMap<usize, (usize, Vec<usize>)> = FxHashMap::default();
+        for (item, &(owner, position)) in self.sequence_items.iter().enumerate() {
+            let entry = sequences
+                .entry(self.sequences.root(item))
+                .or_insert((position, Vec::new()));
+            entry.0 = entry.0.min(position);
+            let owners = std::iter::successors(owner, |&i| self.occurrences[i].parent);
+            entry.1.extend(owners.map(|i| identity[i]));
+        }
+        let count = sequences.len() as u64;
+        for (position, mut owners) in sequences.into_values() {
+            owners.sort_unstable();
+            owners.dedup();
+            for owner in owners {
+                cognitive.insert((owner, (position, SEQUENCE_KIND)), 1);
+            }
+        }
+        count
+    }
+
+    /// The blocks of each function: the branching constructs and nested functions of its own
+    /// body and of the functions nested in it, by origin.
+    fn merge_blocks(&mut self, identity: &[usize]) -> FxHashMap<usize, FxHashMap<Origin, Block>> {
+        let mut merged: FxHashMap<usize, FxHashMap<Origin, Block>> = FxHashMap::default();
+        for block in std::mem::take(&mut self.blocks) {
+            let owners: Vec<usize> =
+                std::iter::successors(Some(block.owner), |&i| self.occurrences[i].parent)
+                    .map(|i| identity[i])
+                    .collect();
+            for owner in owners {
+                let kept = merged
+                    .entry(owner)
+                    .or_default()
+                    .entry(block.origin)
+                    .or_insert_with(|| Block {
+                        origin: block.origin,
+                        span: block.span.clone(),
+                        start_line: block.start_line,
+                        end_line: block.end_line,
+                        name: block.name.clone(),
+                        owner,
+                    });
+                kept.span =
+                    kept.span.start.min(block.span.start)..kept.span.end.max(block.span.end);
+                kept.start_line = kept.start_line.min(block.start_line);
+                kept.end_line = kept.end_line.max(block.end_line);
+                if kept.name.is_none() {
+                    kept.name.clone_from(&block.name);
+                }
+            }
+        }
+        merged
+    }
+
+    fn build(
+        &mut self,
+        physical: Vec<FunctionMetrics>,
+        identity: &[usize],
+        cyclomatic: &FxHashMap<(usize, Origin), u64>,
+        cognitive: &FxHashMap<(usize, Origin), u64>,
+        mut blocks: FxHashMap<usize, FxHashMap<Origin, Block>>,
+    ) -> Vec<FunctionMetrics> {
+        let mut members: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+        for (i, &root) in identity.iter().enumerate() {
+            members.entry(root).or_default().push(i);
+        }
+        let mut own_cyclomatic: FxHashMap<usize, u64> = FxHashMap::default();
+        for (&(owner, _), &value) in cyclomatic {
+            *own_cyclomatic.entry(owner).or_default() += value;
+        }
+        let mut increments: FxHashMap<usize, Vec<(usize, u64)>> = FxHashMap::default();
+        for (&(owner, (position, _)), &value) in cognitive {
+            increments.entry(owner).or_default().push((position, value));
+        }
+        let mut physical: Vec<Option<FunctionMetrics>> = physical.into_iter().map(Some).collect();
+        let mut built = Vec::with_capacity(members.len());
+        let mut roots: Vec<_> = members.into_iter().collect();
+        roots.sort_unstable_by_key(|(root, _)| *root);
+        for (root, occurrences) in roots {
+            let mut increments = increments.remove(&root).unwrap_or_default();
+            increments.sort_unstable();
+            let total: u64 = increments.iter().map(|(_, value)| value).sum();
+            let reported = blocks
+                .remove(&root)
+                .map(|blocks| reported_blocks(blocks.into_values().collect(), &increments, total))
+                .unwrap_or_default();
+            let nesting_depth = (occurrences.iter())
+                .map(|&i| self.occurrences[i].nesting_depth)
+                .max()
+                .unwrap_or(0);
+            let shown: Vec<FunctionMetrics> = (occurrences.iter())
+                .filter_map(|&i| self.occurrences[i].metrics.take())
+                .collect();
+            let Some(mut function) = representative(shown, &mut physical) else {
+                continue;
+            };
+            function.cyclomatic_complexity = 1 + own_cyclomatic.get(&root).copied().unwrap_or(0);
+            function.cognitive_complexity = total;
+            function.cognitive_blocks = reported;
+            function.nesting_depth = nesting_depth;
+            built.push(function);
+        }
+        built
+    }
+}
+
+/// One function from the configurations that show it, spanning all of them: the physical file's
+/// entry where it describes one of them, as it measures the code as written, or else the earliest.
+fn representative(
+    mut shown: Vec<FunctionMetrics>,
+    physical: &mut [Option<FunctionMetrics>],
+) -> Option<FunctionMetrics> {
+    let start = shown.iter().map(|f| (f.start_line, f.start_column)).min()?;
+    let end = shown.iter().map(|f| (f.end_line, f.end_column)).max()?;
+    let mut anchors: Vec<usize> = shown.iter().map(|f| f.anchor).collect();
+    shown.sort_by_key(|f| (f.start_line, f.start_column));
+    let matched = shown.iter().find_map(|f| {
+        physical.iter().position(|p| {
+            p.as_ref().is_some_and(|p| {
+                (p.anchor, &p.name, p.end_line, p.end_column)
+                    == (f.anchor, &f.name, f.end_line, f.end_column)
+            })
+        })
+    });
+    let mut function = match matched.and_then(|i| physical[i].take()) {
+        Some(p) => p,
+        None => shown.swap_remove(0),
+    };
+    (function.start_line, function.start_column) = start;
+    (function.end_line, function.end_column) = end;
+    anchors.retain(|&a| a != function.anchor);
+    anchors.sort_unstable();
+    anchors.dedup();
+    function.alternate_anchors = anchors;
+    Some(function)
+}
+
+/// The reported blocks of a function from its merged blocks and its increments, sorted by position.
+fn reported_blocks(
+    mut blocks: Vec<Block>,
+    increments: &[(usize, u64)],
+    total: u64,
+) -> Vec<crate::types::CognitiveBlock> {
+    let mut sums = Vec::with_capacity(increments.len() + 1);
+    sums.push(0u64);
+    for (_, value) in increments {
+        sums.push(sums.last().unwrap() + value);
+    }
+    let within = |span: &Range<usize>| {
+        let from = increments.partition_point(|(position, _)| *position < span.start);
+        let to = increments.partition_point(|(position, _)| *position < span.end);
+        sums[to] - sums[from]
+    };
+    blocks.sort_by_key(|block| (block.span.start, std::cmp::Reverse(block.span.end)));
+    // Each block with the blocks directly inside it, built innermost first.
+    let mut open: Vec<(Range<usize>, CognitiveBlockNode)> = Vec::new();
+    let mut roots = Vec::new();
+    let close = |open: &mut Vec<(Range<usize>, CognitiveBlockNode)>,
+                 roots: &mut Vec<CognitiveBlockNode>| {
+        let (_, node) = open.pop().unwrap();
+        if node.cognitive_complexity == 0 {
+            return;
+        }
+        match open.last_mut() {
+            Some((_, parent)) => parent.children.push(node),
+            None => roots.push(node),
+        }
+    };
+    for block in blocks {
+        while open
+            .last()
+            .is_some_and(|(span, _)| span.end <= block.span.start)
+        {
+            close(&mut open, &mut roots);
+        }
+        let node = CognitiveBlockNode {
+            cognitive_complexity: within(&block.span),
+            name: block.name,
+            start_line: block.start_line,
+            end_line: block.end_line,
+            nesting_sensitive_count: 0,
+            children: Vec::new(),
+        };
+        open.push((block.span, node));
+    }
+    while !open.is_empty() {
+        close(&mut open, &mut roots);
+    }
+    crate::complexity::select_reported_blocks(&roots, total)
+}
+
+/// Keeps the larger of `value` and the value kept for `key`.
+fn keep<K: std::hash::Hash + Eq>(map: &mut FxHashMap<K, u64>, key: K, value: u64) {
+    if value > 0 {
+        let kept = map.entry(key).or_insert(0);
+        *kept = (*kept).max(value);
+    }
+}
+
+/// Items of every configuration, each identified by several keys, joined wherever two share a
+/// key.
+struct Joined<K> {
+    /// The item each key belongs to.
+    keys: FxHashMap<K, usize>,
+    parents: Vec<usize>,
+}
+
+impl<K> Default for Joined<K> {
+    fn default() -> Self {
+        Self {
+            keys: FxHashMap::default(),
+            parents: Vec::new(),
+        }
+    }
+}
+
+impl<K: std::hash::Hash + Eq> Joined<K> {
+    fn record(&mut self, keys: impl IntoIterator<Item = K>) {
+        let item = self.parents.len();
+        self.parents.push(item);
+        for key in keys {
+            if let Some(&other) = self.keys.get(&key) {
+                let (a, b) = (self.root(item), self.root(other));
+                self.parents[a] = b;
+            } else {
+                self.keys.insert(key, item);
+            }
+        }
+    }
+
+    fn root(&mut self, mut i: usize) -> usize {
+        while self.parents[i] != i {
+            self.parents[i] = self.parents[self.parents[i]];
+            i = self.parents[i];
+        }
+        i
+    }
+}

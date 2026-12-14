@@ -254,7 +254,8 @@ describe('measureCode: cognitive complexity and nesting', () => {
       [['else [[unlikely]] if (x == 0)'], []],
     ];
     for (const [guardedHeads, trailingHeads] of cases) {
-      const guarded = guardedHeads.map((head, index) => `#ifdef CASE_${index}\n${cppBranch(head)}#endif\n`).join('');
+      // `#if 1` makes no branch of its own, so only the spliced chain counts.
+      const guarded = guardedHeads.map((head) => `#if 1\n${cppBranch(head)}#endif\n`).join('');
       const trailing = trailingHeads.map(cppBranch).join('');
       expect(cppBranchMetrics(cppChain(guarded + trailing))).toEqual(
         cppBranchMetrics(cppChain([...guardedHeads, ...trailingHeads].map(cppBranch).join('')))
@@ -718,7 +719,7 @@ describe('measureCode: grammar-specific token handling', () => {
     ]);
   });
 
-  it.each(['c', 'cpp', 'csharp'])('takes the largest feasible function complexity in %s', (language) => {
+  it.each(['c', 'cpp', 'csharp'])('counts the code of every arm of a function in %s', (language) => {
     const source = [
       'int f(int x) {',
       '#if FEATURE',
@@ -737,76 +738,9 @@ describe('measureCode: grammar-specific token handling', () => {
     ].join('\n');
     const code = language === 'csharp' ? `class Example {\n${source}\n}` : source;
     const metrics = measureCode(code, { language });
-    expect(metrics.cyclomaticComplexity).toBe(5);
-    expect(metrics.functions).toMatchObject([{ name: 'f', cyclomaticComplexity: 5 }]);
-  });
-
-  it('reports the directive conditions of the configuration maximizing each complexity', () => {
-    const code = [
-      '#if FEATURE',
-      'int f(int x) {',
-      '#ifdef FAST',
-      '  if (x) { if (x > 1) return 1; }',
-      '#else',
-      '  switch (x) { case 1: return 1; case 2: return 2; case 3: return 3; }',
-      '#endif',
-      '  return 0;',
-      '}',
-      '#endif',
-      'int g(void) { return 0; }',
-    ].join('\n');
-    const functions = measureCode(code, { language: 'c' }).functions;
-    expect(functions).toMatchObject([
-      {
-        name: 'f',
-        cognitiveComplexity: 3,
-        cyclomaticComplexity: 4,
-        nestingDepth: 2,
-        maximizingConfigurations: {
-          cognitiveComplexity: [
-            { line: 1, satisfied: true },
-            { line: 3, satisfied: true },
-          ],
-          cyclomaticComplexity: [
-            { line: 1, satisfied: true },
-            { line: 3, satisfied: false },
-          ],
-          nestingDepth: [
-            { line: 1, satisfied: true },
-            { line: 3, satisfied: true },
-          ],
-        },
-      },
-      { name: 'g' },
-    ]);
-    expect(functions[1]?.maximizingConfigurations).toBeUndefined();
-  });
-
-  it('measures the file under a consistent configuration when different functions peak in different builds', () => {
-    const code = [
-      '#define ENABLED(value) ((value) == 3)',
-      'int first(int x) {',
-      '#if ENABLED(MODE)',
-      '  if (x) return 1;',
-      '#endif',
-      '#if defined(TRACE)',
-      '  if (x < 0) return 3;',
-      '#endif',
-      '  return 0;',
-      '}',
-      'int second(int x) {',
-      '#if MODE != 3',
-      '  if (x) return 2;',
-      '#endif',
-      '#if !defined(TRACE)',
-      '  if (x < 0) return 4;',
-      '#endif',
-      '  return 0;',
-      '}',
-    ].join('\n');
-    const metrics = measureCode(code, { language: 'c' });
-    expect(metrics.functions.map((fn) => fn.cyclomaticComplexity)).toEqual([3, 3]);
-    expect(metrics.cyclomaticComplexity).toBe(4);
+    // Six `if` statements, the `#if` of each group, and no path for `#else`.
+    expect(metrics.cyclomaticComplexity).toBe(9);
+    expect(metrics.functions).toMatchObject([{ name: 'f', cyclomaticComplexity: 9 }]);
   });
 
   it('counts a single C# top-level body when independent guards enable multiple statements', () => {
@@ -819,7 +753,7 @@ if (b) Print(b);
     expect(measureCode(code, { language: 'csharp' }).cyclomaticComplexity).toBe(3);
   });
 
-  it.each(['c', 'cpp'])('measures alternative signatures with their shared body in %s', (language) => {
+  it.each(['c', 'cpp'])('measures alternative signatures with their shared body as one function in %s', (language) => {
     const source = `#ifndef API_H
 #define API_H
 #ifdef WIDE
@@ -835,11 +769,11 @@ int narrow_sum(int n)
 }
 #endif`;
     const metrics = measureCode(source, { language });
-    expect(metrics.functions.map((fn) => [fn.name, fn.cyclomaticComplexity])).toEqual([
-      ['wide_sum', 2],
-      ['narrow_sum', 2],
+    // The `#ifdef CHECKED` in the body counts like an `if`; the groups outside it add nothing.
+    expect(metrics.functions.map((fn) => [fn.name, fn.startLine, fn.endLine, fn.cyclomaticComplexity])).toEqual([
+      ['wide_sum', 4, 13, 3],
     ]);
-    expect(metrics.cyclomaticComplexity).toBe(2);
+    expect(metrics.cyclomaticComplexity).toBe(3);
   });
 
   it('includes the C17 configuration where true is an undefined preprocessing name', () => {
@@ -852,7 +786,8 @@ int narrow_sum(int n)
 #endif
       return 0;
     }`;
-    expect(measureCode(code, { language: 'c' }).functions[0]?.cyclomaticComplexity).toBe(3);
+    // In C both arms can be compiled, so the group branches; in C++ only the first arm can.
+    expect(measureCode(code, { language: 'c' }).functions[0]?.cyclomaticComplexity).toBe(5);
     expect(measureCode(code, { language: 'cpp' }).functions[0]?.cyclomaticComplexity).toBe(2);
   });
 
@@ -882,9 +817,10 @@ int check(int x) {
       return 0;
     }`;
     expect(measureCode(code, { language: 'c' }).cyclomaticComplexity).toBe(1);
-    expect(measureCode(code.replace('2100', '1100'), { language: 'c' }).cyclomaticComplexity).toBe(2);
+    // The `#if`, its `&&`, and the `if`.
+    expect(measureCode(code.replace('2100', '1100'), { language: 'c' }).cyclomaticComplexity).toBe(4);
     const hex = code.replace('__LINE__ == 100 && JOIN(1, __LINE__) == 2100', 'JOIN(0x, __LINE__) == 0x123');
-    expect(measureCode(hex, { language: 'c' }).cyclomaticComplexity).toBe(2);
+    expect(measureCode(hex, { language: 'c' }).cyclomaticComplexity).toBe(3);
     const high = hex.replace('JOIN(0x, __LINE__) == 0x123', '__LINE__ == 100 && JOIN(0x8000000000000, __LINE__) < 0');
     expect(measureCode(high, { language: 'c' }).cyclomaticComplexity).toBe(1);
   });
@@ -908,26 +844,27 @@ int check(int x) {
 int f(int x) {
 #if __has_cpp_attribute(ATTR)
   if (x > 0) return 1;
-#endif
 #if !__has_cpp_attribute(gnu :: always_inline)
   if (x < 0) return 2;
 #endif
+#endif
   return 0;
 }`;
-    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    // No configuration compiles the inner arm, so only the outer `#if` and its `if` count.
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(3);
   });
 
   it('keeps repeated external macro calls with token-fragment arguments consistent', () => {
     const source = `int f(int x) {
 #if CHECK(VERSION, < 5)
   if (x > 0) return 1;
-#endif
 #if !CHECK(VERSION, < 5)
   if (x < 0) return 2;
 #endif
+#endif
   return 0;
 }`;
-    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(3);
   });
 
   it('uses the same header availability for an expanded stringified path and a literal', () => {
@@ -937,86 +874,33 @@ int f(int x) {
 int f(int n) {
 #if __has_include(QUOTE(HEADER))
   if (n > 0) return 1;
-#endif
 #if !__has_include("foo.h")
   if (n < 0) return 2;
 #endif
+#endif
   return 0;
 }`;
-    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(3);
     const optional = source
       .replace('#define HEADER foo.h', '#define PATH(opt) opt config.h\n#define EMPTY')
       .replace('QUOTE(HEADER)', 'QUOTE(platform/PATH(EMPTY))')
       .replace('"foo.h"', '"platform/config.h"');
-    expect(measureCode(optional, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    expect(measureCode(optional, { language: 'cpp' }).cyclomaticComplexity).toBe(3);
   });
 
-  it('finds independent sibling choices for cyclomatic and cognitive complexity', () => {
-    const code = `int f(int x, int y, int z) {
-#if A
-  if (x) { if (y) return 1; }
-#else
-  if (x || y || z) return 2;
-#endif
-#if B
-  while (z) { if (y) break; }
-#else
-  if (y && x && z) return 3;
-#endif
-  return 0;
-}`;
-    expect(measureCode(code, { language: 'cpp' }).functions[0]).toMatchObject({
-      cyclomaticComplexity: 7,
-      cognitiveComplexity: 6,
-    });
-  });
-
-  it('reports each guarded function at its own maximum inside a header guard', () => {
-    const code = `#ifndef COUNTERS_H
-#define COUNTERS_H
-int first(int x) {
-#ifdef TRACE_FIRST
-  if (x) x++;
-#endif
-#ifdef DEBUG
-  if (x > 1) x++;
-#endif
-  return x;
-}
-int second(int x) {
-#ifdef TRACE_SECOND
-  if (x) x++;
-#endif
-#ifndef DEBUG
-  if (x > 1) x++;
-  if (x > 2) x++;
-#endif
-  return x;
-}
-#endif`;
-    const metrics = measureCode(code, { language: 'c' });
-    expect(metrics.functions.map((f) => f.cyclomaticComplexity)).toEqual([3, 4]);
-    expect(metrics.cyclomaticComplexity).toBe(6);
-  });
-
-  it('keeps a C# symbol named defined consistent across methods', () => {
+  it('reads a C# symbol named defined as one symbol', () => {
     const code = `class A {
       int F(int x) {
 #if defined
         if (x > 0) return 1;
-#endif
-        return 0;
-      }
-      int G(int x) {
 #if !defined
         if (x < 0) return 2;
+#endif
 #endif
         return 0;
       }
     }`;
-    const metrics = measureCode(code, { language: 'csharp' });
-    expect(metrics.functions.map((f) => f.cyclomaticComplexity)).toEqual([2, 2]);
-    expect(metrics.cyclomaticComplexity).toBe(3);
+    expect(measureCode(code, { language: 'csharp' }).functions.map((f) => f.cyclomaticComplexity)).toEqual([3]);
   });
 
   it('rescans a macro name built from a configurable line number', () => {
@@ -1030,7 +914,7 @@ int check(int x) {
 #endif
       return 0;
     }`;
-    expect(measureCode(code, { language: 'cpp' }).cyclomaticComplexity).toBe(2);
+    expect(measureCode(code, { language: 'cpp' }).cyclomaticComplexity).toBe(4);
     expect(
       measureCode(code.replace('SWITCH_100(x) (x)', 'SWITCH_100(x) 0'), { language: 'cpp' }).cyclomaticComplexity
     ).toBe(1);
@@ -1040,22 +924,17 @@ int check(int x) {
     const source = String.raw`#ifndef EXAMPLE_H
 #define EXAMPLE_H
 #define CODE(...) (0 __VA_OPT__(+ (__VA_ARGS__)))
-int first(int x) {
+int f(int x) {
 #if MODE == CODE(U'\N{LATIN CAPITAL LETTER A}')
   if (x) return 1;
-#endif
-  return 0;
-}
-int second(int x) {
 #if MODE != 65 && CODE() == 0
   if (x) return 2;
+#endif
 #endif
   return 0;
 }
 #endif`;
-    const metrics = measureCode(source, { language: 'cpp' });
-    expect(metrics.functions.map((fn) => fn.cyclomaticComplexity)).toEqual([2, 2]);
-    expect(metrics.cyclomaticComplexity).toBe(3);
+    expect(measureCode(source, { language: 'cpp' }).cyclomaticComplexity).toBe(3);
   });
 
   it('includes decisions after mutually exclusive C++ closing braces', () => {
@@ -1072,12 +951,13 @@ int second(int x) {
       '  return x;',
       '}',
     ].join('\n');
+    // The `if`, the `#ifdef`, and the `while`.
     expect(measureCode(guarded, { language: 'cpp' }).functions).toMatchObject([
-      { name: 'f', cyclomaticComplexity: 3, endLine: 11 },
+      { name: 'f', cyclomaticComplexity: 4, endLine: 11 },
     ]);
   });
 
-  it('attributes conditional C# statements and tokens to each feasible method', () => {
+  it('counts the statements of every C# arm in the method whose headers share them', () => {
     const source = `class Example {
 #if FAST
 int Fast(int x) {
@@ -1090,22 +970,13 @@ x += 1;
 x *= 2;
 x -= 3;
 #endif
-#if CHECK
 if (x > 0) return x;
 return 0;
 }
-#else
-return x;
-}
-#endif
 }`;
-    const endings = 'if (x > 0) return x; return 0; return x;';
-    const control = `class Example {
-      int Fast(int x) { x += 1; ${endings} }
-      int Slow(int x) { x *= 2; x -= 3; ${endings} }
-    }`;
+    const control = 'class Example {\n  int Fast(int x) { x += 1; x *= 2; x -= 3; if (x > 0) return x; return 0; }\n}';
     const [actual, expected] = [source, control].map((code) =>
-      measureCode(code, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.ncss, fn.halstead])
+      measureCode(code, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.ncss])
     );
     expect(actual).toEqual(expected);
   });
@@ -1127,7 +998,7 @@ return x;
       measureCode(source, { language: 'csharp' }).functions.map((fn) => [fn.name, fn.cyclomaticComplexity])
     ).toEqual([
       ['Template', 1],
-      ['Size', 2],
+      ['Size', 3],
     ]);
   });
 
@@ -1149,8 +1020,9 @@ return x;
       '  return 1;',
       '}',
     ].join('\n');
+    // The `catch` and both `#ifdef`s.
     expect(measureCode(code, { language: 'cpp' }).functions).toMatchObject([
-      { name: 'f', cyclomaticComplexity: 2, endLine: 10 },
+      { name: 'f', cyclomaticComplexity: 4, endLine: 10 },
     ]);
   });
 
@@ -1165,8 +1037,9 @@ return x;
       '  return 0;',
       '}',
     ].join('\n');
+    // The `if` and its sequence of `&&` score 2, and the `#ifdef` in its condition scores 2.
     expect(measureCode(code, { language: 'c' }).functions).toMatchObject([
-      { name: 'f', cyclomaticComplexity: 4, cognitiveComplexity: 2 },
+      { name: 'f', cyclomaticComplexity: 5, cognitiveComplexity: 4 },
     ]);
   });
 
@@ -1291,6 +1164,241 @@ return x;
     const labeled =
       'fun f(xs: List<Int>) {\n  outer@ for (x in xs) {\n    for (y in xs) {\n      if (x == y) break@outer\n    }\n  }\n}\n';
     expect(measureCode(labeled, { language: 'kotlin' }).functions[0]?.cognitiveComplexity).toBe(7);
+  });
+});
+
+function complexities(code: string, language: string): number[][] {
+  const metrics = measureCode(code, { language });
+  return [
+    [metrics.cyclomaticComplexity, metrics.cognitiveComplexity, metrics.nestingDepth],
+    ...metrics.functions.map((fn) => [fn.cyclomaticComplexity, fn.cognitiveComplexity, fn.nestingDepth]),
+  ];
+}
+
+function inClass(code: string, language: string): string {
+  return language === 'csharp' ? `class C {\n${code.replaceAll('int f(', 'int F(')}}\n` : code;
+}
+
+/** The file's cyclomatic and cognitive complexity after `edit`. */
+function ossComplexities(file: string, language: string, edit = (code: string): string => code): [number, number] {
+  const metrics = measureCode(edit(readFixture(`oss/${file}`)), { language });
+  return [metrics.cyclomaticComplexity, metrics.cognitiveComplexity];
+}
+
+/** Replaces each pair's first text, which the code must hold, with its second. */
+function replacing(...pairs: [string, string][]): (code: string) => string {
+  return (code) => {
+    for (const [from, to] of pairs) {
+      expect(code).toContain(from);
+      code = code.replace(from, to);
+    }
+    return code;
+  };
+}
+
+// C, C++, and C# files are measured as written: the code of every arm that some configuration
+// compiles counts, and conditional groups inside function bodies count like the control flow
+// they express.
+describe('measureCode: conditional directives as written', () => {
+  const heavy = 'int f(int a, int b) {\n  if (a) {\n    if (b) {\n      return 1;\n    }\n  }\n  return 0;\n}\n';
+  const light = 'int f(int a, int b) {\n  if (a) {\n    return 1;\n  }\n  return 0;\n}\n';
+
+  it.each(['c', 'cpp', 'csharp'])(
+    'scores conditional groups in a function body like if statements in %s',
+    (language) => {
+      const code = `int f(int x) {
+#if defined(_WIN32)
+  if (x) return 1;
+#endif
+#if defined(__APPLE__)
+  if (x > 1) return 2;
+#endif
+#if defined(__linux__)
+  if (x > 2) return 3;
+#endif
+  return 0;
+}
+`;
+      // Each `#if` scores like an `if` (cognitive 1), and each `if` inside an arm nests one level deeper (2).
+      expect(complexities(inClass(code, language), language)).toEqual([
+        [7, 9, 2],
+        [7, 9, 2],
+      ]);
+    }
+  );
+
+  it.each(['c', 'cpp', 'csharp'])('measures both versions of a function in %s', (language) => {
+    const [open, otherwise] = language === 'csharp' ? ['#if A', '#else'] : ['#ifdef A', '#else'];
+    const code = `${open}\n${inClass(heavy, language)}${otherwise}\n${inClass(light, language)}#endif\n`;
+    const metrics = measureCode(code, { language });
+    expect(metrics.functions.map((fn) => [fn.startLine, fn.cognitiveComplexity])).toMatchObject([
+      [expect.any(Number), 3],
+      [expect.any(Number), 1],
+    ]);
+    expect([metrics.cyclomaticComplexity, metrics.cognitiveComplexity, metrics.nestingDepth]).toEqual([5, 4, 2]);
+  });
+
+  it.each(['c', 'cpp', 'csharp'])(
+    'adds nothing for a group whose arm every or no configuration compiles in %s',
+    (language) => {
+      const body = (guarded: string): string =>
+        inClass(`int f(int x) {\n${guarded}  if (x > 2) return 3;\n  return 0;\n}\n`, language);
+      expect(complexities(body('#if 0\n  if (x) return 1;\n#endif\n'), language)).toEqual(
+        complexities(body(''), language)
+      );
+      expect(complexities(body('#if 1\n  if (x) return 2;\n#endif\n'), language)).toEqual(
+        complexities(body('  if (x) return 2;\n'), language)
+      );
+    }
+  );
+
+  it.each(['c', 'cpp'])('scores #elif and #else like else if and else in %s', (language) => {
+    // `#if`: 1 + 2 operators in 2 sequences; `#elif`: 1 + 1 operator; `#else`: cognitive 1.
+    const code =
+      'int f(int x) {\n#if defined(A) && defined(B) || C\n  x++;\n#elif D || E\n  x--;\n#else\n  x = 0;\n#endif\n  return x;\n}\n';
+    expect(complexities(code, language)).toEqual([
+      [6, 6, 1],
+      [6, 6, 1],
+    ]);
+  });
+
+  it.each(['c', 'cpp'])('adds nothing for conditional groups outside function bodies in %s', (language) => {
+    const code = '#ifndef H\n#define H\n#if defined(A) && B\nint f(void) { return 0; }\n#endif\n#endif\n';
+    expect(complexities(code, language)).toEqual([
+      [1, 0, 0],
+      [1, 0, 0],
+    ]);
+  });
+
+  it('fails when the configurations exceed the work limit', () => {
+    // Showing that no configuration compiles the last arm takes every combination of the flags.
+    const flags = Array.from(
+      { length: 13 },
+      (_, i) => `#ifdef F${i}\n#define X${i} 1\n#else\n#define X${i} 0\n#endif\n`
+    );
+    const sum = Array.from({ length: 13 }, (_, i) => `X${i}`).join(' + ');
+    expect(() => measureCode(`${flags.join('')}#if ${sum} > 13\nint x;\n#endif\n`, { language: 'c' })).toThrow(
+      'preprocessor configuration analysis exceeded its work limit before covering every feasible configuration'
+    );
+  });
+
+  it('scores one sequence for a logical chain whose first operand is in an #if arm', () => {
+    // At lines 722-729, the `||` chain starts with an operand written only in an #ifndef arm.
+    const [cyclomatic, cognitive] = ossComplexities('curl-http.c', 'c');
+    expect(
+      ossComplexities(
+        'curl-http.c',
+        'c',
+        replacing(['    (conn->bits.httpproxy && conn->bits.proxy_user_passwd) ||\n', ''])
+      )
+    ).toEqual([cyclomatic - 2, cognitive - 1]);
+  }, 60_000);
+
+  it('scores one sequence for a logical chain whose operators are in separate #ifdef arms', () => {
+    // At lines 2624-2631, `ssl_ver` is followed by two `&&` operands, each in its own #ifdef arm.
+    const [cyclomatic, cognitive] = ossComplexities('curl-openssl.c', 'c');
+    expect(
+      ossComplexities(
+        'curl-openssl.c',
+        'c',
+        replacing(['  if(ssl_ver\n#ifdef SSL3_RT_HEADER', '  if(ssl_ver && (1)\n#ifdef SSL3_RT_HEADER'])
+      )
+    ).toEqual([cyclomatic + 1, cognitive]);
+  }, 60_000);
+
+  it('scores one sequence for a logical chain with an operand in an #if arm', () => {
+    // At lines 425-429, `|| flush == Z_TREES` is written only in an #if arm of the `||` chain.
+    const [cyclomatic, cognitive] = ossComplexities('zstd-zstd_zlibwrapper.c', 'c');
+    expect(ossComplexities('zstd-zstd_zlibwrapper.c', 'c', replacing(['        || flush == Z_TREES\n', '']))).toEqual([
+      cyclomatic - 1,
+      cognitive,
+    ]);
+  });
+
+  it('nests an #if between an if branch and its else at the level of the if', () => {
+    // At lines 140-145, `#if defined(HAVE_GSSAPI) || defined(USE_WINDOWS_SSPI)` wraps the `else` of an `if`.
+    const [cyclomatic, cognitive] = ossComplexities('curl-vauth.c', 'c');
+    expect(
+      ossComplexities(
+        'curl-vauth.c',
+        'c',
+        replacing(
+          ['#if defined(HAVE_GSSAPI) || defined(USE_WINDOWS_SSPI)\n  else', '  else'],
+          ['    valid = TRUE;\n#endif\n', '    valid = TRUE;\n']
+        )
+      )
+    ).toEqual([cyclomatic - 2, cognitive - 2]);
+  });
+
+  it('nests an #if that guards an else-if link after its else at the level of the chain', () => {
+    // At lines 244-249, `#if !defined(CURL_DISABLE_DIGEST_AUTH)` guards a link of an else-if chain
+    // whose preceding `else` is written before the directive. The `#if` scores 1, and the `if` in
+    // its arm, which starts the chain where no earlier link is compiled, nests one level deeper.
+    const [cyclomatic, cognitive] = ossComplexities('curl-ldap.c', 'c');
+    expect(
+      ossComplexities(
+        'curl-ldap.c',
+        'c',
+        replacing(
+          ['  else\n#endif\n#if !defined(CURL_DISABLE_DIGEST_AUTH)\n', '  else\n#endif\n'],
+          ['    method = LDAP_AUTH_DIGEST;\n  }\n  else\n#endif\n', '    method = LDAP_AUTH_DIGEST;\n  }\n  else\n']
+        )
+      )
+    ).toEqual([cyclomatic - 1, cognitive - 2]);
+  });
+
+  it('nests code after #endif by the block it is in, not by the arm that opened the block', () => {
+    // At line 1428, `if(pollrc < 0)` is inside the `if` that each arm of lines 1414-1418 opens, but outside both arms.
+    const [, cognitive] = ossComplexities('curl-multi.c', 'c');
+    expect(ossComplexities('curl-multi.c', 'c', replacing(['if(pollrc < 0) {', '{']))[1]).toBe(cognitive - 2);
+  }, 60_000);
+
+  it('scores a group in a braceless if body the same whether its arm starts with a #define', () => {
+    // At lines 47-55, the `#if` is the body of `if(protocol == IPPROTO_TCP)`, and its first arm opens with a nested `#ifndef` and `#define`.
+    expect(ossComplexities('curl-tool_cb_soc.c', 'c', replacing(['#  define IPPROTO_MPTCP 262\n', '']))).toEqual(
+      ossComplexities('curl-tool_cb_soc.c', 'c')
+    );
+  });
+
+  it('measures the same whether a #define continues onto the next line', () => {
+    // At lines 54-55, the replacement list holds an identifier with an `R` and string literals, but no raw string literal.
+    expect(
+      ossComplexities('curl-upload-pausing.c', 'c', replacing(['"-%" \\\n                                  ', '"-%"']))
+    ).toEqual(ossComplexities('curl-upload-pausing.c', 'c'));
+  });
+
+  it('scores a group in a lambda that a member initializer list holds', () => {
+    // At lines 49-56, the #ifdef group is in the lambda that initializes `m_socket_provider`, outside the constructor's body.
+    const [cyclomatic, cognitive] = ossComplexities('realm-core-sync_client.hpp', 'cpp');
+    expect(
+      ossComplexities(
+        'realm-core-sync_client.hpp',
+        'cpp',
+        replacing(
+          ['#ifdef __EMSCRIPTEN__\n            return std::make_shared<EmscriptenSocketProvider>();\n#else\n', ''],
+          ['#endif\n        }())', '        }())']
+        )
+      )
+    ).toEqual([cyclomatic - 1, cognitive - 3]);
+  });
+
+  it('scores the logical operator in a C# #elif condition inside a method', () => {
+    const [cyclomatic, cognitive] = ossComplexities('newtonsoft-json-DefaultSerializationBinder.cs', 'csharp');
+    expect(
+      ossComplexities(
+        'newtonsoft-json-DefaultSerializationBinder.cs',
+        'csharp',
+        replacing(['#elif DOTNET || PORTABLE', '#elif DOTNET'])
+      )
+    ).toEqual([cyclomatic - 1, cognitive - 1]);
+  });
+
+  it('counts a C# method whose expression body differs per #if arm as one method', () => {
+    expect(measureCode(readFixture('oss/polly-KeyHelper.cs'), { language: 'csharp' }).functions).toHaveLength(1);
+  });
+
+  it('measures a header of compiler-detection arms that hold only directives', () => {
+    expect(measureCode(readFixture('oss/nlohmann-json-hedley.hpp'), { language: 'cpp' }).functions).toEqual([]);
   });
 });
 

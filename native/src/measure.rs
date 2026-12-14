@@ -34,12 +34,10 @@ pub fn measure(
         include_cross_file_data,
         duplication_settings,
     )?;
-    if let Some((cyclomatic, cognitive, nesting)) =
-        apply_configurations(&mut metrics.functions, &physical, language, false)?
-    {
-        metrics.cyclomatic_complexity = cyclomatic;
-        metrics.cognitive_complexity = cognitive;
-        metrics.nesting_depth = nesting;
+    if let Some(file) = apply_configurations(&mut metrics.functions, &physical, language, false)? {
+        metrics.cyclomatic_complexity = file.cyclomatic;
+        metrics.cognitive_complexity = file.cognitive;
+        metrics.nesting_depth = file.nesting;
         metrics.max_cognitive_complexity = metrics
             .functions
             .iter()
@@ -83,7 +81,7 @@ fn measure_source<'a>(
         }
     });
     let (configured, halstead_counts) =
-        measure_functions(root, code, language, candidates, None, false);
+        measure_functions(root, code, language, candidates, None, false, None);
     let function_metrics = configured.functions;
     let tokenized = tokenize(root, code);
 
@@ -133,40 +131,67 @@ pub(crate) struct Configuration {
     pub cognitive_complexity: u64,
     pub nesting_depth: u64,
     ncss: u64,
+    initializers: u64,
+    recording: Option<crate::recording::Recording>,
 }
 
+/// Measures a C, C++, or C# file with conditional directives as written: every configuration of
+/// a covering set, merged by original position. Replaces `functions`, measured from the physical
+/// file, and returns the file's complexity, or `None` for a file without conditional directives.
 fn apply_configurations(
     functions: &mut Vec<FunctionMetrics>,
     physical: &Source<'_>,
     language: &LanguageDefinition,
     include_tokens: bool,
-) -> Result<Option<(u64, u64, u64)>, String> {
+) -> Result<Option<crate::conditional::FileComplexity>, String> {
+    let Some(directives) = crate::preprocessor::read(physical, language.name)? else {
+        return Ok(None);
+    };
+    let plan = crate::conditional::Plan::new(&directives, physical, language)?;
+    let originals: PhysicalFunctions = functions
+        .iter()
+        .map(|f| ((f.anchor, f.name.clone()), f))
+        .collect();
     let mut counts = crate::conditional_counts::ConditionalCounts::new(physical);
-    let maximum =
-        crate::preprocessor::apply_maxima(functions, physical, language.name, |view, original| {
-            measure_projection(
-                &view.text,
-                language,
-                Some(original),
-                include_tokens,
-                |node, function, code| {
-                    if let Some(counts) = &mut counts {
-                        counts.observe(
-                            node,
-                            function,
-                            code,
-                            &view.conditions,
-                            LanguageSets::of(language),
-                        );
-                    }
-                },
-            )
-            .map(|(c, _)| c)
-        })?;
+    let mut merged = crate::conditional::Merged::default();
+    for selection in &plan.selections {
+        let text = plan.text(selection);
+        let configuration = measure_projection(
+            &text,
+            language,
+            Some(&originals),
+            include_tokens,
+            Some((&plan, selection)),
+            |node, function, code| {
+                if let Some(counts) = &mut counts {
+                    counts.observe(
+                        node,
+                        function,
+                        code,
+                        &selection.conditions,
+                        LanguageSets::of(language),
+                    );
+                }
+            },
+        )?
+        .0;
+        plan.merge(
+            &mut merged,
+            selection,
+            crate::conditional::Measured {
+                recording: configuration.recording.unwrap_or_default(),
+                functions: configuration.functions,
+                global_statements: configuration.global_statements,
+                initializers: configuration.initializers,
+            },
+        );
+    }
+    drop(originals);
+    let file = merged.finish(functions);
     if let Some(counts) = counts {
         counts.apply(functions);
     }
-    Ok(maximum)
+    Ok(Some(file))
 }
 
 fn measure_projection<'a>(
@@ -174,6 +199,10 @@ fn measure_projection<'a>(
     language: &LanguageDefinition,
     original: Option<&PhysicalFunctions<'_>>,
     include_tokens: bool,
+    plan: Option<(
+        &crate::conditional::Plan<'_>,
+        &crate::preprocessor::Selection,
+    )>,
     mut observe: impl FnMut(Node<'_>, &FunctionMetrics, &Source<'_>),
 ) -> Result<(Configuration, Source<'a>), String> {
     let (tree, source) = parse_source(code, language)?;
@@ -191,15 +220,22 @@ fn measure_projection<'a>(
         .copied()
         .filter(|&n| measured_function(n, sets))
         .collect();
-    let configuration = measure_functions(
-        root,
-        &source,
-        language,
-        candidates,
-        original,
-        include_tokens,
-    )
-    .0;
+    let measure = |scan: Option<&crate::complexity::Scan<'_>>| {
+        measure_functions(
+            root,
+            &source,
+            language,
+            candidates,
+            original,
+            include_tokens,
+            scan,
+        )
+        .0
+    };
+    let configuration = match plan {
+        Some((plan, selection)) => plan.scan(selection, root, |scan| measure(Some(scan))),
+        None => measure(None),
+    };
     for (node, function) in function_nodes.into_iter().zip(&configuration.functions) {
         observe(node, function, &source);
     }
@@ -212,6 +248,7 @@ fn measured_function(node: Node<'_>, sets: &LanguageSets) -> bool {
         && is_implemented_function(node)
 }
 
+// code-gauge-allow functionParameterCount -- a configuration passes its scan beside the physical functions that the other options already describe
 fn measure_functions<'t>(
     root: Node<'t>,
     code: &Source<'_>,
@@ -219,6 +256,7 @@ fn measure_functions<'t>(
     candidates: Vec<Node<'t>>,
     original: Option<&PhysicalFunctions<'_>>,
     include_tokens: bool,
+    scan: Option<&crate::complexity::Scan<'_>>,
 ) -> (Configuration, Option<HalsteadCounts>) {
     let sets = LanguageSets::of(language);
     let functions: Vec<Node<'_>> = candidates
@@ -227,7 +265,7 @@ fn measure_functions<'t>(
         .filter(|&node| measured_function(node, sets))
         .collect();
 
-    let body_metrics = physical_body_metrics(root, code, sets);
+    let mut body_metrics = physical_body_metrics(root, code, sets, scan);
     let (file_counts, mut halstead, dep_degrees) = if original.is_none() {
         let (file_counts, halstead) = measure_halstead(root, &functions, code);
         (
@@ -256,13 +294,7 @@ fn measure_functions<'t>(
                     &inline_namespaces,
                 )
             });
-            let anchor = node
-                .child_by_field_name("name")
-                .or_else(|| {
-                    crate::functions::declarator_name_node(node.child_by_field_name("declarator"))
-                })
-                .unwrap_or(*node)
-                .start_byte();
+            let anchor = crate::functions::function_anchor(*node);
             let previous = original
                 .and_then(|m| m.get(&(anchor, name.clone())))
                 .filter(|f| {
@@ -287,13 +319,6 @@ fn measure_functions<'t>(
                     Vec::new()
                 },
                 anchor,
-                body_range: node
-                    .child_by_field_name("body")
-                    .or_else(|| {
-                        node.child_by_field_name("value")
-                            .filter(|n| n.kind() == "arrow_expression_clause")
-                    })
-                    .map(|n| n.start_byte()..n.end_byte()),
                 alternate_anchors: Vec::new(),
                 name,
                 container_name,
@@ -310,7 +335,6 @@ fn measure_functions<'t>(
                 // implementations (PMD, SonarQube analyzers) omit it.
                 cognitive_complexity: body_metrics.cognitive_complexity,
                 cognitive_blocks: body_metrics.cognitive_blocks.clone(),
-                maximizing_configurations: Default::default(),
                 nesting_depth: body_metrics.nesting_depth,
                 ncss: body_metrics.ncss,
                 parameter_count: count_parameters(*node, code),
@@ -321,13 +345,14 @@ fn measure_functions<'t>(
         .collect();
 
     let global_statements = module_statements(root, language);
+    let initializers = count_initializer_blocks(&candidates);
     let cyclomatic_complexity = function_metrics
         .iter()
         .map(|function| function.cyclomatic_complexity)
         .sum::<u64>()
         + body_metrics.top_level_decisions
         + u64::from(global_statements > 0)
-        + count_initializer_blocks(&candidates);
+        + initializers;
     (
         Configuration {
             global_statements,
@@ -336,9 +361,19 @@ fn measure_functions<'t>(
             cognitive_complexity: body_metrics.cognitive_complexity,
             nesting_depth: body_metrics.nesting_depth,
             ncss: body_metrics.ncss,
+            initializers,
+            recording: body_metrics.recording.take(),
         },
         file_counts,
     )
+}
+
+/// The body of a function, or the expression body of a C# property or indexer.
+pub(crate) fn function_body(node: Node<'_>) -> Option<Node<'_>> {
+    node.child_by_field_name("body").or_else(|| {
+        node.child_by_field_name("value")
+            .filter(|n| n.kind() == "arrow_expression_clause")
+    })
 }
 
 /// Initializer blocks run code of their own, so each is a component like a function: Java static
@@ -365,8 +400,9 @@ fn physical_body_metrics(
     root: Node<'_>,
     code: &Source<'_>,
     sets: &LanguageSets,
+    scan: Option<&crate::complexity::Scan<'_>>,
 ) -> crate::complexity::BodyMetrics {
-    let mut metrics = measure_function_body_metrics(root, sets, code);
+    let mut metrics = measure_function_body_metrics(root, sets, code, scan);
     if code.csharp_arms.is_none() {
         return metrics;
     }
@@ -494,7 +530,7 @@ pub fn collect_function_token_sequences(
     let code = normalize_line_endings(code, language.name);
     if crate::preprocessor::has_directive_marker(&code, language.name) {
         let (mut configured, source) =
-            measure_projection(&code, language, None, true, |_, _, _| {})?;
+            measure_projection(&code, language, None, true, None, |_, _, _| {})?;
         apply_configurations(&mut configured.functions, &source, language, true)?;
         return Ok(configured.functions.into_iter().map(|f| f.tokens).collect());
     }
@@ -562,7 +598,7 @@ fn collect_token_symbols(
 
 /// Parses the source from UTF-16, matching node-tree-sitter's JavaScript string semantics:
 /// tree-sitter's error recovery differs between input encodings for malformed non-ASCII source.
-fn parse_source<'a>(
+pub(crate) fn parse_source<'a>(
     code: &'a str,
     language: &LanguageDefinition,
 ) -> Result<(tree_sitter::Tree, Source<'a>), String> {

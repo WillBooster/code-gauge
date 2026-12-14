@@ -1,4 +1,4 @@
-use super::{structure::Structure, Directive, Header};
+use super::{structure::Group, Directive, Header};
 use std::collections::{BTreeMap, BTreeSet};
 
 enum Need<'a> {
@@ -8,17 +8,14 @@ enum Need<'a> {
 
 pub(super) fn required(
     headers: &[Header],
-    structure: &Structure,
+    groups: &[Group],
     needed: impl Fn(usize) -> bool,
 ) -> Vec<bool> {
-    if !structure.complete {
-        return vec![true; headers.len()];
-    }
     let local = writers(headers);
     let invalid = fallible_macros(headers);
     let mut live = vec![false; headers.len()];
-    let (owners, mut pending) = roots(headers, structure, &invalid, needed);
-    if !follow(&mut pending, headers, structure, &local, &owners, &mut live) {
+    let (owners, mut pending) = roots(headers, groups, &invalid, needed);
+    if !follow(&mut pending, headers, groups, &local, &owners, &mut live) {
         return vec![true; headers.len()];
     }
     for (i, header) in headers.iter().enumerate() {
@@ -26,7 +23,7 @@ pub(super) fn required(
             header.directive,
             Directive::Else | Directive::End | Directive::Error
         ) {
-            live[i] = owners[i].is_none_or(|id| live[structure.groups[id].tests[0]]);
+            live[i] = owners[i].is_none_or(|id| live[groups[id].tests[0]]);
         }
     }
     live
@@ -48,7 +45,7 @@ fn writers(headers: &[Header]) -> BTreeMap<&str, Vec<usize>> {
 
 fn roots<'a>(
     headers: &'a [Header],
-    structure: &Structure,
+    groups: &[Group],
     invalid: &BTreeSet<&str>,
     needed: impl Fn(usize) -> bool,
 ) -> (Vec<Option<usize>>, Vec<Need<'a>>) {
@@ -74,7 +71,7 @@ fn roots<'a>(
             pending.extend(group.map(Need::Group));
         }
         if matches!(header.directive, Directive::End) {
-            group = structure.groups[group.unwrap()].parent;
+            group = groups[group.unwrap()].parent;
         }
     }
     (owners, pending)
@@ -83,7 +80,7 @@ fn roots<'a>(
 fn follow<'a>(
     pending: &mut Vec<Need<'a>>,
     headers: &'a [Header],
-    structure: &Structure,
+    groups: &[Group],
     local: &BTreeMap<&str, Vec<usize>>,
     owners: &[Option<usize>],
     live: &mut [bool],
@@ -92,7 +89,7 @@ fn follow<'a>(
     while let Some(need) = pending.pop() {
         match need {
             Need::Group(id) => {
-                follow_group(id, structure, headers, live, pending);
+                follow_group(id, groups, headers, live, pending);
             }
             Need::Macro(name, expand) if seen.insert((name, expand)) => {
                 if let Some(indices) = local.get(name) {
@@ -109,12 +106,12 @@ fn follow<'a>(
 
 fn follow_group<'a>(
     id: usize,
-    structure: &Structure,
+    groups: &[Group],
     headers: &'a [Header],
     live: &mut [bool],
     pending: &mut Vec<Need<'a>>,
 ) {
-    let group = &structure.groups[id];
+    let group = &groups[id];
     if live[group.tests[0]] {
         return;
     }

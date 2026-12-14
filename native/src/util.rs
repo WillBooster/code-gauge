@@ -169,21 +169,6 @@ impl<'a> Source<'a> {
         }
     }
 
-    pub fn declaration_layout(&self, csharp: bool) -> String {
-        let mut bytes = self.code.as_bytes().to_vec();
-        let mut mask = |range: std::ops::Range<usize>| {
-            for b in &mut bytes[range] {
-                if !matches!(*b, b'\n' | b'\r') {
-                    *b = b' ';
-                }
-            }
-        };
-        for (range, _, _) in self.directives(csharp) {
-            mask(range);
-        }
-        String::from_utf8(bytes).unwrap()
-    }
-
     pub fn csharp_groups(&self, root: Node<'_>) -> Vec<Vec<std::ops::Range<usize>>> {
         let mut open = Vec::new();
         let mut groups = Vec::new();
@@ -272,13 +257,12 @@ impl<'a> Source<'a> {
             let start = self.utf8_offset(node.start_byte());
             let end = self.utf8_offset(node.end_byte());
             let text = &self.code[start..end];
-            if let Some(quote) = text.find('"') {
-                if kind == "raw_string_literal" {
-                    ranges.push(start + quote..end);
-                } else if text.contains('R') {
-                    // The grammar leaves macro replacements opaque, including any raw literals.
-                    ranges.push(start..end);
-                }
+            if kind == "raw_string_literal" {
+                ranges.extend(text.find('"').map(|quote| start + quote..end));
+            } else {
+                // The grammar leaves macro replacements opaque, including any raw literals.
+                let literals = crate::cpp::raw_string_literals(text);
+                ranges.extend(literals.map(|range| start + range.start..start + range.end));
             }
         });
         ranges

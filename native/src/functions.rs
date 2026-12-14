@@ -1312,6 +1312,14 @@ fn unwrap_declarator_name(declarator: Option<Node<'_>>, code: &Source<'_>) -> Op
     }
 }
 
+/// Where a function's name is written, or where the function starts without one.
+pub(crate) fn function_anchor(node: Node<'_>) -> usize {
+    node.child_by_field_name("name")
+        .or_else(|| declarator_name_node(node.child_by_field_name("declarator")))
+        .unwrap_or(node)
+        .start_byte()
+}
+
 pub(crate) fn declarator_name_node(declarator: Option<Node<'_>>) -> Option<Node<'_>> {
     let mut current = declarator;
     while let Some(node) = current {

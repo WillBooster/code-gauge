@@ -1,5 +1,5 @@
 import { matchesGlobs } from './exclusion.js';
-import type { CodeMetrics, DirectiveCondition, FunctionMetrics } from './types.js';
+import type { CodeMetrics, FunctionMetrics } from './types.js';
 
 /** The severities of a violation, mildest first. */
 export const levels = ['warning', 'error'] as const;
@@ -18,8 +18,6 @@ export interface Threshold<Subject = never> {
   /** What to change in the code when the limit is exceeded. */
   hint: string;
   measure: (subject: Subject) => number;
-  /** The preprocessor configuration under which `measure` takes its value, when it is a maximum over configurations. */
-  configuration?: (subject: Subject) => DirectiveCondition[] | undefined;
   /**
    * The value of a function is at least that of each function nested in it, whose code it counts
    * too. Not so for Halstead difficulty and effort: a ratio can be higher for the nested part alone.
@@ -38,7 +36,6 @@ export const functionThresholds: readonly Threshold<FunctionMetrics>[] = [
     defaultLimits: { warning: 15, error: 30 },
     hint: 'flatten nested branching with early returns and extract nested blocks into named functions.',
     measure: (fn) => fn.cognitiveComplexity,
-    configuration: (fn) => fn.maximizingConfigurations?.cognitiveComplexity,
     includesNestedFunctions: true,
   },
   {
@@ -47,7 +44,6 @@ export const functionThresholds: readonly Threshold<FunctionMetrics>[] = [
     defaultLimits: { warning: Infinity, error: Infinity },
     hint: 'the function has too many independent paths; split it by decision or replace condition chains with a lookup table.',
     measure: (fn) => fn.cyclomaticComplexity,
-    configuration: (fn) => fn.maximizingConfigurations?.cyclomaticComplexity,
   },
   {
     metric: 'functionNcss',
@@ -63,7 +59,6 @@ export const functionThresholds: readonly Threshold<FunctionMetrics>[] = [
     defaultLimits: { warning: Infinity, error: Infinity },
     hint: 'replace nested conditions with guard clauses or move inner blocks into functions.',
     measure: (fn) => fn.nestingDepth,
-    configuration: (fn) => fn.maximizingConfigurations?.nestingDepth,
   },
   {
     metric: 'functionParameterCount',

@@ -18,7 +18,7 @@ import {
   testShareThreshold,
   type Threshold,
 } from './thresholds.js';
-import type { CodeMetrics, CognitiveBlock, DirectiveCondition, FunctionMetrics } from './types.js';
+import type { CodeMetrics, CognitiveBlock, FunctionMetrics } from './types.js';
 
 /** A measured file to check, under the path cross-file duplication knows it by. */
 export interface CheckedFile {
@@ -45,8 +45,6 @@ export interface ExceededLimit {
   level: Level;
   /** That level's limit: the value is allowed up to it; a duplicated block is allowed below it. */
   limit: number;
-  /** The conditional directives, and whether each is satisfied, of the preprocessor configuration that yields the value. */
-  configuration?: DirectiveCondition[];
 }
 
 export interface BlockLocation {
@@ -381,12 +379,6 @@ function toFunctionViolation(file: string, fn: FunctionMetrics, exceeded: Exceed
   };
 }
 
-/** How the text reports show the configuration that yields a value, empty without one. */
-export function describeConfiguration(configuration: readonly DirectiveCondition[] = []): string {
-  const conditions = configuration.map(({ line, satisfied }) => `L${line} ${satisfied ? 'true' : 'false'}`);
-  return conditions.length > 0 ? `maximal with directive conditions ${conditions.join(', ')}` : '';
-}
-
 /** How reports name a function: with the type or module it is a member of, so that it can be found. */
 export function qualifyFunctionName({ name = '<anonymous>', containerName }: FunctionMetrics): string {
   return containerName ? `${containerName}.${name}` : name;
@@ -414,7 +406,6 @@ function findExceeded<Subject>(
 ): ExceededLimit[] {
   const value = threshold.measure(subject);
   const level = levels.findLast((candidate) => violates(value, limits[candidate][threshold.metric] as number));
-  const configuration = threshold.configuration?.(subject);
   return level
     ? [
         {
@@ -423,7 +414,6 @@ function findExceeded<Subject>(
           value,
           level,
           limit: limits[level][threshold.metric] as number,
-          ...(configuration && { configuration }),
         },
       ]
     : [];

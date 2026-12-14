@@ -285,11 +285,11 @@ describe('cyclomatic complexity: NIST SP 500-235 counting', () => {
     ['java', 'class A { int f(int x) { switch (x) { case 1: return 1; default: case 3: return 0; } } }', 2],
     ['javascript', 'function f(x) { switch (x) { case 1: return 1; default: case 3: return 0; } }', 2],
     ['csharp', 'class A { int F(int x) { switch (x) { case 1: return 1; default: case 3: return 0; } } }', 2],
-    // A C# section whose body sits inside `#if` still has a statement.
+    // A C# section whose body sits inside `#if` still has a statement; the `#if` adds a path.
     [
       'csharp',
       'class A { int F(int x) { switch (x) {\ncase 1:\n#if DEBUG\n    return 1;\n#endif\ndefault:\n    return 0;\n} } }',
-      2,
+      3,
     ],
     // A guarded catch-all is conditional, so a case label stacked with it keeps its path.
     [
@@ -1316,15 +1316,14 @@ describe('NCSS: declarations of recent language versions', () => {
     expect(measureCode(code, { language }).ncssCount).toBe(expected);
   });
 
-  it('reports each feasible C# method header with its shared body', () => {
+  it('reports C# method headers that share a body as one method', () => {
     const functions = functionsOf(
       'csharp',
       'class A {\n#if X\n void M(int a)\n#else\n void N(int a, int b)\n#endif\n { if (a > 0) return; }\n}'
     );
-    expect(functions.map((fn) => [fn.name, fn.containerName, fn.parameterCount, fn.cyclomaticComplexity])).toEqual([
-      ['M', 'A', 1, 2],
-      ['N', 'A', 2, 2],
-    ]);
+    expect(
+      functions.map((fn) => [fn.name, fn.containerName, fn.startLine, fn.endLine, fn.cyclomaticComplexity])
+    ).toEqual([['M', 'A', 3, 7, 2]]);
     // A destructor split the same way parses as a bare header and a declaration with the body.
     expect(
       functionsOf('csharp', 'class A {\n#if X\n ~A()\n#else\n ~A()\n#endif\n { }\n}').map((fn) => fn.name)
@@ -1337,7 +1336,7 @@ describe('NCSS: declarations of recent language versions', () => {
       functionsOf('csharp', 'class A {\n#if X\n int M(int a)\n#else\n int N(int a, int b)\n#endif\n => a;\n}').map(
         (fn) => fn.name
       )
-    ).toEqual(['M', 'N']);
+    ).toEqual(['M']);
   });
 });
 
