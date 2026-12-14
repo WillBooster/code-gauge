@@ -108,7 +108,9 @@ pub(crate) fn read<'a>(
         code: source.code,
         language,
         headers,
-        lines: (source.directives(language == "csharp").into_iter())
+        lines: source
+            .directives(language == "csharp")
+            .into_iter()
             .map(|(range, _, _)| range)
             .collect(),
         budget: Cell::new(WORK_LIMIT),

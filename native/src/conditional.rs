@@ -112,7 +112,8 @@ impl<'d> Plan<'d> {
         root: Node<'_>,
         measure: impl FnOnce(&Scan<'_>) -> R,
     ) -> R {
-        let tokens: Vec<_> = (self.opened(selection))
+        let tokens: Vec<_> = self
+            .opened(selection)
             .map(|group| first_code_token(root, group.arms[0].code.start))
             .collect();
         let arm_depth = |offset: usize| self.arms.at(offset);
@@ -124,7 +125,9 @@ impl<'d> Plan<'d> {
 
     /// The groups whose first arm `selection` activates, in whose tree their nesting is read.
     fn opened<'a>(&'a self, selection: &'a Selection) -> impl Iterator<Item = &'a Group> + 'a {
-        (self.groups.iter()).filter(move |group| selection.active(group.arms[0].header))
+        self.groups
+            .iter()
+            .filter(move |group| selection.active(group.arms[0].header))
     }
 
     /// Adds the measurement of `selection` to `merged`.

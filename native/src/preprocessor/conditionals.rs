@@ -60,7 +60,10 @@ impl Directives<'_> {
                 }
                 _ => {}
             }
-            let end = (self.headers.get(i + 1)).map_or(code.len(), |next| next.range.start);
+            let end = self
+                .headers
+                .get(i + 1)
+                .map_or(code.len(), |next| next.range.start);
             if has_code(code, header.range.end..end, &mut directive_lines) {
                 mark(&mut open, &mut holds_code);
             }
@@ -125,12 +128,15 @@ fn has_code(
     let mut start = range.start;
     while start < range.end {
         while directive_lines.next_if(|line| line.end <= start).is_some() {}
-        let stop =
-            (directive_lines.peek()).map_or(range.end, |line| line.start.clamp(start, range.end));
+        let stop = directive_lines
+            .peek()
+            .map_or(range.end, |line| line.start.clamp(start, range.end));
         if crate::cpp::has_code(&code[start..stop]) {
             return true;
         }
-        start = (directive_lines.peek()).map_or(range.end, |line| line.end.max(stop));
+        start = directive_lines
+            .peek()
+            .map_or(range.end, |line| line.end.max(stop));
     }
     false
 }
