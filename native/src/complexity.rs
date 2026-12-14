@@ -660,7 +660,7 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         }
         recorder.recording.increments.push(Increment {
             origin: (node.start_byte(), node.kind_id()),
-            statement: case_statement_start(node),
+            statement: case_statement(node).map(|statement| statement.start_byte()),
             owner,
             own_body: counts_for_own_body,
             cyclomatic,
@@ -968,46 +968,34 @@ fn has_pattern_guard(node: Node<'_>) -> bool {
 /// A C/C++/JS/Java/C# case whose labels share the next case's statements; every grammar parses each
 /// stacked label as its own case node.
 fn is_label_only_case(node: Node<'_>) -> bool {
-    let children = non_comment_children(node);
     match node.kind_name() {
-        "case_statement" => {
-            let value = node.child_by_field_name("value").map(|value| value.id());
-            children.iter().all(|child| Some(child.id()) == value)
-        }
+        "case_statement" | "switch_section" => case_statement(node).is_none(),
         "switch_case" | "switch_default" => node.child_by_field_name("body").is_none(),
-        "switch_block_statement_group" => children
+        "switch_block_statement_group" => non_comment_children(node)
             .iter()
             .all(|child| child.kind_name() == "switch_label"),
-        // A C# label is a pattern (`case 1:` parses as a constant pattern) plus an optional `when`
-        // guard; anything else, a `#if` block included, is the section's body.
-        "switch_section" => children.iter().all(|child| {
-            child.kind_name().ends_with("pattern")
-                || child.kind_name() == "discard"
-                || child.kind_name() == "when_clause"
-        }),
         _ => false,
     }
 }
 
-/// Where the statement of a C, C++, or C# switch branch starts. The path of stacked labels belongs
-/// to their shared statement, and which label holds it, or which statement comes first, can differ
-/// between preprocessor configurations.
-fn case_statement_start(node: Node<'_>) -> Option<usize> {
-    let statement = match node.kind_name() {
+/// The first statement of a C, C++, or C# switch branch, which its path belongs to: which stacked
+/// label holds it, or which statement comes first, can differ between preprocessor configurations.
+fn case_statement(node: Node<'_>) -> Option<Node<'_>> {
+    let mut children = non_comment_children(node).into_iter();
+    match node.kind_name() {
         "case_statement" => {
             let value = node.child_by_field_name("value").map(|value| value.id());
-            non_comment_children(node)
-                .into_iter()
-                .find(|child| Some(child.id()) != value)
+            children.find(|child| Some(child.id()) != value)
         }
-        "switch_section" => non_comment_children(node).into_iter().find(|child| {
+        // A C# label is a pattern (`case 1:` parses as a constant pattern) plus an optional `when`
+        // guard; anything else, a `#if` block included, is the section's body.
+        "switch_section" => children.find(|child| {
             !(child.kind_name().ends_with("pattern")
                 || child.kind_name() == "discard"
                 || child.kind_name() == "when_clause")
         }),
         _ => None,
-    };
-    statement.map(|statement| statement.start_byte())
+    }
 }
 
 fn is_default_switch_branch(node: Node<'_>) -> bool {
