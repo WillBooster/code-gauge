@@ -1383,7 +1383,9 @@ describe('measureCode: conditional directives as written', () => {
 
   it('reports the largest parts inside an if whose alternative headers are in #if arms', () => {
     // Lines 1414-1418 hold two headers of the `if` whose body runs to line 1523.
-    expect(ossFunction('curl-multi.c', 'c', 'multi_wait').cognitiveBlocks).toEqual(
+    const blocks = ossFunction('curl-multi.c', 'c', 'multi_wait').cognitiveBlocks;
+    expect(blocks[0]).toMatchObject({ startLine: 1479, endLine: 1523 });
+    expect(blocks).toEqual(
       ossFunction(
         'curl-multi.c',
         'c',
