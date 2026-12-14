@@ -1404,6 +1404,21 @@ describe('measureCode: conditional directives as written', () => {
     );
   }, 60_000);
 
+  it('nests a lambda whose header is in #if arms by its body', () => {
+    // At lines 37-41, each arm holds a header of the lambda whose body follows the #endif.
+    expect(ossFunction('foxtunes-RateLimiter.cs', 'csharp', 38)?.nestingDepth).toBe(
+      ossFunction(
+        'foxtunes-RateLimiter.cs',
+        'csharp',
+        38,
+        replacing([
+          '#if NET40\r\n            var task = TaskEx.Run(async () =>\r\n#else\r\n            var task = Task.Run(async () =>\r\n#endif\r\n',
+          '\r\n            var task = Task.Run(async () =>\r\n\r\n\r\n\r\n',
+        ])
+      )?.nestingDepth
+    );
+  }, 60_000);
+
   it('scores a group in a braceless if body the same whether its arm starts with a #define', () => {
     // At lines 47-55, the `#if` is the body of `if(protocol == IPPROTO_TCP)`, and its first arm opens with a nested `#ifndef` and `#define`.
     expect(ossComplexities('curl-tool_cb_soc.c', 'c', replacing(['#  define IPPROTO_MPTCP 262\n', '']))).toEqual(

@@ -148,5 +148,11 @@
     "repository": "https://github.com/realm/realm-core",
     "commit": "f8752e180b7f288feadffafdef818068755efe0a",
     "path": "src/realm/object-store/sync/impl/sync_client.hpp"
+  },
+  {
+    "file": "foxtunes-RateLimiter.cs",
+    "repository": "https://github.com/pudding-fox/FoxTunes",
+    "commit": "04081817ce13955ca4ec6cf0c80ed0ed0d5780ac",
+    "path": "FoxTunes.Core/Utilities/RateLimiter.cs"
   }
 ]

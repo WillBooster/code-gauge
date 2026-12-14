@@ -408,7 +408,9 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         }
 
         if opens_frame {
-            self.open_frame(current, child_nesting, function_nesting_bonus);
+            // A function enters at the level its children start from, so the arms around its
+            // header do not enclose the rest of its body.
+            self.open_frame(current, child_nesting - arms, function_nesting_bonus);
         }
         // The node's NCSS contribution belongs to the innermost frame whose subtree holds it — the
         // frame the node opens, if any (per-function NCSS includes the declaration node itself).
