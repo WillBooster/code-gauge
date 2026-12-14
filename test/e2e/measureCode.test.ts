@@ -1190,10 +1190,12 @@ function ossFunction(
   language: string,
   nameOrStartLine: string | number,
   edit = (code: string): string => code
-): ReturnType<typeof measureCode>['functions'][number] | undefined {
-  return measureCode(edit(readFixture(`oss/${file}`)), { language }).functions.find((f) =>
+): ReturnType<typeof measureCode>['functions'][number] {
+  const found = measureCode(edit(readFixture(`oss/${file}`)), { language }).functions.find((f) =>
     typeof nameOrStartLine === 'string' ? f.name === nameOrStartLine : f.startLine === nameOrStartLine
   );
+  if (!found) throw new Error(`${file} has no function ${nameOrStartLine}`);
+  return found;
 }
 
 /** Replaces each pair's first text, which the code must hold, with its second. */
@@ -1381,7 +1383,7 @@ describe('measureCode: conditional directives as written', () => {
 
   it('reports the largest parts inside an if whose alternative headers are in #if arms', () => {
     // Lines 1414-1418 hold two headers of the `if` whose body runs to line 1523.
-    expect(ossFunction('curl-multi.c', 'c', 'multi_wait')?.cognitiveBlocks).toEqual(
+    expect(ossFunction('curl-multi.c', 'c', 'multi_wait').cognitiveBlocks).toEqual(
       ossFunction(
         'curl-multi.c',
         'c',
@@ -1390,7 +1392,7 @@ describe('measureCode: conditional directives as written', () => {
           '#if defined(ENABLE_WAKEUP) && defined(USE_WINSOCK)\n  if(cpfds.n || use_wakeup) {\n#else\n  if(cpfds.n) {\n#endif',
           '\n\n\n  if(cpfds.n) {\n',
         ])
-      )?.cognitiveBlocks
+      ).cognitiveBlocks
     );
   }, 60_000);
 
@@ -1398,7 +1400,7 @@ describe('measureCode: conditional directives as written', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
     const comment =
       '      /* it will be handled later with the context options */\n  #if (OPENSSL_VERSION_NUMBER >= 0x10100000L)';
-    expect(ossFunction('curl-openssl.c', 'c', 'Curl_ossl_ctx_init')?.cyclomaticComplexity).toBe(
+    expect(ossFunction('curl-openssl.c', 'c', 'Curl_ossl_ctx_init').cyclomaticComplexity).toBe(
       ossFunction('curl-openssl.c', 'c', 'Curl_ossl_ctx_init', replacing([comment, `      ;\n${comment}`]))
         ?.cyclomaticComplexity
     );
@@ -1406,7 +1408,7 @@ describe('measureCode: conditional directives as written', () => {
 
   it('nests a lambda whose header is in #if arms by its body', () => {
     // At lines 37-41, each arm holds a header of the lambda whose body follows the #endif.
-    expect(ossFunction('foxtunes-RateLimiter.cs', 'csharp', 38)?.nestingDepth).toBe(
+    expect(ossFunction('foxtunes-RateLimiter.cs', 'csharp', 38).nestingDepth).toBe(
       ossFunction(
         'foxtunes-RateLimiter.cs',
         'csharp',
@@ -1415,7 +1417,7 @@ describe('measureCode: conditional directives as written', () => {
           '#if NET40\r\n            var task = TaskEx.Run(async () =>\r\n#else\r\n            var task = Task.Run(async () =>\r\n#endif\r\n',
           '\r\n            var task = Task.Run(async () =>\r\n\r\n\r\n\r\n',
         ])
-      )?.nestingDepth
+      ).nestingDepth
     );
   }, 60_000);
 
