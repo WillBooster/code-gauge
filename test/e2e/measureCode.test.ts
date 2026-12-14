@@ -1456,6 +1456,18 @@ describe('measureCode: conditional directives as written', () => {
     expect(functions.filter((f) => f.name === 'parse_range_header')).toHaveLength(1);
   }, 60_000);
 
+  it('keeps logical runs apart that one configuration separates and another joins', () => {
+    // At lines 4238-4253, `#ifdef FEAT_RIGHTLEFT` holds `!revins_on &&`, which separates two `||` runs.
+    const control = ossFunction(
+      'vim-edit.c',
+      'c',
+      'ins_bs',
+      replacing(['#ifdef FEAT_RIGHTLEFT\n\t\t!revins_on &&', '#if 1\n\t\t!revins_on &&'])
+    );
+    // The #ifdef inside the runtime `if` scores 1 plus 1 for its nesting.
+    expect(ossFunction('vim-edit.c', 'c', 'ins_bs').cognitiveComplexity).toBe(control.cognitiveComplexity + 2);
+  }, 60_000);
+
   it('scores an else once when an #ifdef arm continues it into an else if', () => {
     // At lines 2979-3000, `else` is followed by `#ifdef FEAT_FOLDING`, an `if ... else` chain, and `#endif`.
     const control = ossFunction(

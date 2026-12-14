@@ -18,14 +18,20 @@ pub(crate) struct Merged {
     occurrences: Vec<Occurrence>,
     increments: Vec<Increment>,
     configuration_starts: Vec<usize>,
-    sequences: Joined<(u8, usize)>,
-    /// The owner and position of each sequence item of `sequences`.
-    sequence_items: Vec<(Option<usize>, usize)>,
+    sequences: Vec<SequenceItem>,
     blocks: Vec<Block>,
     /// Functions, joined wherever two share a name position, an end, or a first statement.
     identities: Joined<(u8, u16, u32, usize)>,
     max_nesting: u64,
     global_statements: bool,
+}
+
+/// One sequence of logical operators as one configuration shows it.
+struct SequenceItem {
+    configuration: usize,
+    owner: Option<usize>,
+    position: usize,
+    parts: Vec<(u8, usize)>,
 }
 
 /// One function as one configuration shows it.
@@ -71,15 +77,19 @@ impl Merged {
                 nesting_depth: occurrence.nesting_depth,
             });
         }
+        let configuration = self.configuration_starts.len();
         self.configuration_starts.push(self.increments.len());
         for mut increment in recording.increments {
             increment.owner = global(increment.owner);
             self.increments.push(increment);
         }
         for sequence in recording.sequences {
-            self.sequences.record(sequence.parts);
-            self.sequence_items
-                .push((global(sequence.owner), sequence.position));
+            self.sequences.push(SequenceItem {
+                configuration,
+                owner: global(sequence.owner),
+                position: sequence.position,
+                parts: sequence.parts,
+            });
         }
         for mut block in recording.blocks {
             block.owner += base;
@@ -144,8 +154,8 @@ impl Merged {
         file
     }
 
-    /// Joins the switch branches with one case node, and those sharing a statement that no one
-    /// configuration shows both of: stacked labels and first statements differ between them.
+    /// Joins the switch branches with one case node, and those sharing a statement that
+    /// `join_apart` joins: stacked labels and first statements differ between configurations.
     fn join_switch_branches(&mut self) {
         let mut labels = std::collections::BTreeMap::<usize, (Vec<usize>, Vec<usize>)>::new();
         let starts = &self.configuration_starts;
@@ -156,22 +166,13 @@ impl Merged {
                 label.1.push(at);
             }
         }
-        let mut origins: FxHashMap<usize, usize> = FxHashMap::default();
-        let mut joined: Vec<(usize, Vec<usize>, Vec<usize>)> = Vec::new();
-        for (label, (configurations, statements)) in labels {
-            let shared = |(_, c, s): &&mut (usize, Vec<usize>, Vec<usize>)| {
-                s.iter().any(|at| statements.contains(at))
-                    && !c.iter().any(|i| configurations.contains(i))
-            };
-            let Some(branch) = joined.iter_mut().find(shared) else {
-                origins.insert(label, label);
-                joined.push((label, configurations, statements));
-                continue;
-            };
-            origins.insert(label, branch.0);
-            branch.1.extend(configurations);
-            branch.2.extend(statements);
-        }
+        let label_starts: Vec<usize> = labels.keys().copied().collect();
+        let groups = join_apart(labels.into_values());
+        let origins: FxHashMap<usize, usize> = label_starts
+            .iter()
+            .zip(groups)
+            .map(|(&label, group)| (label, label_starts[group]))
+            .collect();
         for increment in self.increments.iter_mut().filter(|i| i.statement.is_some()) {
             increment.origin.0 = origins[&increment.origin.0];
         }
@@ -184,13 +185,19 @@ impl Merged {
         identity: &[usize],
         cognitive: &mut FxHashMap<(usize, Origin), u64>,
     ) -> u64 {
+        let items = std::mem::take(&mut self.sequences);
+        let groups = join_apart(
+            items
+                .iter()
+                .map(|item| (vec![item.configuration], item.parts.clone())),
+        );
         let mut sequences: FxHashMap<usize, (usize, Vec<usize>)> = FxHashMap::default();
-        for (item, &(owner, position)) in self.sequence_items.iter().enumerate() {
+        for (item, group) in items.iter().zip(groups) {
             let entry = sequences
-                .entry(self.sequences.root(item))
-                .or_insert((position, Vec::new()));
-            entry.0 = entry.0.min(position);
-            let owners = std::iter::successors(owner, |&i| self.occurrences[i].parent);
+                .entry(group)
+                .or_insert((item.position, Vec::new()));
+            entry.0 = entry.0.min(item.position);
+            let owners = std::iter::successors(item.owner, |&i| self.occurrences[i].parent);
             entry.1.extend(owners.map(|i| identity[i]));
         }
         let count = sequences.len() as u64;
@@ -406,6 +413,38 @@ fn keep<K: std::hash::Hash + Eq>(map: &mut FxHashMap<K, u64>, key: K, value: u64
     }
 }
 
+/// The group of each item, given its configurations and keys: items sharing a key are joined
+/// unless the joined group would hold two items of one configuration, which shows them apart.
+fn join_apart<K: std::hash::Hash + Eq>(
+    items: impl IntoIterator<Item = (Vec<usize>, Vec<K>)>,
+) -> Vec<usize> {
+    let mut parents: Vec<usize> = Vec::new();
+    let mut configurations: Vec<Vec<usize>> = Vec::new();
+    let mut holders: FxHashMap<K, Vec<usize>> = FxHashMap::default();
+    for (item_configurations, keys) in items {
+        let item = parents.len();
+        parents.push(item);
+        configurations.push(item_configurations);
+        for key in keys {
+            let holding = holders.entry(key).or_default();
+            for &other in holding.iter() {
+                let (a, b) = (root(&mut parents, item), root(&mut parents, other));
+                if a != b
+                    && !configurations[b]
+                        .iter()
+                        .any(|c| configurations[a].contains(c))
+                {
+                    let moved = std::mem::take(&mut configurations[b]);
+                    configurations[a].extend(moved);
+                    parents[b] = a;
+                }
+            }
+            holding.push(item);
+        }
+    }
+    (0..parents.len()).map(|i| root(&mut parents, i)).collect()
+}
+
 /// Items of every configuration, each identified by several keys, joined wherever two share a
 /// key.
 struct Joined<K> {
@@ -437,11 +476,15 @@ impl<K: std::hash::Hash + Eq> Joined<K> {
         }
     }
 
-    fn root(&mut self, mut i: usize) -> usize {
-        while self.parents[i] != i {
-            self.parents[i] = self.parents[self.parents[i]];
-            i = self.parents[i];
-        }
-        i
+    fn root(&mut self, i: usize) -> usize {
+        root(&mut self.parents, i)
     }
+}
+
+fn root(parents: &mut [usize], mut i: usize) -> usize {
+    while parents[i] != i {
+        parents[i] = parents[parents[i]];
+        i = parents[i];
+    }
+    i
 }
