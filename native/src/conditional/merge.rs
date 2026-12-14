@@ -341,8 +341,8 @@ fn reported_blocks(
         let to = increments.partition_point(|(position, _)| *position < span.end);
         sums[to] - sums[from]
     };
+    remove_crossing_groups(&mut blocks);
     blocks.sort_by_key(|block| (block.span.start, std::cmp::Reverse(block.span.end)));
-    let blocks = without_crossing_groups(blocks);
     // Each block with the blocks directly inside it, built innermost first.
     let mut open: Vec<(Range<usize>, CognitiveBlockNode)> = Vec::new();
     let mut roots = Vec::new();
@@ -380,27 +380,15 @@ fn reported_blocks(
     crate::complexity::select_reported_blocks(&roots, total)
 }
 
-/// `blocks`, sorted by start and then by reverse end, without the conditional groups that cross
-/// another block, such as a group holding only the header of an `if`. Syntax blocks nest, so the
-/// rest form a tree, and the points of those groups stay in the blocks around them.
-fn without_crossing_groups(blocks: Vec<Block>) -> Vec<Block> {
-    let mut crossed = vec![false; blocks.len()];
-    for (i, outer) in blocks.iter().enumerate() {
-        let later = blocks[i + 1..]
-            .iter()
-            .take_while(|b| b.span.start < outer.span.end);
-        for (j, inner) in (i + 1..).zip(later) {
-            if inner.span.end > outer.span.end && inner.span.start > outer.span.start {
-                crossed[i] |= outer.origin.1 == GROUP_KIND;
-                crossed[j] |= inner.origin.1 == GROUP_KIND;
-            }
-        }
-    }
-    let mut crossed = crossed.into_iter();
-    blocks
-        .into_iter()
-        .filter(|_| !crossed.next().unwrap_or(false))
-        .collect()
+/// Leaves out the conditional groups that cross a block, such as one holding only the header of
+/// an `if`: syntax blocks nest, and the group's points stay in the blocks around it.
+fn remove_crossing_groups(blocks: &mut Vec<Block>) {
+    let crosses = |a: &Block, b: &Block| a.span.contains(&b.span.start) && a.span.end < b.span.end;
+    let crossing: Vec<bool> = (blocks.iter())
+        .map(|g| g.origin.1 == GROUP_KIND && blocks.iter().any(|b| crosses(g, b) || crosses(b, g)))
+        .collect();
+    let mut crossing = crossing.into_iter();
+    blocks.retain(|_| !crossing.next().unwrap_or(false));
 }
 
 /// Keeps the larger of `value` and the value kept for `key`.
