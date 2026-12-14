@@ -638,16 +638,12 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
             [0, 1, 2, 3, 4].map(|bit| scored >> bit & 1 != 0);
         let owner = self.top_frame().occurrence;
         let flat = u64::from(is_flow_breaking_jump(node)) + u64::from(is_pattern_guard);
-        let mut else_points = count_plain_else_branches(node, parent);
-        let mut sensitive = u64::from(node.is_named() && SWITCH_LIKE_KINDS.contains(node));
         let continues = is_flat_chain_continuation(node, parent);
-        if is_decision && !(node.is_named() && CASE_CLAUSE_KINDS.contains(node)) {
-            if continues {
-                else_points += 1;
-            } else {
-                sensitive += 1;
-            }
-        }
+        let branches = is_decision && !(node.is_named() && CASE_CLAUSE_KINDS.contains(node));
+        let else_points =
+            count_plain_else_branches(node, parent) + u64::from(branches && continues);
+        let sensitive = u64::from(node.is_named() && SWITCH_LIKE_KINDS.contains(node))
+            + u64::from(branches && !continues);
         let path = is_decision || is_boolean_operator || is_pattern_guard;
         let cyclomatic = u64::from(path && (counts_for_own_body || !opens_frame));
         let recorder = self.recorder.as_mut().expect("recording");
@@ -658,11 +654,7 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         }
         let increments = &mut recorder.recording.increments;
         if else_points > 0 {
-            let holder = if continues {
-                parent.unwrap_or(node)
-            } else {
-                node
-            };
+            let holder = parent.filter(|_| continues).unwrap_or(node);
             increments.push(Increment {
                 origin: (else_keyword_start(holder), ELSE_KIND),
                 statement: None,
