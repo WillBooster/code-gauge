@@ -258,14 +258,14 @@ impl Merged {
 }
 
 /// One function from the configurations that show it, spanning all of them: the physical file's
-/// entry where it describes one of them, as it measures the code as written, or else the earliest.
+/// entry where it describes one of them, as it measures the code as written, or else the one
+/// with the most statements, which shows the most of the code as written, the earliest first.
+/// A header that the physical entry shows starts where it does there: a configuration that hides
+/// code before it can parse an unexpanded macro there as part of the header.
 fn representative(
     mut shown: Vec<FunctionMetrics>,
     physical: &mut [Option<FunctionMetrics>],
 ) -> Option<FunctionMetrics> {
-    let start = shown.iter().map(|f| (f.start_line, f.start_column)).min()?;
-    let end = shown.iter().map(|f| (f.end_line, f.end_column)).max()?;
-    let mut anchors: Vec<usize> = shown.iter().map(|f| f.anchor).collect();
     shown.sort_by_key(|f| (f.start_line, f.start_column));
     let matched = shown.iter().find_map(|f| {
         physical.iter().position(|p| {
@@ -275,9 +275,20 @@ fn representative(
             })
         })
     });
-    let mut function = match matched.and_then(|i| physical[i].take()) {
+    let matched = matched.and_then(|i| physical[i].take());
+    let start = (shown.iter())
+        .filter(|f| matched.as_ref().is_none_or(|p| p.anchor != f.anchor))
+        .map(|f| (f.start_line, f.start_column))
+        .chain(matched.as_ref().map(|p| (p.start_line, p.start_column)))
+        .min()?;
+    let end = shown.iter().map(|f| (f.end_line, f.end_column)).max()?;
+    let mut anchors: Vec<usize> = shown.iter().map(|f| f.anchor).collect();
+    let mut function = match matched {
         Some(p) => p,
-        None => shown.swap_remove(0),
+        None => {
+            let most = (0..shown.len()).rev().max_by_key(|&i| shown[i].ncss)?;
+            shown.swap_remove(most)
+        }
     };
     (function.start_line, function.start_column) = start;
     (function.end_line, function.end_column) = end;

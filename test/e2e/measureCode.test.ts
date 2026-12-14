@@ -771,7 +771,7 @@ int narrow_sum(int n)
     const metrics = measureCode(source, { language });
     // The `#ifdef CHECKED` in the body counts like an `if`; the groups outside it add nothing.
     expect(metrics.functions.map((fn) => [fn.name, fn.startLine, fn.endLine, fn.cyclomaticComplexity])).toEqual([
-      ['wide_sum', 4, 13, 3],
+      ['narrow_sum', 4, 13, 3],
     ]);
     expect(metrics.cyclomaticComplexity).toBe(3);
   });
