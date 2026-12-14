@@ -116,9 +116,14 @@ impl<'d> Plan<'d> {
             .opened(selection)
             .map(|group| first_code_token(root, group.arms[0].code.start))
             .collect();
-        let arm_depth = |offset: usize| self.arms.at(offset);
+        let arms = self.groups.iter().flat_map(|group| &group.arms);
+        let around = |range: Range<usize>| {
+            arms.clone()
+                .filter(move |a| a.code.start <= range.start && range.end <= a.code.end)
+        };
         measure(&Scan {
-            arm_depth: &arm_depth,
+            arm_depth: &|offset| self.arms.at(offset),
+            arms_around: &|range| around(range).count() as u64,
             tokens: &tokens,
         })
     }

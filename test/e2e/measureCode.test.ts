@@ -1414,6 +1414,24 @@ describe('measureCode: conditional directives as written', () => {
     }
   }, 60_000);
 
+  it('nests a lambda that an #if arm holds whole as code without the directives', () => {
+    // At lines 248-259, the lambda at line 251 is inside the #else arm with its body.
+    const metrics = ossFunction('newtonsoft-json-TypeExtensions.cs', 'csharp', 251);
+    const plain = ossFunction(
+      'newtonsoft-json-TypeExtensions.cs',
+      'csharp',
+      251,
+      replacing(
+        ['#if PORTABLE\n            return type.GetMemberInternal(name, memberType, bindingFlags);\n#else\n', '\n\n\n'],
+        ['            });\n#endif', '            });\n']
+      )
+    );
+    expect([metrics.cognitiveComplexity, metrics.nestingDepth]).toEqual([
+      plain.cognitiveComplexity,
+      plain.nestingDepth,
+    ]);
+  }, 60_000);
+
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
     const comment =

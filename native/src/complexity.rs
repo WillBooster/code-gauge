@@ -408,8 +408,7 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         }
 
         if opens_frame {
-            // A function enters at the level its children start from, so the arms around its
-            // header do not enclose the rest of its body.
+            // A function is inside the arms around all of it, not those around only its header.
             self.open_frame(current, child_nesting - arms, function_nesting_bonus);
         }
         // The node's NCSS contribution belongs to the innermost frame whose subtree holds it — the
@@ -565,6 +564,11 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
 
     #[inline(never)]
     fn open_frame(&mut self, node: Node<'t>, nesting: u64, bonus: u64) {
+        let nesting = nesting
+            + self
+                .recorder
+                .as_ref()
+                .map_or(0, |r| (r.scan.arms_around)(node.byte_range()));
         self.frames
             .push(FunctionBodyFrame::new(nesting + bonus, nesting));
         if self.recorder.is_some() {

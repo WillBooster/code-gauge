@@ -103,8 +103,9 @@ pub struct Level {
 /// How to measure one configuration of a file with conditional directives.
 pub struct Scan<'a> {
     /// How many arms of conditional groups that nest like control structures enclose a UTF-16
-    /// byte offset.
+    /// byte offset, and how many enclose a whole range.
     pub arm_depth: &'a dyn Fn(usize) -> u64,
+    pub arms_around: &'a dyn Fn(Range<usize>) -> u64,
     /// The tokens whose nesting `Recording::levels` reports.
     pub tokens: &'a [Range<usize>],
 }
