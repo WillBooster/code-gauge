@@ -981,15 +981,15 @@ fn is_label_only_case(node: Node<'_>) -> bool {
 /// The first statement of a C, C++, or C# switch branch, which its path belongs to: which stacked
 /// label holds it, or which statement comes first, can differ between preprocessor configurations.
 fn case_statement(node: Node<'_>) -> Option<Node<'_>> {
-    let mut children = non_comment_children(node).into_iter();
+    let children = || non_comment_children(node).into_iter();
     match node.kind_name() {
         "case_statement" => {
             let value = node.child_by_field_name("value").map(|value| value.id());
-            children.find(|child| Some(child.id()) != value)
+            children().find(|child| Some(child.id()) != value)
         }
         // A C# label is a pattern (`case 1:` parses as a constant pattern) plus an optional `when`
         // guard; anything else, a `#if` block included, is the section's body.
-        "switch_section" => children.find(|child| {
+        "switch_section" => children().find(|child| {
             !(child.kind_name().ends_with("pattern")
                 || child.kind_name() == "discard"
                 || child.kind_name() == "when_clause")
