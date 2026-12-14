@@ -500,8 +500,10 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
 
     #[inline(never)]
     fn open_cognitive_block(&mut self, node: Node<'_>) {
+        // The merge rebuilds every block tree of a recorded scan from the recorded blocks.
         if self.recorder.is_some() {
             self.record_block(node);
+            return;
         }
         let frame = self.top_frame();
         let open = OpenCognitiveBlock {
