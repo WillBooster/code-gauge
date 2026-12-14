@@ -6,6 +6,7 @@ use crate::languages::LANGUAGES;
 pub use crate::recording::Scan;
 use crate::recording::{
     level_owner, Block, FunctionOccurrence, Increment, Level, PathEntry, Recorder, Recording,
+    ELSE_KIND,
 };
 use crate::tree_index::{KindSet, NodeExt};
 use crate::types::CognitiveBlock;
@@ -636,13 +637,13 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         let [is_decision, is_boolean_operator, is_pattern_guard, counts_for_own_body, opens_frame] =
             [0, 1, 2, 3, 4].map(|bit| scored >> bit & 1 != 0);
         let owner = self.top_frame().occurrence;
-        let mut flat = count_plain_else_branches(node, parent)
-            + u64::from(is_flow_breaking_jump(node))
-            + u64::from(is_pattern_guard);
+        let flat = u64::from(is_flow_breaking_jump(node)) + u64::from(is_pattern_guard);
+        let mut else_points = count_plain_else_branches(node, parent);
         let mut sensitive = u64::from(node.is_named() && SWITCH_LIKE_KINDS.contains(node));
+        let continues = is_flat_chain_continuation(node, parent);
         if is_decision && !(node.is_named() && CASE_CLAUSE_KINDS.contains(node)) {
-            if is_flat_chain_continuation(node, parent) {
-                flat += 1;
+            if continues {
+                else_points += 1;
             } else {
                 sensitive += 1;
             }
@@ -655,10 +656,28 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
                 recorder.record_operator(node, binary, owner, self.code);
             }
         }
+        let increments = &mut recorder.recording.increments;
+        if else_points > 0 {
+            let holder = if continues {
+                parent.unwrap_or(node)
+            } else {
+                node
+            };
+            increments.push(Increment {
+                origin: (else_keyword_start(holder), ELSE_KIND),
+                statement: None,
+                owner,
+                own_body: counts_for_own_body,
+                cyclomatic: 0,
+                flat: else_points,
+                sensitive: 0,
+                nesting,
+            });
+        }
         if cyclomatic == 0 && flat == 0 && sensitive == 0 {
             return;
         }
-        recorder.recording.increments.push(Increment {
+        increments.push(Increment {
             origin: (node.start_byte(), node.kind_id()),
             statement: case_statement(node).map(|statement| statement.start_byte()),
             owner,
@@ -963,6 +982,15 @@ fn has_pattern_guard(node: Node<'_>) -> bool {
                 .into_iter()
                 .any(|grandchild| is_pattern_guard(grandchild, Some(child)))
     })
+}
+
+/// Where the `else` keyword of `holder`, an else clause or an `if` holding one, starts, so that
+/// one `else` scores once whether a configuration reads it as `else` or as `else if`.
+fn else_keyword_start(holder: Node<'_>) -> usize {
+    let keyword = all_children(holder)
+        .into_iter()
+        .find(|child| child.kind_name() == "else");
+    keyword.unwrap_or(holder).start_byte()
 }
 
 /// A C/C++/JS/Java/C# case whose labels share the next case's statements; every grammar parses each

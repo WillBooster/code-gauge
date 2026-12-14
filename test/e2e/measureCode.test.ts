@@ -1454,6 +1454,21 @@ describe('measureCode: conditional directives as written', () => {
     expect(functions.filter((f) => f.name === 'parse_range_header')).toHaveLength(1);
   }, 60_000);
 
+  it('scores an else once when an #ifdef arm continues it into an else if', () => {
+    // At lines 2979-3000, `else` is followed by `#ifdef FEAT_FOLDING`, an `if ... else` chain, and `#endif`.
+    const control = ossFunction(
+      'vim-edit.c',
+      'c',
+      'cursor_up_inner',
+      replacing(
+        ['    else\n#ifdef FEAT_FOLDING\n\tif (hasAnyFolding(wp))\n', '    else\n\n\tif (hasAnyFolding(wp))\n'],
+        ['    }\n    else\n#endif\n\tlnum -= n;', '    }\n    else\n\n\tlnum -= n;']
+      )
+    );
+    // The #ifdef adds one point, and each of the four constructs in its arm one level of nesting.
+    expect(ossFunction('vim-edit.c', 'c', 'cursor_up_inner').cognitiveComplexity).toBe(control.cognitiveComplexity + 5);
+  }, 60_000);
+
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
     const comment =

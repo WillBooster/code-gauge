@@ -18,6 +18,9 @@ pub type Origin = (usize, u16);
 pub const DIRECTIVE_KIND: u16 = u16::MAX;
 /// A node kind no grammar uses, for a conditional group as a block.
 pub const GROUP_KIND: u16 = u16::MAX - 1;
+/// A node kind no grammar uses, for the point of an `else` keyword, which one configuration can
+/// read as a plain `else` and another as the start of an `else if`.
+pub const ELSE_KIND: u16 = u16::MAX - 3;
 
 #[derive(Default)]
 pub struct Recording {
