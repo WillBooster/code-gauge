@@ -17,6 +17,7 @@ const SEQUENCE_KIND: u16 = u16::MAX - 2;
 pub(crate) struct Merged {
     occurrences: Vec<Occurrence>,
     increments: Vec<Increment>,
+    configuration_starts: Vec<usize>,
     sequences: Joined<(u8, usize)>,
     /// The owner and position of each sequence item of `sequences`.
     sequence_items: Vec<(Option<usize>, usize)>,
@@ -72,6 +73,7 @@ impl Merged {
                 nesting_depth: occurrence.nesting_depth,
             });
         }
+        self.configuration_starts.push(self.increments.len());
         for mut increment in recording.increments {
             increment.owner = global(increment.owner);
             self.increments.push(increment);
@@ -146,27 +148,36 @@ impl Merged {
         file
     }
 
-    /// Gives the switch branches that share their case node or their statement across
-    /// configurations one origin: which stacked label holds the statement, and which statement
-    /// comes first, can differ between configurations.
+    /// Joins the switch branches with one case node, and those sharing a statement that no one
+    /// configuration shows both of: stacked labels and first statements differ between them.
     fn join_switch_branches(&mut self) {
-        let mut branches: Joined<(bool, usize)> = Joined::default();
-        let items: Vec<(usize, usize)> = (self.increments.iter().enumerate())
-            .filter_map(|(i, increment)| {
-                let at = increment.statement?;
-                Some((
-                    i,
-                    branches.record([(false, increment.origin.0), (true, at)]),
-                ))
-            })
-            .collect();
-        let mut origins: FxHashMap<usize, usize> = FxHashMap::default();
-        for &(i, item) in &items {
-            let origin = origins.entry(branches.root(item)).or_insert(usize::MAX);
-            *origin = (*origin).min(self.increments[i].origin.0);
+        let mut labels = std::collections::BTreeMap::<usize, (Vec<usize>, Vec<usize>)>::new();
+        let starts = &self.configuration_starts;
+        for (i, increment) in self.increments.iter().enumerate() {
+            if let Some(at) = increment.statement {
+                let label = labels.entry(increment.origin.0).or_default();
+                label.0.push(starts.partition_point(|&start| start <= i));
+                label.1.push(at);
+            }
         }
-        for (i, item) in items {
-            self.increments[i].origin.0 = origins[&branches.root(item)];
+        let mut origins: FxHashMap<usize, usize> = FxHashMap::default();
+        let mut joined: Vec<(usize, Vec<usize>, Vec<usize>)> = Vec::new();
+        for (label, (configurations, statements)) in labels {
+            let shared = |(_, c, s): &&mut (usize, Vec<usize>, Vec<usize>)| {
+                s.iter().any(|at| statements.contains(at))
+                    && !c.iter().any(|i| configurations.contains(i))
+            };
+            let Some(branch) = joined.iter_mut().find(shared) else {
+                origins.insert(label, label);
+                joined.push((label, configurations, statements));
+                continue;
+            };
+            origins.insert(label, branch.0);
+            branch.1.extend(configurations);
+            branch.2.extend(statements);
+        }
+        for increment in self.increments.iter_mut().filter(|i| i.statement.is_some()) {
+            increment.origin.0 = origins[&increment.origin.0];
         }
     }
 
@@ -417,7 +428,7 @@ impl<K> Default for Joined<K> {
 }
 
 impl<K: std::hash::Hash + Eq> Joined<K> {
-    fn record(&mut self, keys: impl IntoIterator<Item = K>) -> usize {
+    fn record(&mut self, keys: impl IntoIterator<Item = K>) {
         let item = self.parents.len();
         self.parents.push(item);
         for key in keys {
@@ -428,7 +439,6 @@ impl<K: std::hash::Hash + Eq> Joined<K> {
                 self.keys.insert(key, item);
             }
         }
-        item
     }
 
     fn root(&mut self, mut i: usize) -> usize {

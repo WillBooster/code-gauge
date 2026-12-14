@@ -1432,6 +1432,18 @@ describe('measureCode: conditional directives as written', () => {
     ]);
   }, 60_000);
 
+  it('scores separate paths for cases that an #ifdef arm separates', () => {
+    // At lines 1415-1420, `case 1:` ends an #ifdef arm, so `case 0:` and `case 1:` share a statement only without it.
+    const [cyclomatic] = ossComplexities('freebsd-vm_reserv.c', 'c');
+    expect(
+      ossComplexities(
+        'freebsd-vm_reserv.c',
+        'c',
+        replacing(['\tcase 0:\n#ifdef VM_SUBLEVEL_0_NPAGES\n', '\tcase 0:\n'], ['\tcase 1:\n#endif', '\tcase 1:'])
+      )[0]
+    ).toBe(cyclomatic - 1);
+  }, 60_000);
+
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
     const comment =

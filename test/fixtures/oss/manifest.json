@@ -160,5 +160,11 @@
     "repository": "https://github.com/JamesNK/Newtonsoft.Json",
     "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
     "path": "Src/Newtonsoft.Json/Utilities/TypeExtensions.cs"
+  },
+  {
+    "file": "freebsd-vm_reserv.c",
+    "repository": "https://github.com/freebsd/freebsd-src",
+    "commit": "b36cffd0bfa226b1e61fdfe13a0b3257a643bde0",
+    "path": "sys/vm/vm_reserv.c"
   }
 ]
