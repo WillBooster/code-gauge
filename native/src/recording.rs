@@ -7,9 +7,7 @@ use std::ops::Range;
 use rustc_hash::FxHashMap;
 use tree_sitter::Node;
 
-use crate::complexity::{
-    find_boolean_operator_text, normalize_boolean_operator, PARENTHESIZED_NODE_TYPES,
-};
+use crate::complexity::{enclosing_sequence_binary, normalize_boolean_operator};
 use crate::tree_index::NodeExt;
 use crate::util::{all_children, node_text, Source};
 
@@ -165,22 +163,9 @@ impl<'t, 'scan> Recorder<'t, 'scan> {
                 break sequence;
             }
             chain.push(current.id());
-            let mut ancestor = current.parent_node();
-            while let Some(node) =
-                ancestor.filter(|n| PARENTHESIZED_NODE_TYPES.contains(&n.kind_name()))
-            {
-                ancestor = node.parent_node();
-            }
-            match ancestor {
-                Some(outer)
-                    if outer.kind_id() == current.kind_id()
-                        && find_boolean_operator_text(outer, code)
-                            .map(normalize_boolean_operator)
-                            == Some(operator) =>
-                {
-                    current = outer;
-                }
-                _ => {
+            match enclosing_sequence_binary(current, operator, code) {
+                Some(outer) => current = outer,
+                None => {
                     let sequences = &mut self.recording.sequences;
                     sequences.push(Sequence {
                         owner,

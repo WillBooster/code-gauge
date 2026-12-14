@@ -794,7 +794,7 @@ fn is_flow_breaking_jump(node: Node<'_>) -> bool {
 
 /// Wrappers that are transparent when locating the enclosing boolean operation: PMD/Sonar keep a
 /// sequence continuous across parentheses (`a && (b && c)` costs one point).
-pub(crate) const PARENTHESIZED_NODE_TYPES: &[&str] = &[
+const PARENTHESIZED_NODE_TYPES: &[&str] = &[
     "parenthesized_expression",
     "parenthesized_statements",
     "parenthesized_pattern",
@@ -809,24 +809,25 @@ fn starts_boolean_operator_sequence(
     code: &Source<'_>,
     token: Node<'_>,
 ) -> bool {
-    let Some(binary) = binary else {
-        return true;
-    };
+    let operator = normalize_boolean_operator(node_text(token, code));
+    binary.is_none_or(|binary| enclosing_sequence_binary(binary, operator, code).is_none())
+}
+
+/// The binary, through parentheses, that continues the sequence of `operator` that `binary` is in.
+pub(crate) fn enclosing_sequence_binary<'t>(
+    binary: Node<'t>,
+    operator: &str,
+    code: &Source<'_>,
+) -> Option<Node<'t>> {
     let mut ancestor = binary.parent_node();
-    while let Some(node) = ancestor {
-        if !PARENTHESIZED_NODE_TYPES.contains(&node.kind_name()) {
-            break;
-        }
+    while let Some(node) = ancestor.filter(|n| PARENTHESIZED_NODE_TYPES.contains(&n.kind_name())) {
         ancestor = node.parent_node();
     }
-    let Some(ancestor) = ancestor else {
-        return true;
-    };
-    if ancestor.kind_name() != binary.kind_name() {
-        return true;
-    }
-    find_boolean_operator_text(ancestor, code).map(normalize_boolean_operator)
-        != Some(normalize_boolean_operator(node_text(token, code)))
+    ancestor.filter(|outer| {
+        outer.kind_name() == binary.kind_name()
+            && find_boolean_operator_text(*outer, code).map(normalize_boolean_operator)
+                == Some(operator)
+    })
 }
 
 /// C++ `and`/`or` are alternative spellings of `&&`/`||`, so mixing them keeps one sequence.
@@ -838,10 +839,7 @@ pub(crate) fn normalize_boolean_operator(text: &str) -> &str {
     }
 }
 
-pub(crate) fn find_boolean_operator_text<'a>(
-    binary_node: Node<'_>,
-    code: &'a Source<'_>,
-) -> Option<&'a str> {
+fn find_boolean_operator_text<'a>(binary_node: Node<'_>, code: &'a Source<'_>) -> Option<&'a str> {
     if let Some(operator) = binary_node.child_by_field_name("operator") {
         return Some(node_text(operator, code));
     }
