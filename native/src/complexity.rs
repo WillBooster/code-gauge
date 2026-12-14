@@ -653,7 +653,7 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
             return;
         }
         recorder.recording.increments.push(Increment {
-            origin: (node.start_byte(), node.kind_id()),
+            origin: (case_statement_start(node), node.kind_id()),
             owner,
             own_body: counts_for_own_body,
             cyclomatic,
@@ -960,6 +960,27 @@ fn has_pattern_guard(node: Node<'_>) -> bool {
 
 /// A C/C++/JS/Java/C# case whose labels share the next case's statements; every grammar parses each
 /// stacked label as its own case node.
+/// Where the statement of a switch branch starts, or else the branch: the path of stacked labels
+/// belongs to their shared statement, whose last label differs between preprocessor configurations
+/// when some labels are conditional.
+fn case_statement_start(node: Node<'_>) -> usize {
+    let statement = match node.kind_name() {
+        "case_statement" => {
+            let value = node.child_by_field_name("value").map(|value| value.id());
+            non_comment_children(node)
+                .into_iter()
+                .find(|child| Some(child.id()) != value)
+        }
+        "switch_section" => non_comment_children(node).into_iter().find(|child| {
+            !(child.kind_name().ends_with("pattern")
+                || child.kind_name() == "discard"
+                || child.kind_name() == "when_clause")
+        }),
+        _ => None,
+    };
+    statement.unwrap_or(node).start_byte()
+}
+
 fn is_label_only_case(node: Node<'_>) -> bool {
     let children = non_comment_children(node);
     match node.kind_name() {

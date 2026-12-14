@@ -1294,6 +1294,21 @@ describe('measureCode: conditional directives as written', () => {
     ).toEqual([cyclomatic - 2, cognitive - 1]);
   }, 60_000);
 
+  it('scores stacked case labels with conditional labels as one path', () => {
+    // At lines 3190-3199, four stacked labels share one statement; two of them are in #ifdef arms.
+    const [cyclomatic] = ossComplexities('curl-http.c', 'c');
+    expect(
+      ossComplexities(
+        'curl-http.c',
+        'c',
+        replacing(
+          ['#ifdef USE_HTTP2\n  case 20:\n#endif', '  case 20:'],
+          ['#ifdef USE_HTTP3\n  case 30:\n#endif', '  case 30:']
+        )
+      )[0]
+    ).toBe(cyclomatic - 2);
+  }, 60_000);
+
   it('scores one sequence for a logical chain whose operators are in separate #ifdef arms', () => {
     // At lines 2624-2631, `ssl_ver` is followed by two `&&` operands, each in its own #ifdef arm.
     const [cyclomatic, cognitive] = ossComplexities('curl-openssl.c', 'c');
