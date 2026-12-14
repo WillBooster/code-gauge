@@ -1213,20 +1213,21 @@ function replacing(...pairs: [string, string][]): (code: string) => string {
 // compiles counts, and conditional groups inside function bodies count like the control flow
 // they express.
 describe('measureCode: conditional directives as written', () => {
-  const heavy = 'int f(int a, int b) {\n  if (a) {\n    if (b) {\n      return 1;\n    }\n  }\n  return 0;\n}\n';
-  const light = 'int f(int a, int b) {\n  if (a) {\n    return 1;\n  }\n  return 0;\n}\n';
+  const heavy =
+    'int f(int a, int b) {\n  if (a != 0) {\n    if (b != 0) {\n      return 1;\n    }\n  }\n  return 0;\n}\n';
+  const light = 'int f(int a, int b) {\n  if (a != 0) {\n    return 1;\n  }\n  return 0;\n}\n';
 
   it.each(['c', 'cpp', 'csharp'])(
     'scores conditional groups in a function body like if statements in %s',
     (language) => {
       const code = `int f(int x) {
-#if defined(_WIN32)
-  if (x) return 1;
+#if _WIN32
+  if (x != 0) return 1;
 #endif
-#if defined(__APPLE__)
+#if __APPLE__
   if (x > 1) return 2;
 #endif
-#if defined(__linux__)
+#if __linux__
   if (x > 2) return 3;
 #endif
   return 0;
@@ -1256,11 +1257,12 @@ describe('measureCode: conditional directives as written', () => {
     (language) => {
       const body = (guarded: string): string =>
         inClass(`int f(int x) {\n${guarded}  if (x > 2) return 3;\n  return 0;\n}\n`, language);
-      expect(complexities(body('#if 0\n  if (x) return 1;\n#endif\n'), language)).toEqual(
+      const [never, always] = language === 'csharp' ? ['false', 'true'] : ['0', '1'];
+      expect(complexities(body(`#if ${never}\n  if (x != 0) return 1;\n#endif\n`), language)).toEqual(
         complexities(body(''), language)
       );
-      expect(complexities(body('#if 1\n  if (x) return 2;\n#endif\n'), language)).toEqual(
-        complexities(body('  if (x) return 2;\n'), language)
+      expect(complexities(body(`#if ${always}\n  if (x != 0) return 2;\n#endif\n`), language)).toEqual(
+        complexities(body('  if (x != 0) return 2;\n'), language)
       );
     }
   );
