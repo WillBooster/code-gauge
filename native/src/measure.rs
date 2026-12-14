@@ -131,7 +131,6 @@ pub(crate) struct Configuration {
     pub cognitive_complexity: u64,
     pub nesting_depth: u64,
     ncss: u64,
-    initializers: u64,
     recording: Option<crate::recording::Recording>,
 }
 
@@ -182,7 +181,6 @@ fn apply_configurations(
                 recording: configuration.recording.unwrap_or_default(),
                 functions: configuration.functions,
                 global_statements: configuration.global_statements,
-                initializers: configuration.initializers,
             },
         );
     }
@@ -361,7 +359,6 @@ fn measure_functions<'t>(
             cognitive_complexity: body_metrics.cognitive_complexity,
             nesting_depth: body_metrics.nesting_depth,
             ncss: body_metrics.ncss,
-            initializers,
             recording: body_metrics.recording.take(),
         },
         file_counts,

@@ -141,7 +141,6 @@ impl<'d> Plan<'d> {
             mut recording,
             functions,
             global_statements,
-            initializers,
         } = configuration;
         let opened: Vec<_> = self.opened(selection).collect();
         for (group, level) in opened
@@ -152,7 +151,7 @@ impl<'d> Plan<'d> {
                 self.score(group, level, &mut recording);
             }
         }
-        merged.add(recording, functions, global_statements, initializers);
+        merged.add(recording, functions, global_statements);
     }
 
     /// Records what `group` adds where `level` describes the code starting at its first arm.
@@ -200,7 +199,6 @@ pub(crate) struct Measured {
     pub recording: Recording,
     pub functions: Vec<FunctionMetrics>,
     pub global_statements: usize,
-    pub initializers: u64,
 }
 
 /// The first token at or after `offset` that is not an extra such as a comment, or the whole

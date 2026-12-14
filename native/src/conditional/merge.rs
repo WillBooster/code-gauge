@@ -26,7 +26,6 @@ pub(crate) struct Merged {
     identities: Joined<(bool, u16, u32, usize)>,
     max_nesting: u64,
     global_statements: bool,
-    initializers: u64,
 }
 
 /// One function as one configuration shows it.
@@ -50,7 +49,6 @@ impl Merged {
         recording: Recording,
         functions: Vec<FunctionMetrics>,
         global_statements: usize,
-        initializers: u64,
     ) {
         let base = self.occurrences.len();
         let global = |local: Option<usize>| local.map(|i| base + i);
@@ -89,7 +87,6 @@ impl Merged {
         }
         self.max_nesting = self.max_nesting.max(recording.max_nesting);
         self.global_statements |= global_statements > 0;
-        self.initializers = self.initializers.max(initializers);
     }
 
     /// The functions of every configuration, each written function once, replacing `functions`,
@@ -139,8 +136,7 @@ impl Merged {
         let file = FileComplexity {
             cyclomatic: built.iter().map(|f| f.cyclomatic_complexity).sum::<u64>()
                 + file_cyclomatic.values().sum::<u64>()
-                + u64::from(self.global_statements)
-                + self.initializers,
+                + u64::from(self.global_statements),
             cognitive: file_cognitive.values().sum::<u64>() + file_sequences,
             nesting: self.max_nesting,
         };
