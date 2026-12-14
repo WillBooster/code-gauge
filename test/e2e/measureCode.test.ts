@@ -1185,6 +1185,17 @@ function ossComplexities(file: string, language: string, edit = (code: string): 
   return [metrics.cyclomaticComplexity, metrics.cognitiveComplexity];
 }
 
+function ossFunction(
+  file: string,
+  language: string,
+  nameOrStartLine: string | number,
+  edit = (code: string): string => code
+): ReturnType<typeof measureCode>['functions'][number] | undefined {
+  return measureCode(edit(readFixture(`oss/${file}`)), { language }).functions.find((f) =>
+    typeof nameOrStartLine === 'string' ? f.name === nameOrStartLine : f.startLine === nameOrStartLine
+  );
+}
+
 /** Replaces each pair's first text, which the code must hold, with its second. */
 function replacing(...pairs: [string, string][]): (code: string) => string {
   return (code) => {
@@ -1366,6 +1377,16 @@ describe('measureCode: conditional directives as written', () => {
     // At line 1428, `if(pollrc < 0)` is inside the `if` that each arm of lines 1414-1418 opens, but outside both arms.
     const [, cognitive] = ossComplexities('curl-multi.c', 'c');
     expect(ossComplexities('curl-multi.c', 'c', replacing(['if(pollrc < 0) {', '{']))[1]).toBe(cognitive - 2);
+  }, 60_000);
+
+  it('scores one path for a case whose first statement is in #if arms', () => {
+    // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
+    const comment =
+      '      /* it will be handled later with the context options */\n  #if (OPENSSL_VERSION_NUMBER >= 0x10100000L)';
+    expect(ossFunction('curl-openssl.c', 'c', 'Curl_ossl_ctx_init')?.cyclomaticComplexity).toBe(
+      ossFunction('curl-openssl.c', 'c', 'Curl_ossl_ctx_init', replacing([comment, `      ;\n${comment}`]))
+        ?.cyclomaticComplexity
+    );
   }, 60_000);
 
   it('scores a group in a braceless if body the same whether its arm starts with a #define', () => {

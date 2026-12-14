@@ -98,6 +98,7 @@ impl Merged {
         let identity: Vec<usize> = (0..self.occurrences.len())
             .map(|i| self.identities.root(i))
             .collect();
+        self.join_switch_branches();
         let chain = |occurrence: Option<usize>| {
             std::iter::successors(occurrence, |&i| self.occurrences[i].parent)
         };
@@ -143,6 +144,30 @@ impl Merged {
         };
         *functions = built;
         file
+    }
+
+    /// Gives the switch branches that share their case node or their statement across
+    /// configurations one origin: which stacked label holds the statement, and which statement
+    /// comes first, can differ between configurations.
+    fn join_switch_branches(&mut self) {
+        let mut branches: Joined<(bool, usize)> = Joined::default();
+        let items: Vec<(usize, usize)> = (self.increments.iter().enumerate())
+            .filter_map(|(i, increment)| {
+                let at = increment.statement?;
+                Some((
+                    i,
+                    branches.record([(false, increment.origin.0), (true, at)]),
+                ))
+            })
+            .collect();
+        let mut origins: FxHashMap<usize, usize> = FxHashMap::default();
+        for &(i, item) in &items {
+            let origin = origins.entry(branches.root(item)).or_insert(usize::MAX);
+            *origin = (*origin).min(self.increments[i].origin.0);
+        }
+        for (i, item) in items {
+            self.increments[i].origin.0 = origins[&branches.root(item)];
+        }
     }
 
     /// Scores each joined sequence once for each function it is in, in `cognitive`, and returns
@@ -380,7 +405,7 @@ impl<K> Default for Joined<K> {
 }
 
 impl<K: std::hash::Hash + Eq> Joined<K> {
-    fn record(&mut self, keys: impl IntoIterator<Item = K>) {
+    fn record(&mut self, keys: impl IntoIterator<Item = K>) -> usize {
         let item = self.parents.len();
         self.parents.push(item);
         for key in keys {
@@ -391,6 +416,7 @@ impl<K: std::hash::Hash + Eq> Joined<K> {
                 self.keys.insert(key, item);
             }
         }
+        item
     }
 
     fn root(&mut self, mut i: usize) -> usize {

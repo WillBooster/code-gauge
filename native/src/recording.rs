@@ -35,6 +35,9 @@ pub struct Recording {
 /// The complexity that one node adds.
 pub struct Increment {
     pub origin: Origin,
+    /// Where the statement of a switch branch starts: two branches that share their origin or this
+    /// position in different configurations are one branch.
+    pub statement: Option<usize>,
     /// The innermost function whose frame the node is in.
     pub owner: Option<usize>,
     /// Whether the cyclomatic path belongs to the owner's own body rather than to the file.

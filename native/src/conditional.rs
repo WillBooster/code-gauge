@@ -163,6 +163,7 @@ impl<'d> Plan<'d> {
             };
             recording.increments.push(Increment {
                 origin: (arm.directive.start, DIRECTIVE_KIND),
+                statement: None,
                 owner: level.owner,
                 own_body: true,
                 cyclomatic: cyclomatic + arm.condition.0,
