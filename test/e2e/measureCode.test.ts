@@ -1396,6 +1396,24 @@ describe('measureCode: conditional directives as written', () => {
     );
   }, 60_000);
 
+  it('reports parts that do not overlap when a conditional group crosses an if', () => {
+    // In Curl_http_target, the #ifndef group at lines 1789-1873 ends inside the `if` it opens, before its `else`.
+    for (const file of ['curl-http.c', 'curl-multi.c', 'curl-openssl.c']) {
+      for (const f of measureCode(readFixture(`oss/${file}`), { language: 'c' }).functions) {
+        const contained = f.cognitiveBlocks.filter((inner, i) =>
+          f.cognitiveBlocks.some(
+            (outer, j) =>
+              i !== j &&
+              outer.startLine <= inner.startLine &&
+              inner.endLine <= outer.endLine &&
+              outer.endLine - outer.startLine > inner.endLine - inner.startLine
+          )
+        );
+        expect(contained, `${file} ${f.name}`).toEqual([]);
+      }
+    }
+  }, 60_000);
+
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
     const comment =

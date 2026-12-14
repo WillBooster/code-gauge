@@ -6,7 +6,7 @@ use std::ops::Range;
 use rustc_hash::FxHashMap;
 
 use crate::complexity::CognitiveBlockNode;
-use crate::recording::{Block, Increment, Origin, Recording};
+use crate::recording::{Block, Increment, Origin, Recording, GROUP_KIND};
 use crate::types::FunctionMetrics;
 
 /// A node kind no grammar uses, for a sequence of logical operators.
@@ -342,9 +342,8 @@ fn reported_blocks(
         sums[to] - sums[from]
     };
     blocks.sort_by_key(|block| (block.span.start, std::cmp::Reverse(block.span.end)));
-    // Each block with the blocks directly inside it, built innermost first. A block that crosses
-    // the next one, such as a conditional group holding only the header of an `if`, closes first
-    // so that the two are siblings.
+    let blocks = without_crossing_groups(blocks);
+    // Each block with the blocks directly inside it, built innermost first.
     let mut open: Vec<(Range<usize>, CognitiveBlockNode)> = Vec::new();
     let mut roots = Vec::new();
     let close = |open: &mut Vec<(Range<usize>, CognitiveBlockNode)>,
@@ -361,7 +360,7 @@ fn reported_blocks(
     for block in blocks {
         while open
             .last()
-            .is_some_and(|(span, _)| span.end < block.span.end)
+            .is_some_and(|(span, _)| span.end <= block.span.start)
         {
             close(&mut open, &mut roots);
         }
@@ -379,6 +378,29 @@ fn reported_blocks(
         close(&mut open, &mut roots);
     }
     crate::complexity::select_reported_blocks(&roots, total)
+}
+
+/// `blocks`, sorted by start and then by reverse end, without the conditional groups that cross
+/// another block, such as a group holding only the header of an `if`. Syntax blocks nest, so the
+/// rest form a tree, and the points of those groups stay in the blocks around them.
+fn without_crossing_groups(blocks: Vec<Block>) -> Vec<Block> {
+    let mut crossed = vec![false; blocks.len()];
+    for (i, outer) in blocks.iter().enumerate() {
+        let later = blocks[i + 1..]
+            .iter()
+            .take_while(|b| b.span.start < outer.span.end);
+        for (j, inner) in (i + 1..).zip(later) {
+            if inner.span.end > outer.span.end && inner.span.start > outer.span.start {
+                crossed[i] |= outer.origin.1 == GROUP_KIND;
+                crossed[j] |= inner.origin.1 == GROUP_KIND;
+            }
+        }
+    }
+    let mut crossed = crossed.into_iter();
+    blocks
+        .into_iter()
+        .filter(|_| !crossed.next().unwrap_or(false))
+        .collect()
 }
 
 /// Keeps the larger of `value` and the value kept for `key`.
