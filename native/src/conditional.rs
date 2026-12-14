@@ -197,39 +197,6 @@ pub(crate) struct Measured {
     pub initializers: u64,
 }
 
-/// The parsed text of one configuration.
-fn with_view<R>(
-    directives: &Directives<'_>,
-    selection: &Selection,
-    language: &LanguageDefinition,
-    visit: impl FnOnce(Node<'_>) -> R,
-) -> Result<R, String> {
-    let text = directives.text(selection);
-    let (tree, _) = crate::measure::parse_source(&text, language)?;
-    let _index = TreeIndex::new(&tree, language)?;
-    Ok(visit(tree.root_node()))
-}
-
-/// The function bodies that no other function body encloses, in order. A function's lambdas can
-/// lie outside its body, as in a member initializer list.
-fn function_bodies(root: Node<'_>, language: &LanguageDefinition) -> Vec<Range<usize>> {
-    let sets = LanguageSets::of(language);
-    let mut bodies = Vec::new();
-    visit_named_nodes(root, |node| {
-        if crate::complexity::is_function_boundary(node, &sets.function_nodes) {
-            bodies.extend(crate::measure::function_body(node).map(|body| body.byte_range()));
-        }
-    });
-    bodies.sort_by_key(|body| (body.start, std::cmp::Reverse(body.end)));
-    let mut outermost: Vec<Range<usize>> = Vec::new();
-    for body in bodies {
-        if outermost.last().is_none_or(|last| last.end <= body.start) {
-            outermost.push(body);
-        }
-    }
-    outermost
-}
-
 /// The first token at or after `offset` that is not an extra such as a comment, or the whole
 /// tree if none.
 fn first_code_token(root: Node<'_>, offset: usize) -> Range<usize> {
@@ -306,6 +273,39 @@ fn groups_in_function_bodies(
     let mut inside = inside.into_iter();
     groups.retain(|_| inside.next().unwrap_or(false));
     Ok(groups)
+}
+
+/// The parsed text of one configuration.
+fn with_view<R>(
+    directives: &Directives<'_>,
+    selection: &Selection,
+    language: &LanguageDefinition,
+    visit: impl FnOnce(Node<'_>) -> R,
+) -> Result<R, String> {
+    let text = directives.text(selection);
+    let (tree, _) = crate::measure::parse_source(&text, language)?;
+    let _index = TreeIndex::new(&tree, language)?;
+    Ok(visit(tree.root_node()))
+}
+
+/// The function bodies that no other function body encloses, in order. A function's lambdas can
+/// lie outside its body, as in a member initializer list.
+fn function_bodies(root: Node<'_>, language: &LanguageDefinition) -> Vec<Range<usize>> {
+    let sets = LanguageSets::of(language);
+    let mut bodies = Vec::new();
+    visit_named_nodes(root, |node| {
+        if crate::complexity::is_function_boundary(node, &sets.function_nodes) {
+            bodies.extend(crate::measure::function_body(node).map(|body| body.byte_range()));
+        }
+    });
+    bodies.sort_by_key(|body| (body.start, std::cmp::Reverse(body.end)));
+    let mut outermost: Vec<Range<usize>> = Vec::new();
+    for body in bodies {
+        if outermost.last().is_none_or(|last| last.end <= body.start) {
+            outermost.push(body);
+        }
+    }
+    outermost
 }
 
 /// Marks in `inside` each group that `selection` reaches with the directive of its first active
@@ -479,15 +479,15 @@ impl<'a> Offsets<'a> {
         Self { code, units }
     }
 
+    fn range(&self, range: &Range<usize>) -> Range<usize> {
+        self.at(range.start)..self.at(range.end)
+    }
+
     fn at(&self, offset: usize) -> usize {
         2 * self
             .units
             .as_ref()
             .map_or(offset, |units| units[offset] as usize)
-    }
-
-    fn range(&self, range: &Range<usize>) -> Range<usize> {
-        self.at(range.start)..self.at(range.end)
     }
 
     /// The 1-based line of a UTF-8 offset.

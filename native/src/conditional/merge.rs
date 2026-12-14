@@ -53,6 +53,7 @@ impl Merged {
     ) {
         let base = self.occurrences.len();
         let global = |local: Option<usize>| local.map(|i| base + i);
+        debug_assert_eq!(functions.len(), recording.functions.len());
         let mut metrics: FxHashMap<usize, FunctionMetrics> = functions
             .into_iter()
             .zip(&recording.functions)

@@ -152,13 +152,6 @@ impl<'a> Space<'a> {
     }
 }
 
-fn matches(selection: &Selection, fixed: &[Option<bool>]) -> bool {
-    fixed
-        .iter()
-        .zip(&selection.regions)
-        .all(|(fixed, &active)| fixed.is_none_or(|fixed| fixed == active))
-}
-
 /// Decisions about the regions of one component to make, with the other components at their
 /// baseline.
 struct Pinned<'a> {
@@ -216,4 +209,11 @@ impl Pinned<'_> {
         let selection = search.project_with(&models, self.owners)?;
         Ok(selection.filter(|selection| matches(selection, self.fixed)))
     }
+}
+
+fn matches(selection: &Selection, fixed: &[Option<bool>]) -> bool {
+    fixed
+        .iter()
+        .zip(&selection.regions)
+        .all(|(fixed, &active)| fixed.is_none_or(|fixed| fixed == active))
 }
