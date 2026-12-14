@@ -1379,6 +1379,21 @@ describe('measureCode: conditional directives as written', () => {
     expect(ossComplexities('curl-multi.c', 'c', replacing(['if(pollrc < 0) {', '{']))[1]).toBe(cognitive - 2);
   }, 60_000);
 
+  it('reports the largest parts inside an if whose alternative headers are in #if arms', () => {
+    // Lines 1414-1418 hold two headers of the `if` whose body runs to line 1523.
+    expect(ossFunction('curl-multi.c', 'c', 'multi_wait')?.cognitiveBlocks).toEqual(
+      ossFunction(
+        'curl-multi.c',
+        'c',
+        'multi_wait',
+        replacing([
+          '#if defined(ENABLE_WAKEUP) && defined(USE_WINSOCK)\n  if(cpfds.n || use_wakeup) {\n#else\n  if(cpfds.n) {\n#endif',
+          '\n\n\n  if(cpfds.n) {\n',
+        ])
+      )?.cognitiveBlocks
+    );
+  }, 60_000);
+
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
     const comment =

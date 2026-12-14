@@ -342,7 +342,9 @@ fn reported_blocks(
         sums[to] - sums[from]
     };
     blocks.sort_by_key(|block| (block.span.start, std::cmp::Reverse(block.span.end)));
-    // Each block with the blocks directly inside it, built innermost first.
+    // Each block with the blocks directly inside it, built innermost first. A block that crosses
+    // the next one, such as a conditional group holding only the header of an `if`, closes first
+    // so that the two are siblings.
     let mut open: Vec<(Range<usize>, CognitiveBlockNode)> = Vec::new();
     let mut roots = Vec::new();
     let close = |open: &mut Vec<(Range<usize>, CognitiveBlockNode)>,
@@ -359,7 +361,7 @@ fn reported_blocks(
     for block in blocks {
         while open
             .last()
-            .is_some_and(|(span, _)| span.end <= block.span.start)
+            .is_some_and(|(span, _)| span.end < block.span.end)
         {
             close(&mut open, &mut roots);
         }
