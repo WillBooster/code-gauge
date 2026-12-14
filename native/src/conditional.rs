@@ -299,7 +299,13 @@ fn function_bodies(root: Node<'_>, language: &LanguageDefinition) -> Vec<Range<u
     let mut bodies = Vec::new();
     visit_named_nodes(root, |node| {
         if crate::complexity::is_function_boundary(node, &sets.function_nodes) {
-            bodies.extend(crate::measure::function_body(node).map(|body| body.byte_range()));
+            bodies.extend(crate::measure::function_body(node).map(|body| {
+                // A function-try-block's member initializers precede its compound body.
+                let compound = (body.kind() == "try_statement")
+                    .then(|| body.child_by_field_name("body"))
+                    .flatten();
+                compound.unwrap_or(body).start_byte()..body.end_byte()
+            }));
         }
     });
     bodies.sort_by_key(|body| (body.start, std::cmp::Reverse(body.end)));

@@ -367,10 +367,12 @@ fn measure_functions<'t>(
 
 /// The body of a function, or the expression body of a C# property or indexer.
 pub(crate) fn function_body(node: Node<'_>) -> Option<Node<'_>> {
-    node.child_by_field_name("body").or_else(|| {
-        node.child_by_field_name("value")
-            .filter(|n| n.kind() == "arrow_expression_clause")
-    })
+    node.child_by_field_name("body")
+        .or_else(|| {
+            node.child_by_field_name("value")
+                .filter(|n| n.kind() == "arrow_expression_clause")
+        })
+        .or_else(|| crate::functions::function_try_block(node))
 }
 
 /// Initializer blocks run code of their own, so each is a component like a function: Java static

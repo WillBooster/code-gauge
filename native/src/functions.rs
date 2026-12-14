@@ -56,11 +56,16 @@ pub fn is_implemented_function(node: Node<'_>) -> bool {
             .any(|child| child.kind_name() == "function_body");
     }
 
-    // C++ constructor/destructor function-try-blocks carry their `try_statement` outside the
-    // `body` field; they are implementations, unlike `= 0`/`= default`/`= delete` members.
+    // Function-try-blocks are implementations, unlike `= 0`/`= default`/`= delete` members.
+    function_try_block(node).is_some()
+}
+
+/// The `try_statement` of a C++ constructor or destructor function-try-block, which lies outside
+/// the function's `body` field and holds its member initializers, body, and handlers.
+pub fn function_try_block(node: Node<'_>) -> Option<Node<'_>> {
     named_children(node)
-        .iter()
-        .any(|child| child.kind_name() == "try_statement")
+        .into_iter()
+        .find(|child| child.kind_name() == "try_statement")
 }
 
 /// Counts declared parameters of a function/method, ignoring punctuation and comments.

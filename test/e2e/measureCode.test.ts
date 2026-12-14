@@ -1468,6 +1468,23 @@ describe('measureCode: conditional directives as written', () => {
     expect(ossFunction('vim-edit.c', 'c', 'ins_bs').cognitiveComplexity).toBe(control.cognitiveComplexity + 2);
   }, 60_000);
 
+  it('scores a group in the body of a constructor function-try-block', () => {
+    // The constructor at line 376 is `PinnedArena(...) try : ... { ... } catch`, and its body holds the group.
+    const guard = '#if defined(SYCL_EXT_ONEAPI_COPY_OPTIMIZE)\n    if (base != nullptr)';
+    const written = ossFunction('strata-pinned.dp.cpp', 'cpp', 376);
+    const control = ossFunction(
+      'strata-pinned.dp.cpp',
+      'cpp',
+      376,
+      replacing([guard, '#if 1\n    if (base != nullptr)'])
+    );
+    // The #if adds a path and a point, and nests its arm's two `if` statements and `catch` one level deeper.
+    expect([written.cyclomaticComplexity, written.cognitiveComplexity]).toEqual([
+      control.cyclomaticComplexity + 1,
+      control.cognitiveComplexity + 4,
+    ]);
+  }, 60_000);
+
   it('scores an else once when an #ifdef arm continues it into an else if', () => {
     // At lines 2979-3000, `else` is followed by `#ifdef FEAT_FOLDING`, an `if ... else` chain, and `#endif`.
     const control = ossFunction(

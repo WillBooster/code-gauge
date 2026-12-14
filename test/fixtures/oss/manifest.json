@@ -178,5 +178,11 @@
     "repository": "https://github.com/vim/vim",
     "commit": "9f991e84ad2177f94d4223aa570c40dd8a40f8b1",
     "path": "src/edit.c"
+  },
+  {
+    "file": "strata-pinned.dp.cpp",
+    "repository": "https://github.com/Niko1221/Strata",
+    "commit": "53f58154dc32c889d34be7ccd2a0985fc4fa97c7",
+    "path": "engine/sycl/src/core/pinned.dp.cpp"
   }
 ]
