@@ -1448,6 +1448,12 @@ describe('measureCode: conditional directives as written', () => {
     ).toBe(cyclomatic - 1);
   }, 60_000);
 
+  it('measures one function for alternative headers and endings around one body', () => {
+    // At lines 4904-4953, parse_range_header has a plain and a function-try header and ending under #ifdef.
+    const functions = measureCode(readFixture('oss/cpp-httplib-httplib.h'), { language: 'cpp' }).functions;
+    expect(functions.filter((f) => f.name === 'parse_range_header')).toHaveLength(1);
+  }, 60_000);
+
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
     const comment =

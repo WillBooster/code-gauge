@@ -22,8 +22,8 @@ pub(crate) struct Merged {
     /// The owner and position of each sequence item of `sequences`.
     sequence_items: Vec<(Option<usize>, usize)>,
     blocks: Vec<Block>,
-    /// Functions, joined wherever two share a name position or an end.
-    identities: Joined<(bool, u16, u32, usize)>,
+    /// Functions, joined wherever two share a name position, an end, or a first statement.
+    identities: Joined<(u8, u16, u32, usize)>,
     max_nesting: u64,
     global_statements: bool,
 }
@@ -55,10 +55,15 @@ impl Merged {
         debug_assert_eq!(functions.len(), recording.functions.len());
         for (occurrence, metrics) in recording.functions.iter().zip(functions) {
             let (kind, depth) = (occurrence.kind, occurrence.depth);
-            self.identities.record([
-                (false, kind, depth, occurrence.anchor),
-                (true, kind, depth, occurrence.end),
-            ]);
+            let first_statement = occurrence.first_statement.map(|at| (2, kind, depth, at));
+            self.identities.record(
+                [
+                    (0, kind, depth, occurrence.anchor),
+                    (1, kind, depth, occurrence.end),
+                ]
+                .into_iter()
+                .chain(first_statement),
+            );
             self.occurrences.push(Occurrence {
                 metrics: Some(metrics),
                 parent: global(occurrence.parent),

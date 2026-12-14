@@ -65,6 +65,9 @@ pub struct FunctionOccurrence {
     pub depth: u32,
     pub anchor: usize,
     pub end: usize,
+    /// Where the first statement of its own body starts, which alternative headers and endings
+    /// around one body share.
+    pub first_statement: Option<usize>,
     /// The function whose frame holds this one.
     pub parent: Option<usize>,
     pub entry_cognitive: u64,

@@ -690,6 +690,9 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
             depth: u32::try_from(depth).unwrap_or(u32::MAX),
             anchor: crate::functions::function_anchor(node),
             end: node.end_byte(),
+            first_statement: crate::measure::function_body(node)
+                .map(|body| body.child_by_field_name("body").unwrap_or(body))
+                .and_then(|body| non_comment_children(body).first().map(Node::start_byte)),
             parent,
             entry_cognitive,
             entry_structural,

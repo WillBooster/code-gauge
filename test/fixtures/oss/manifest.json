@@ -166,5 +166,11 @@
     "repository": "https://github.com/freebsd/freebsd-src",
     "commit": "b36cffd0bfa226b1e61fdfe13a0b3257a643bde0",
     "path": "sys/vm/vm_reserv.c"
+  },
+  {
+    "file": "cpp-httplib-httplib.h",
+    "repository": "https://github.com/yhirose/cpp-httplib",
+    "commit": "787a34ad7f01f20922a237d5142aae469828be72",
+    "path": "httplib.h"
   }
 ]
