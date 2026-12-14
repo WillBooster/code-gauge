@@ -53,19 +53,14 @@ impl Merged {
         let base = self.occurrences.len();
         let global = |local: Option<usize>| local.map(|i| base + i);
         debug_assert_eq!(functions.len(), recording.functions.len());
-        let mut metrics: FxHashMap<usize, FunctionMetrics> = functions
-            .into_iter()
-            .zip(&recording.functions)
-            .map(|(metrics, occurrence)| (occurrence.node_id, metrics))
-            .collect();
-        for occurrence in &recording.functions {
+        for (occurrence, metrics) in recording.functions.iter().zip(functions) {
             let (kind, depth) = (occurrence.kind, occurrence.depth);
             self.identities.record([
                 (false, kind, depth, occurrence.anchor),
                 (true, kind, depth, occurrence.end),
             ]);
             self.occurrences.push(Occurrence {
-                metrics: metrics.remove(&occurrence.node_id),
+                metrics: Some(metrics),
                 parent: global(occurrence.parent),
                 entry_cognitive: occurrence.entry_cognitive,
                 nesting_depth: occurrence.nesting_depth,

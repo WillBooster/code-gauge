@@ -686,7 +686,6 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         let recorder = self.recorder.as_mut().expect("recording");
         let functions = &mut recorder.recording.functions;
         functions.push(FunctionOccurrence {
-            node_id: node.id(),
             kind: node.kind_id(),
             depth: u32::try_from(depth).unwrap_or(u32::MAX),
             anchor: crate::functions::function_anchor(node),

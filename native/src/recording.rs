@@ -60,7 +60,6 @@ impl Increment {
 }
 
 pub struct FunctionOccurrence {
-    pub node_id: usize,
     pub kind: u16,
     /// How many enclosing functions of the same kind end where this one does.
     pub depth: u32,
