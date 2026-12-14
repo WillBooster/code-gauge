@@ -101,18 +101,19 @@ pub(crate) fn read<'a>(
     if !has_directive_marker(source.code, language) {
         return Ok(None);
     }
-    let Some(headers) = headers(source, language)? else {
+    let directives = source.directives(language == "csharp");
+    let lines = directives
+        .iter()
+        .map(|(range, _, _)| range.clone())
+        .collect();
+    let Some(headers) = headers(source, directives, language)? else {
         return Ok(None);
     };
     Ok(Some(Directives {
         code: source.code,
         language,
         headers,
-        lines: source
-            .directives(language == "csharp")
-            .into_iter()
-            .map(|(range, _, _)| range)
-            .collect(),
+        lines,
         budget: Cell::new(WORK_LIMIT),
     }))
 }
@@ -268,7 +269,11 @@ impl Search<'_> {
 }
 
 // code-gauge-allow functionNcss -- the directive match validates nesting while preserving source offsets
-fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, String> {
+fn headers(
+    source: &Source<'_>,
+    directives: Vec<(Range<usize>, String, String)>,
+    language: &str,
+) -> Result<Option<Vec<Header>>, String> {
     let mut headers = Vec::new();
 
     let mut depth = 0_usize;
@@ -276,7 +281,7 @@ fn headers(source: &Source<'_>, language: &str) -> Result<Option<Vec<Header>>, S
     let starts: Vec<_> = std::iter::once(0)
         .chain(source.code.match_indices('\n').map(|(i, _)| i + 1))
         .collect();
-    for (range, name, argument) in source.directives(language == "csharp") {
+    for (range, name, argument) in directives {
         let name = name.as_str();
         let original = argument.trim();
         let normalized = macros::normalize_source(original);
