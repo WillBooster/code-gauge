@@ -230,7 +230,8 @@ module it belongs to (`Rules.decide`), as is a function written as the value of 
 constant of a namespace, and a member of a JavaScript or TypeScript object literal with the path
 the object is bound to (`api.load` for `const api = { load() {} }`). A cognitive-complexity violation also names up to three parts of the function
 adding the most to it (none when all of it comes from operator sequences and jumps outside any
-branching construct, which add to the score without being such a part), largest first, each with its lines, its name when it is a nested function,
+branching construct, which add to the score without being such a part, or for C, C++, and C# files
+merged across preprocessor configurations), largest first, each with its lines, its name when it is a nested function,
 and what it adds: the outermost branching constructs and nested functions of the body or, where one
 of them merely wraps most of the function (a loop or an unnamed callback around the whole body),
 the ones inside it. A file-level violation prints the path without a line span, and a duplicated block lists

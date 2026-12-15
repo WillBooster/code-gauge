@@ -145,6 +145,7 @@ export interface FunctionMetrics {
    * and nested functions of its body, where one that merely wraps most of the function (it holds
    * more than half of the function's complexity, and the blocks inside it hold at least three
    * quarters of its own) is replaced by the blocks inside it, unless it is a named function.
+   * Empty for C, C++, and C# files merged across preprocessor configurations.
    */
   cognitiveBlocks: CognitiveBlock[];
   nestingDepth: number;
