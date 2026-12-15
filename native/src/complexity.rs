@@ -965,32 +965,24 @@ fn else_keyword_start(holder: Node<'_>) -> usize {
 /// stacked label as its own case node.
 fn is_label_only_case(node: Node<'_>) -> bool {
     match node.kind_name() {
-        "case_statement" | "switch_section" => case_statement(node).is_none(),
+        "case_statement" => {
+            let value = node.child_by_field_name("value").map(|value| value.id());
+            non_comment_children(node)
+                .into_iter()
+                .all(|child| Some(child.id()) == value)
+        }
+        // A C# label is a pattern (`case 1:` parses as a constant pattern) plus an optional `when`
+        // guard; anything else, a `#if` block included, is the section's body.
+        "switch_section" => non_comment_children(node).into_iter().all(|child| {
+            child.kind_name().ends_with("pattern")
+                || child.kind_name() == "discard"
+                || child.kind_name() == "when_clause"
+        }),
         "switch_case" | "switch_default" => node.child_by_field_name("body").is_none(),
         "switch_block_statement_group" => non_comment_children(node)
             .iter()
             .all(|child| child.kind_name() == "switch_label"),
         _ => false,
-    }
-}
-
-/// The first statement of a C, C++, or C# switch branch, which its path belongs to: which stacked
-/// label holds it, or which statement comes first, can differ between preprocessor configurations.
-fn case_statement(node: Node<'_>) -> Option<Node<'_>> {
-    let children = || non_comment_children(node).into_iter();
-    match node.kind_name() {
-        "case_statement" => {
-            let value = node.child_by_field_name("value").map(|value| value.id());
-            children().find(|child| Some(child.id()) != value)
-        }
-        // A C# label is a pattern (`case 1:` parses as a constant pattern) plus an optional `when`
-        // guard; anything else, a `#if` block included, is the section's body.
-        "switch_section" => children().find(|child| {
-            !(child.kind_name().ends_with("pattern")
-                || child.kind_name() == "discard"
-                || child.kind_name() == "when_clause")
-        }),
-        _ => None,
     }
 }
 
