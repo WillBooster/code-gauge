@@ -1,18 +1,21 @@
-use super::{rescan, Definitions, Site, Token};
+use super::{rescan, ExpandScope, Site, Token};
 use std::collections::VecDeque;
 use std::fmt::Write;
 
 pub(super) fn expand(
     token: &Token,
     input: &mut VecDeque<Token>,
-    local: &Definitions,
+    scope: ExpandScope<'_, '_>,
     work: &mut usize,
     depth: usize,
     site: Option<&Site>,
 ) -> Result<Option<Token>, String> {
     let Some(site) = site else { return Ok(None) };
     let name = token.text.as_str();
-    if !input.front().is_some_and(|t| t.text == "(") || local.contains_key(name) {
+    if !input.front().is_some_and(|t| t.text == "(")
+        || scope.local.contains_key(name)
+        || scope.opaque.is_some_and(|o| o.contains(name))
+    {
         return Ok(None);
     }
     if matches!(name, "__has_include" | "__has_include_next") {
@@ -20,7 +23,10 @@ pub(super) fn expand(
         let direct = input.front().is_some_and(|t| t.text == "<");
         let mut arg = operand(input, direct)?;
         if !direct {
-            arg = rescan(arg, local, work, depth + 1, Some(site))?.into();
+            arg = rescan(arg, scope, work, depth + 1, Some(site))?.into();
+            if has_opaque(arg.iter(), scope) {
+                return Err("opaque macro in header query".into());
+            }
         }
         return Ok(Some(header_query(name, &arg, site)?));
     }
@@ -32,7 +38,7 @@ pub(super) fn expand(
     }
     input.pop_front();
     let arg = operand(input, false)?;
-    let key = external_key(name, arg, local, work, depth, site)?;
+    let key = external_key(name, arg, scope, work, depth, site)?;
     Ok(Some(Token::new(format!(
         r#""external macro"({name},"{}")"#,
         hex(&key)
@@ -42,18 +48,24 @@ pub(super) fn expand(
 fn external_key(
     name: &str,
     arg: VecDeque<Token>,
-    local: &Definitions,
+    scope: ExpandScope<'_, '_>,
     work: &mut usize,
     depth: usize,
     site: &Site,
 ) -> Result<String, String> {
+    if has_opaque(arg.iter(), scope) {
+        return Err("opaque macro in external call".into());
+    }
     let raw = argument_key(&arg, site)?;
     let mut key = format!("{name}|{raw}");
     if arg
         .iter()
-        .any(|t| local.contains_key(t.text.as_str()) || t.text == "__LINE__")
+        .any(|t| scope.local.contains_key(t.text.as_str()) || t.text == "__LINE__")
     {
-        let expanded = rescan(arg, local, work, depth + 1, Some(site))?;
+        let expanded = rescan(arg, scope, work, depth + 1, Some(site))?;
+        if has_opaque(expanded.iter(), scope) {
+            return Err("opaque macro in external call".into());
+        }
         let after = argument_key(&expanded, site)?;
         if after != raw {
             key.push('|');
@@ -61,6 +73,12 @@ fn external_key(
         }
     }
     Ok(key)
+}
+
+fn has_opaque<'a>(tokens: impl IntoIterator<Item = &'a Token>, scope: ExpandScope<'_, '_>) -> bool {
+    scope
+        .opaque
+        .is_some_and(|opaque| tokens.into_iter().any(|t| opaque.contains(t.text.as_str())))
 }
 
 fn argument_key<'a>(

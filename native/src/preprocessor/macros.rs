@@ -22,6 +22,10 @@ pub struct Definition {
 pub type Definitions<'a> = BTreeMap<&'a str, Option<&'a Definition>>;
 
 impl Definition {
+    pub(super) fn is_function_like(&self) -> bool {
+        self.parameters.is_some()
+    }
+
     pub(super) fn retain_spelling(&mut self, argument: &str) {
         if !self.replacement.is_empty() {
             let raw = tokens(argument);
@@ -149,6 +153,9 @@ impl Token {
                     .as_ref()
                     .is_none_or(|p| identifier_spelling(p))
         }) {
+            if let Some(flag) = site.used_line {
+                flag.set(true);
+            }
             match site.mapping.number(self.line) {
                 Part::Text(text) => {
                     self.text = text;
@@ -190,12 +197,29 @@ fn quoted_spelling(parts: &[Part]) -> bool {
     matches!(parts.first(),Some(Part::Text(prefix)) if prefix.starts_with('"'))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ExpandScope<'a, 'def> {
+    pub(super) local: &'a Definitions<'def>,
+    pub(super) opaque: Option<&'a BTreeSet<&'a str>>,
+}
+
 pub fn expand(
     input: &[String],
     local: &Definitions<'_>,
     c: bool,
     site: Option<&Site<'_>>,
 ) -> Result<Vec<Word>, String> {
+    expand_with_opaque(input, local, None, c, site)
+}
+
+pub fn expand_with_opaque(
+    input: &[String],
+    local: &Definitions<'_>,
+    opaque: Option<&BTreeSet<&str>>,
+    c: bool,
+    site: Option<&Site<'_>>,
+) -> Result<Vec<Word>, String> {
+    let scope = ExpandScope { local, opaque };
     let mut work = 65_536;
     let input = input
         .iter()
@@ -217,7 +241,7 @@ pub fn expand(
             token
         })
         .collect();
-    Ok(rescan(input, local, &mut work, 0, site)?
+    Ok(rescan(input, scope, &mut work, 0, site)?
         .into_iter()
         .map(|t| {
             if let Some(parts) = t.spelling {
@@ -241,7 +265,7 @@ pub fn expand(
 // code-gauge-allow functionNcss -- suppressed macros and replacement tokens advance the same input stream
 fn rescan(
     mut input: VecDeque<Token>,
-    local: &Definitions<'_>,
+    scope: ExpandScope<'_, '_>,
     work: &mut usize,
     depth: usize,
     site: Option<&Site<'_>>,
@@ -256,14 +280,14 @@ fn rescan(
             .ok_or("preprocessor macro expansion token limit exceeded")?;
         token.resolve_spelling(site)?;
         if token.text == "defined" {
-            expand_defined(&mut input, local, &mut output, site)?;
+            expand_defined(&mut input, scope.local, &mut output, site)?;
             continue;
         }
-        if let Some(query) = invocation::expand(&token, &mut input, local, work, depth, site)? {
+        if let Some(query) = invocation::expand(&token, &mut input, scope, work, depth, site)? {
             output.push(query);
             continue;
         }
-        let Some(def) = local.get(token.text.as_str()).filter(|_| {
+        let Some(def) = scope.local.get(token.text.as_str()).filter(|_| {
             token
                 .spelling
                 .as_ref()
@@ -294,7 +318,7 @@ fn rescan(
             parameters: def.parameters.as_deref().unwrap_or_default(),
             args: &args,
             expanded: BTreeMap::new(),
-            local,
+            scope,
             work,
             depth,
             site,
@@ -407,7 +431,7 @@ struct Substitution<'a, 'definitions> {
     parameters: &'a [String],
     args: &'a [Vec<Token>],
     expanded: BTreeMap<usize, Vec<Token>>,
-    local: &'a Definitions<'definitions>,
+    scope: ExpandScope<'a, 'definitions>,
     work: &'a mut usize,
     depth: usize,
 }
@@ -515,7 +539,7 @@ impl Substitution<'_, '_> {
         expand_argument(
             tokens,
             self.expanded.entry(index),
-            self.local,
+            self.scope,
             self.work,
             self.depth,
             self.site,
@@ -579,7 +603,7 @@ fn optional_tokens(body: &[String]) -> Result<(&[String], &[String]), String> {
 fn expand_argument(
     raw: &[Token],
     cached: std::collections::btree_map::Entry<usize, Vec<Token>>,
-    local: &Definitions,
+    scope: ExpandScope<'_, '_>,
     work: &mut usize,
     depth: usize,
     site: Option<&Site<'_>>,
@@ -590,7 +614,7 @@ fn expand_argument(
         Entry::Vacant(entry) => entry
             .insert(rescan(
                 raw.iter().cloned().collect(),
-                local,
+                scope,
                 work,
                 depth + 1,
                 site,

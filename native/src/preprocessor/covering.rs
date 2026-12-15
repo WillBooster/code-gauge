@@ -1,10 +1,11 @@
 use super::components::components;
 use super::structure::{self, Group};
+use super::symbolic::{QueryResult, SymbolicComponent};
 use super::{
     dependencies, Component, Conditional, Directive, Directives, Search, Selection,
     NO_FEASIBLE_ERROR,
 };
-use smtlite::Model;
+use smtlite::{Model, Solution};
 use std::collections::BTreeMap;
 
 /// Feasible configurations in which every arm that any feasible configuration activates is active
@@ -22,12 +23,10 @@ impl<'a> Directives<'a> {
     pub fn coverage_of(&'a self, searched: &[bool]) -> Result<Coverage<'a>, String> {
         let count = self.headers.len();
         let mut space = Space::new(self)?;
-        let base = space
-            .search
-            .project_with(&vec![&space.baseline; count], &space.owners)?
-            .ok_or(NO_FEASIBLE_ERROR)?;
+        let base = space.base_selection()?;
         let mut covered = base.regions.clone();
-        let mut chosen: BTreeMap<usize, Vec<Model>> = BTreeMap::new();
+        let mut selections = vec![base];
+        let mut chosen: BTreeMap<usize, Vec<(Model, Selection)>> = BTreeMap::new();
         for (arm, header) in self.headers.iter().enumerate() {
             let opens = matches!(
                 header.directive,
@@ -38,35 +37,18 @@ impl<'a> Directives<'a> {
             }
             let mut fixed = vec![None; count];
             fixed[arm] = Some(true);
-            let Some((model, selection)) = space.configuration(arm, &fixed)? else {
+            let Some((model, selection)) = space.configuration(Query::Arm(arm), &fixed)? else {
                 continue;
             };
             for (flag, &active) in covered.iter_mut().zip(&selection.regions) {
                 *flag |= active;
             }
-            chosen.entry(space.owners[arm]).or_default().push(model);
+            chosen
+                .entry(space.owners[arm])
+                .or_default()
+                .push((model, selection));
         }
-        let rounds = chosen.values().map(Vec::len).max().unwrap_or(0);
-        let mut selections = vec![base];
-        for round in 0..rounds {
-            let combined: Vec<&Model> = space
-                .owners
-                .iter()
-                .map(|owner| {
-                    chosen
-                        .get(owner)
-                        .and_then(|models| models.get(round))
-                        .unwrap_or(&space.baseline)
-                })
-                .collect();
-            let selection = space
-                .search
-                .project_with(&combined, &space.owners)?
-                .ok_or("independent preprocessor conditions could not be combined")?;
-            if !selections.contains(&selection) {
-                selections.push(selection);
-            }
-        }
+        combine_selections(&mut space, chosen, &mut selections)?;
         Ok(Coverage { selections, space })
     }
 
@@ -88,25 +70,125 @@ impl<'a> Directives<'a> {
     }
 }
 
+fn combine_selections(
+    space: &mut Space<'_>,
+    chosen: BTreeMap<usize, Vec<(Model, Selection)>>,
+    selections: &mut Vec<Selection>,
+) -> Result<(), String> {
+    if chosen.len() == 1 {
+        for (_, selection) in chosen.into_values().flatten() {
+            if !selections.contains(&selection) {
+                selections.push(selection);
+            }
+        }
+        return Ok(());
+    }
+    let rounds = chosen.values().map(Vec::len).max().unwrap_or(0);
+    for round in 0..rounds {
+        let combined: Vec<&Model> = space
+            .owners
+            .iter()
+            .map(|&owner| {
+                chosen
+                    .get(&owner)
+                    .and_then(|models| models.get(round))
+                    .map_or(&space.baselines[owner], |(model, _)| model)
+            })
+            .collect();
+        let selection = space
+            .search
+            .project_with(&combined, &space.owners)?
+            .ok_or("independent preprocessor conditions could not be combined")?;
+        if !selections.contains(&selection) {
+            selections.push(selection);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Query {
+    Arm(usize),
+    FallThrough(usize),
+}
+
+impl Query {
+    fn header(self) -> usize {
+        match self {
+            Self::Arm(header) | Self::FallThrough(header) => header,
+        }
+    }
+}
+
 /// The configurations of a file's directives, divided into independent components, with a
 /// baseline configuration for each component that a search leaves undecided.
 pub(crate) struct Space<'a> {
     search: Search<'a>,
     owners: Vec<usize>,
     groups: Vec<Group>,
-    baseline: Model,
+    baselines: Vec<Model>,
+    symbolic: Vec<Option<SymbolicComponent>>,
 }
 
 impl<'a> Space<'a> {
     fn new(directives: &'a Directives) -> Result<Self, String> {
         let mut search = directives.search(vec![true; directives.headers.len()]);
-        let baseline = search.baseline()?;
+        let owners = components(&directives.headers, directives.language);
+        let component_count = owners.iter().copied().max().map_or(0, |m| m + 1);
+        let mut baselines = Vec::with_capacity(component_count);
+        let mut symbolic = Vec::with_capacity(component_count);
+        for component in 0..component_count {
+            let sym = SymbolicComponent::build(directives, &owners, component)?;
+            let model = if sym
+                .as_ref()
+                .is_some_and(SymbolicComponent::is_unconstrained)
+            {
+                empty_model()
+            } else {
+                component_baseline(
+                    sym.as_ref(),
+                    &mut search,
+                    &owners,
+                    component,
+                    &directives.budget,
+                )?
+            };
+            baselines.push(model);
+            symbolic.push(sym);
+        }
         Ok(Self {
             search,
-            owners: components(&directives.headers, directives.language),
+            owners,
             groups: structure::groups(&directives.headers),
-            baseline,
+            baselines,
+            symbolic,
         })
+    }
+
+    fn base_selection(&mut self) -> Result<Selection, String> {
+        let models: Vec<&Model> = self.owners.iter().map(|&o| &self.baselines[o]).collect();
+        if let Some(base) = self.search.project_with(&models, &self.owners)? {
+            return Ok(base);
+        }
+        let budget = self.search.budget;
+        for (component, sym) in self.symbolic.iter().enumerate() {
+            if sym
+                .as_ref()
+                .is_some_and(SymbolicComponent::is_unconstrained)
+            {
+                self.baselines[component] = component_baseline(
+                    sym.as_ref(),
+                    &mut self.search,
+                    &self.owners,
+                    component,
+                    budget,
+                )?;
+            }
+        }
+        let models: Vec<&Model> = self.owners.iter().map(|&o| &self.baselines[o]).collect();
+        self.search
+            .project_with(&models, &self.owners)?
+            .ok_or_else(|| NO_FEASIBLE_ERROR.into())
     }
 
     /// Whether some feasible configuration reaches each group without activating any of its
@@ -120,7 +202,9 @@ impl<'a> Space<'a> {
                     fixed[arm.header] = Some(false);
                 }
                 fixed[group.end] = Some(true);
-                Ok(self.configuration(group.end, &fixed)?.is_some())
+                Ok(self
+                    .configuration(Query::FallThrough(group.end), &fixed)?
+                    .is_some())
             })
             .collect()
     }
@@ -130,26 +214,104 @@ impl<'a> Space<'a> {
         let mut fixed = vec![None; self.owners.len()];
         fixed[arm] = Some(true);
         Ok(self
-            .configuration(arm, &fixed)?
+            .configuration(Query::Arm(arm), &fixed)?
             .map(|(_, selection)| selection))
     }
 
     /// A feasible configuration that makes the decisions `fixed` about the regions of the
-    /// component of header `header`, with the other components at their baseline.
+    /// component of `query`, with the other components at their baseline.
     fn configuration(
         &mut self,
-        header: usize,
+        query: Query,
         fixed: &[Option<bool>],
     ) -> Result<Option<(Model, Selection)>, String> {
-        let models = vec![&self.baseline; fixed.len()];
+        if let Query::Arm(arm) = query {
+            if matches!(
+                &self.search.headers[arm].directive,
+                Directive::If(tokens) | Directive::Elif(tokens) if tokens.as_slice() == ["0"]
+            ) {
+                return Ok(None);
+            }
+        }
+        let index = self.owners[query.header()];
+        let models: Vec<&Model> = self
+            .owners
+            .iter()
+            .map(|&owner| &self.baselines[owner])
+            .collect();
         let pinned = Pinned {
             fixed,
-            index: self.owners[header],
+            index,
             owners: &self.owners,
             baseline: &models,
         };
+        if let Some(ref sym) = self.symbolic[index] {
+            let budget = self.search.budget;
+            let mut verify = |model: &Model| pinned.project(&mut self.search, model);
+            let result = match query {
+                Query::Arm(arm) => sym.activate(arm, budget, &mut verify)?,
+                Query::FallThrough(end) => sym.fall_through(end, budget, &mut verify)?,
+            };
+            match result {
+                QueryResult::Found(model, selection) => return Ok(Some((model, selection))),
+                QueryResult::Unsat => return Ok(None),
+                QueryResult::Fallback => {}
+            }
+        }
         pinned.configuration(&mut self.search, &self.groups)
     }
+}
+
+fn empty_model() -> Model {
+    let Solution::Sat(empty) = smtlite::Solver::new().check() else {
+        unreachable!()
+    };
+    empty
+}
+
+fn component_baseline(
+    sym: Option<&SymbolicComponent>,
+    search: &mut Search<'_>,
+    owners: &[usize],
+    component: usize,
+    budget: &std::cell::Cell<usize>,
+) -> Result<Model, String> {
+    let Some(sym) = sym else {
+        return search.baseline_for(owners, component);
+    };
+    let Solution::Sat(empty) = smtlite::Solver::new().check() else {
+        unreachable!()
+    };
+    let all = std::mem::replace(
+        &mut search.live,
+        owners.iter().map(|&owner| owner == component).collect(),
+    );
+    let result = sym.baseline(budget, |candidate| {
+        let models: Vec<&Model> = owners
+            .iter()
+            .map(|&owner| {
+                if owner == component {
+                    candidate
+                } else {
+                    &empty
+                }
+            })
+            .collect();
+        Ok(search.project_with(&models, owners)?.map(|_| ()))
+    });
+    search.live = all;
+    match result? {
+        QueryResult::Found(model, ()) => Ok(model),
+        QueryResult::Unsat => Err(NO_FEASIBLE_ERROR.into()),
+        QueryResult::Fallback => search.baseline_for(owners, component),
+    }
+}
+
+fn matches(selection: &Selection, fixed: &[Option<bool>]) -> bool {
+    fixed
+        .iter()
+        .zip(&selection.regions)
+        .all(|(fixed, &active)| fixed.is_none_or(|fixed| fixed == active))
 }
 
 /// Decisions about the regions of one component to make, with the other components at their
@@ -209,11 +371,4 @@ impl Pinned<'_> {
         let selection = search.project_with(&models, self.owners)?;
         Ok(selection.filter(|selection| matches(selection, self.fixed)))
     }
-}
-
-fn matches(selection: &Selection, fixed: &[Option<bool>]) -> bool {
-    fixed
-        .iter()
-        .zip(&selection.regions)
-        .all(|(fixed, &active)| fixed.is_none_or(|fixed| fixed == active))
 }

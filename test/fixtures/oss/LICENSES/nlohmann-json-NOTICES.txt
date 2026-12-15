@@ -1,0 +1,18 @@
+Additional third-party and copyright notices from nlohmann-json-json.hpp and nlohmann-json-json_v3_10_5.hpp:
+
+- JSON for Modern C++ (MIT, see nlohmann-json-LICENSE.MIT):
+  Copyright (c) 2013-2023 Niels Lohmann <https://nlohmann.me>
+  Copyright (c) 2008-2009 Björn Hoehrmann <bjoern@hoehrmann.de>
+  Copyright (c) 2009 Florian Loitsch <https://florian.loitsch.com/>
+
+- Google Abseil (Apache-2.0, see abseil-Apache-2.0.txt):
+  Copyright 2017 The Abseil Authors.
+  Copyright 2018 The Abseil Authors.
+  Portions taken from Google Abseil (https://github.com/abseil/abseil-cpp),
+  absl/utility/utility.h, licensed under the Apache License, Version 2.0.
+
+- Hedley in nlohmann-json-json_v3_10_5.hpp (CC0-1.0, see CC0-1.0.txt):
+  Created by Evan Nemerson <evan@nemerson.com>. To the extent possible under
+  law, the author(s) have dedicated all copyright and related and neighboring
+  rights to this software to the public domain worldwide under CC0 1.0
+  Universal (full legal text in CC0-1.0.txt).

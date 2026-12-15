@@ -184,5 +184,65 @@
     "repository": "https://github.com/Niko1221/Strata",
     "commit": "53f58154dc32c889d34be7ccd2a0985fc4fa97c7",
     "path": "engine/sycl/src/core/pinned.dp.cpp"
+  },
+  {
+    "file": "fmt-base.h",
+    "repository": "https://github.com/fmtlib/fmt",
+    "commit": "0c9fce2ffefecfdce794e1859584e25877b7b592",
+    "path": "include/fmt/base.h"
+  },
+  {
+    "file": "sdl-SDL_endian.h",
+    "repository": "https://github.com/libsdl-org/SDL",
+    "commit": "3262a133cf891e9181c29275172a8f91d8d07225",
+    "path": "include/SDL3/SDL_endian.h"
+  },
+  {
+    "file": "llama-cpp-xxhash.h",
+    "repository": "https://github.com/ggml-org/llama.cpp",
+    "commit": "f7cab35ef9e66c57b4a416d09eb6c814e0ba4e4c",
+    "path": "examples/gguf-hash/deps/xxhash/xxhash.h"
+  },
+  {
+    "file": "nlohmann-json-json.hpp",
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "path": "single_include/nlohmann/json.hpp"
+  },
+  {
+    "file": "nlohmann-json-json_v3_10_5.hpp",
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "path": "tests/abi/include/nlohmann/json_v3_10_5.hpp"
+  },
+  {
+    "file": "nlohmann-json-doctest.h",
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "path": "tests/thirdparty/doctest/doctest.h"
+  },
+  {
+    "file": "fmt-gtest.h",
+    "repository": "https://github.com/fmtlib/fmt",
+    "commit": "0c9fce2ffefecfdce794e1859584e25877b7b592",
+    "path": "test/gtest/gtest/gtest.h"
+  },
+  {
+    "file": "glib-gversionmacros.h.in",
+    "repository": "https://github.com/GNOME/glib",
+    "commit": "ba72ed0b188741619bfc2ae0a022230981ab2cff",
+    "path": "glib/gversionmacros.h.in"
+  },
+  {
+    "file": "curl-nonblock.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "400fffa90f30c7a2dc762fa33009d24851bd2016",
+    "path": "lib/curlx/nonblock.c"
+  },
+  {
+    "file": "sqlite-sqliteInt.h",
+    "repository": "https://github.com/sqlite/sqlite",
+    "commit": "ddce6cc07a7ef0e507f6832c4b9611af4f8ff224",
+    "path": "src/sqliteInt.h"
   }
 ]

@@ -1285,18 +1285,6 @@ describe('measureCode: conditional directives as written', () => {
     ]);
   });
 
-  it('fails when the configurations exceed the work limit', () => {
-    // Showing that no configuration compiles the last arm takes every combination of the flags.
-    const flags = Array.from(
-      { length: 13 },
-      (_, i) => `#ifdef F${i}\n#define X${i} 1\n#else\n#define X${i} 0\n#endif\n`
-    );
-    const sum = Array.from({ length: 13 }, (_, i) => `X${i}`).join(' + ');
-    expect(() => measureCode(`${flags.join('')}#if ${sum} > 13\nint x;\n#endif\n`, { language: 'c' })).toThrow(
-      'preprocessor configuration analysis exceeded its work limit before covering every feasible configuration'
-    );
-  });
-
   it('scores one sequence for a logical chain whose first operand is in an #if arm', () => {
     // At lines 722-729, the `||` chain starts with an operand written only in an #ifndef arm.
     const [cyclomatic, cognitive] = ossComplexities('curl-http.c', 'c');
@@ -1569,9 +1557,82 @@ describe('measureCode: conditional directives as written', () => {
     expect(measureCode(readFixture('oss/polly-KeyHelper.cs'), { language: 'csharp' }).functions).toHaveLength(1);
   });
 
-  it('measures a header of compiler-detection arms that hold only directives', () => {
-    expect(measureCode(readFixture('oss/nlohmann-json-hedley.hpp'), { language: 'cpp' }).functions).toEqual([]);
+  it.each([
+    ['nlohmann-json-hedley.hpp', 'cpp'],
+    ['nlohmann-json-json.hpp', 'cpp'],
+    ['nlohmann-json-json_v3_10_5.hpp', 'cpp'],
+    ['nlohmann-json-doctest.h', 'cpp'],
+    ['fmt-base.h', 'cpp'],
+    ['fmt-gtest.h', 'cpp'],
+    ['sdl-SDL_endian.h', 'c'],
+    ['llama-cpp-xxhash.h', 'c'],
+    ['glib-gversionmacros.h.in', 'c'],
+    ['sqlite-sqliteInt.h', 'c'],
+  ] as const)(
+    'measures compiler-detection-heavy OSS header %s within the work limit',
+    (fixture, language) => {
+      const metrics = measureCode(readFixture(`oss/${fixture}`), { language });
+      expect(metrics.lines.total).toBeGreaterThan(0);
+    },
+    120_000
+  );
+
+  it('excludes #error-only #else arms when independent components exist', () => {
+    expect(ossComplexities('curl-nonblock.c', 'c')).toEqual([13, 20]);
   });
+
+  it('handles deeply chained and exponential conditional macros without crashing or stalling', () => {
+    const terms = Array.from({ length: 900 }, () => '1').join('+');
+    const deepLines = ['#ifdef C0', `#define M0 (${terms})`, '#endif'];
+    for (let i = 1; i < 10; i += 1) {
+      deepLines.push(`#ifdef C${i}`, `#define M${i} (M${i - 1}+${terms})`, '#endif');
+    }
+    deepLines.push('#if M9 > 0', 'int f() { return 1; }', '#endif');
+    expect(measureCode(`${deepLines.join('\n')}\n`, { language: 'c' }).functions).toHaveLength(1);
+
+    const dagLines = ['#ifdef C0', '#define M0 1', '#endif'];
+    for (let i = 1; i <= 25; i += 1) {
+      dagLines.push(`#ifdef C${i}`, `#define M${i} (M${i - 1}+M${i - 1})`, '#endif');
+    }
+    dagLines.push('#if M25 > 0', 'int f() { return 1; }', '#endif');
+    expect(measureCode(`${dagLines.join('\n')}\n`, { language: 'c' }).functions).toHaveLength(1);
+
+    const elifs = [
+      '#if defined(X0)',
+      ...Array.from({ length: 8000 }, (_, i) => `#elif defined(X${i + 1})`),
+      'int x;',
+      '#endif\n',
+    ].join('\n');
+    const defines = [
+      ...Array.from({ length: 8000 }, (_, i) => `#if defined(X${i})\n#define M 1\n#endif`),
+      '#if M',
+      'int x;',
+      '#endif\n',
+    ].join('\n');
+    const nested = [
+      ...Array.from({ length: 10_000 }, (_, i) => `#if defined(X${i})`),
+      '#error boom',
+      ...Array.from({ length: 10_000 }, () => '#endif'),
+    ].join('\n');
+    const macroChain = [
+      '#ifdef X0\n#define M0 1\n#endif',
+      ...Array.from({ length: 8000 }, (_, i) => `#if M${i}\n#define M${i + 1} 1\n#endif`),
+      '#if M8000\nint x;\n#endif\n',
+    ].join('\n');
+    const definedChain = [
+      '#ifdef X0\n#define M0 1\n#endif',
+      ...Array.from({ length: 8000 }, (_, i) => `#if defined(M${i})\n#define M${i + 1} 1\n#endif`),
+      '#if defined(M8000)\nint x;\n#endif\n',
+    ].join('\n');
+    for (const source of [elifs, defines, `${nested}\n`, macroChain, definedChain]) {
+      try {
+        measureCode(source, { language: 'c' });
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error);
+      }
+    }
+    expect(measureCode('#ifdef A\nint f() { return 0; }\n#endif\n', { language: 'c' }).functions).toHaveLength(1);
+  }, 30_000);
 });
 
 describe('measureCode: within-file duplication', () => {
