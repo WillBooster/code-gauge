@@ -10,8 +10,54 @@ pub(super) struct SymArm<'a> {
     pub(super) active: Bv,
     pub(super) taken: Bv,
     pub(super) has_else: bool,
-    pub(super) pre_macros: BTreeMap<&'a str, Option<MacroState<'a>>>,
+    pub(super) pre_macros: BTreeMap<&'a str, MacroState<'a>>,
+    pub(super) nested_writes: BTreeSet<&'a str>,
     pub(super) arm_writes: Vec<(Bv, BTreeMap<&'a str, MacroBinding<'a>>)>,
+}
+
+impl<'a> SymArm<'a> {
+    pub(super) fn record_write(
+        &mut self,
+        name: &'a str,
+        binding: MacroBinding<'a>,
+        current: Option<&MacroState<'a>>,
+    ) {
+        if self.nested_writes.contains(name) {
+            return;
+        }
+        self.pre_macros
+            .entry(name)
+            .or_insert_with(|| current.cloned().unwrap_or_else(MacroState::external));
+        if let Some((_, writes)) = self.arm_writes.last_mut() {
+            writes.insert(name, binding);
+        }
+    }
+
+    pub(super) fn move_cost(&self, child: &Self) -> usize {
+        child
+            .pre_macros
+            .len()
+            .saturating_add(child.nested_writes.len().min(self.nested_writes.len()))
+    }
+
+    pub(super) fn merge_child(&mut self, mut child: Self) {
+        if child.nested_writes.len() > self.nested_writes.len() {
+            std::mem::swap(&mut self.nested_writes, &mut child.nested_writes);
+        }
+        self.nested_writes.extend(child.nested_writes);
+        self.nested_writes.extend(child.pre_macros.into_keys());
+    }
+
+    pub(super) fn exhaustive_arms(&self, name: &'a str) -> Option<Vec<(Bv, MacroBinding<'a>)>> {
+        if self.nested_writes.contains(name) {
+            return None;
+        }
+        self.arm_writes
+            .iter()
+            .filter(|(guard, _)| guard.as_const() != Some(0))
+            .map(|(guard, writes)| Some((guard.clone(), *writes.get(name)?)))
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

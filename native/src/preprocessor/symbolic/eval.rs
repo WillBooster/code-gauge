@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_SYMBOLIC_DEPTH: usize = 64;
 const MAX_SYMBOLIC_EVALS: usize = 2_048;
 const SYMBOLIC_EVAL_COST: usize = 1_024;
+const SYMBOLIC_WRITE_COST: usize = 64;
 
 pub(super) struct BuiltComponent {
     pub(super) feasible: Vec<Bv>,
@@ -106,11 +107,11 @@ impl<'a> Builder<'a> {
             Directive::If(expr) => self.start_group(expr, header, env)?,
             Directive::Elif(expr) => self.next_branch(expr, header, env)?,
             Directive::Else => self.else_branch(),
-            Directive::End => self.end_group(index),
+            Directive::End => self.end_group(index)?,
             Directive::Define(def) => {
-                self.write_macro(def.name.as_str(), MacroBinding::Defined(def));
+                self.write_macro(def.name.as_str(), MacroBinding::Defined(def))?;
             }
-            Directive::Undef(name) => self.write_macro(name.as_str(), MacroBinding::Undef),
+            Directive::Undef(name) => self.write_macro(name.as_str(), MacroBinding::Undef)?,
             Directive::Error => {
                 let constraint = self.active.not();
                 if constraint.as_const() != Some(1) {
@@ -142,6 +143,7 @@ impl<'a> Builder<'a> {
             taken: selected.clone(),
             has_else: false,
             pre_macros: BTreeMap::new(),
+            nested_writes: BTreeSet::new(),
             arm_writes: vec![(selected.clone(), BTreeMap::new())],
         });
         self.active = selected;
@@ -183,71 +185,55 @@ impl<'a> Builder<'a> {
             .push((self.active.clone(), BTreeMap::new()));
     }
 
-    fn end_group(&mut self, index: usize) {
+    fn end_group(&mut self, index: usize) -> Result<(), String> {
         let group = self.stack.pop().unwrap();
         if group.has_else {
             self.collapse_group_macros(&group);
         } else {
-            let ft = group.parent.and(&group.taken.not());
-            self.fall_through.insert(index, ft);
+            self.fall_through
+                .insert(index, group.parent.and(&group.taken.not()));
         }
-        self.active = group.parent;
+        self.active = group.parent.clone();
+        if let Some(moved) = self.stack.last().map(|parent| parent.move_cost(&group)) {
+            self.charge_budget(moved.saturating_mul(SYMBOLIC_WRITE_COST))?;
+            self.stack.last_mut().unwrap().merge_child(group);
+        }
+        Ok(())
     }
 
     fn collapse_group_macros(&mut self, group: &SymArm<'a>) {
         for (&name, pre) in &group.pre_macros {
-            let Some(pre) = pre else {
-                continue;
-            };
-            if !group
-                .arm_writes
-                .iter()
-                .all(|(_, writes)| writes.contains_key(name))
-            {
-                continue;
-            }
-            let arms: Vec<_> = group
-                .arm_writes
-                .iter()
-                .map(|(guard, writes)| (guard.clone(), writes[name]))
-                .collect();
-            let collapsed = MacroState::collapse_exhaustive(pre.clone(), &group.parent, &arms);
-            if collapsed.cases.len() > MAX_MACRO_CASES || collapsed.chain > MAX_BV_CHAIN {
-                self.fallback = true;
-            } else {
-                self.macros.insert(name, collapsed);
-                self.value_cache.retain(|_, c| !c.deps.contains(name));
+            if let Some(arms) = group.exhaustive_arms(name) {
+                let collapsed = MacroState::collapse_exhaustive(pre.clone(), &group.parent, &arms);
+                if collapsed.cases.len() > MAX_MACRO_CASES || collapsed.chain > MAX_BV_CHAIN {
+                    self.fallback = true;
+                } else {
+                    self.macros.insert(name, collapsed);
+                    self.value_cache.retain(|_, c| !c.deps.contains(name));
+                }
             }
         }
     }
 
-    fn write_macro(&mut self, name: &'a str, binding: MacroBinding<'a>) {
+    fn write_macro(&mut self, name: &'a str, binding: MacroBinding<'a>) -> Result<(), String> {
+        if self.active.as_const() == Some(0) {
+            return Ok(());
+        }
+        self.charge_budget(SYMBOLIC_WRITE_COST)?;
         self.value_cache.retain(|_, c| !c.deps.contains(name));
-        if let Some((last, ancestors)) = self.stack.split_last_mut() {
-            for ancestor in ancestors {
-                ancestor.pre_macros.insert(name, None);
-            }
-            last.pre_macros.entry(name).or_insert_with(|| {
-                Some(
-                    self.macros
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(MacroState::external),
-                )
-            });
-            if let Some((_, writes)) = last.arm_writes.last_mut() {
-                writes.insert(name, binding);
-            }
+        if let Some(last) = self.stack.last_mut() {
+            last.record_write(name, binding, self.macros.get(name));
         }
         let origin_parent = self.stack.last().map(|g| g.parent.clone());
-        let ok = self
+        if !self
             .macros
             .entry(name)
             .or_insert_with(MacroState::external)
-            .update(&self.active, origin_parent.as_ref(), binding);
-        if !ok {
+            .update(&self.active, origin_parent.as_ref(), binding)
+        {
             self.fallback = true;
         }
+        Ok(())
     }
 
     fn eval_branch(

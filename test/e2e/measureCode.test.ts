@@ -1590,6 +1590,26 @@ describe('measureCode: conditional directives as written', () => {
         expect(error).toBeInstanceOf(Error);
       }
     }
+    const nestedDefines =
+      '#if 1\n'.repeat(600) +
+      Array.from({ length: 12_000 }, (_, i) => `#define LOCAL_${i} 1\n`).join('') +
+      '#endif\n'.repeat(600) +
+      'int f(void) { return 0; }\n';
+    expect(measureCode(nestedDefines, { language: 'c' }).functions).toHaveLength(1);
+    const nestedWriteInvalidatesCollapse = [
+      '#if A',
+      '#define M 0',
+      '#if B',
+      '#define M 1',
+      '#endif',
+      '#else',
+      '#define M 2',
+      '#endif',
+      '#if M == 1',
+      'int f(void) { return 1; }',
+      '#endif\n',
+    ].join('\n');
+    expect(measureCode(nestedWriteInvalidatesCollapse, { language: 'c' }).functions).toHaveLength(1);
     expect(measureCode('#ifdef A\nint f() { return 0; }\n#endif\n', { language: 'c' }).functions).toHaveLength(1);
   }, 30_000);
 });
