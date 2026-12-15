@@ -133,12 +133,9 @@ export interface FunctionMetrics {
    * McCabe cyclomatic complexity of the function's own body, counted from source as NIST SP 500-235
    * §4 prescribes: 1 plus one per decision (branch, loop, catch, ternary, pattern guard), per
    * short-circuit operator (`&&`, `||`, `and`, `or`) wherever it appears, and per case-labelled
-   * statement or match arm (stacked labels share one within a configuration, while in C, C++, and
-   * C# files merged across preprocessor configurations each case label that closes a stack in some
-   * configuration counts at its own position; default and catch-all arms add none).
-   * Full-evaluation operators and `throw` add nothing. Nested function bodies are excluded; use
-   * the file-level `cyclomaticComplexity` for the deduplicated total when alternative preprocessor
-   * headers and endings around a shared body produce separate function records.
+   * statement or match arm (stacked labels share one; default and catch-all arms add none).
+   * Full-evaluation operators and `throw` add nothing; nested function bodies are excluded.
+   * For C, C++, and C# files merged across preprocessor configurations, see README Metrics.
    */
   cyclomaticComplexity: number;
   cognitiveComplexity: number;
@@ -148,7 +145,7 @@ export interface FunctionMetrics {
    * and nested functions of its body, where one that merely wraps most of the function (it holds
    * more than half of the function's complexity, and the blocks inside it hold at least three
    * quarters of its own) is replaced by the blocks inside it, unless it is a named function.
-   * Empty for C, C++, and C# files merged across preprocessor configurations.
+   * For C, C++, and C# files merged across preprocessor configurations, see README Metrics.
    */
   cognitiveBlocks: CognitiveBlock[];
   nestingDepth: number;
@@ -245,9 +242,8 @@ export interface CodeMetrics {
    * plus 1 for the module body when the file runs top-level code (always for JavaScript,
    * TypeScript, Python, and Ruby; for C# and Kotlin when the file has top-level statements, except
    * a Kotlin file with parse errors, whose top level the grammar cannot be trusted to have read
-   * correctly). For C, C++, and C# files merged across preprocessor configurations, the total is 1
-   * per function, plus each distinct decision across the file by original position, plus 1 for the
-   * module body when the file has top-level statements.
+   * correctly). For C, C++, and C# files merged across preprocessor configurations, see README
+   * Metrics.
    */
   cyclomaticComplexity: number;
   cognitiveComplexity: number;

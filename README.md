@@ -228,13 +228,11 @@ threshold it exceeds, each with the largest value its violated limit allows and,
 milder than the line's level, the limit's own level; a method is named with the type or
 module it belongs to (`Rules.decide`), as is a function written as the value of a field or of a
 constant of a namespace, and a member of a JavaScript or TypeScript object literal with the path
-the object is bound to (`api.load` for `const api = { load() {} }`). A cognitive-complexity violation also names up to three parts of the function
-adding the most to it (none when all of it comes from operator sequences and jumps outside any
-branching construct, which add to the score without being such a part, or for C, C++, and C# files
-merged across preprocessor configurations), largest first, each with its lines, its name when it is a nested function,
+the object is bound to (`api.load` for `const api = { load() {} }`). When `cognitiveBlocks` is non-empty, a cognitive-complexity violation also names up to three parts of the function
+adding the most to it (largest first), each with its lines, its name when it is a nested function,
 and what it adds: the outermost branching constructs and nested functions of the body or, where one
 of them merely wraps most of the function (a loop or an unnamed callback around the whole body),
-the ones inside it. A file-level violation prints the path without a line span, and a duplicated block lists
+the ones inside it (see [Metrics](#metrics) for when `cognitiveBlocks` is empty). A file-level violation prints the path without a line span, and a duplicated block lists
 up to three of its other copies, the largest first.
 Paths are relative to the repository root, or to the target directory outside a git repository.
 
@@ -381,9 +379,8 @@ touches.
     for it, the measured `value`, the most severe
     `level` whose limit the value violates, and that `limit`. A value violates when it is above the
     limit; `duplicateLines`, the lines of the block matched in another copy, violates from the limit on;
-  - `largestBlocks`: only for a function exceeding a cognitive-complexity limit that has a
-    branching construct or a nested function adding to it (omitted for C, C++, and C# files merged
-    across preprocessor configurations); the parts the
+  - `largestBlocks`: only for a function exceeding a cognitive-complexity limit that has non-empty
+    `cognitiveBlocks` (see [Metrics](#metrics)); the parts the
     text report names, each with its line span, the `cognitiveComplexity` it adds to the function,
     and its `name` when it is a named nested function;
   - `partners`: only for kind `duplication`; every other copy of the block, largest first. A
@@ -520,26 +517,24 @@ The `duplication` section tunes how clones are detected:
 
 ## Metrics
 
-For C, C++, and C#, complexity describes the file as written. The code of every arm of a conditional directive counts, except an arm that no preprocessor configuration allowed by the supplied source compiles, which counts like a comment. Inside a function body, a conditional group of which configurations compile at least two arms (a group without `#else` has an empty one) counts like the control flow it expresses: `#if`, `#ifdef`, and `#ifndef` like `if`, `#elif` like `else if`, and `#else` like `else`, in cyclomatic and cognitive complexity and nesting depth, with the logical operators of each condition counted as written; code inside an arm is one level deeper. Groups outside function bodies add nothing. A function is identified by its name position and closing boundary in the file: definitions in different arms are separate functions, alternative headers that share a closing boundary (or split bodies that share a name position) are one function, and alternative headers with distinct closing boundaries around a shared body are reported as separate functions whose shared decisions are deduplicated in the file-level `cyclomaticComplexity`. Locations, physical line counts, and duplication describe the submitted source.
+For C, C++, and C# files merged across preprocessor configurations (files whose conditional directives are malformed or unterminated fall back to physical measurement), complexity describes the file as written. The code of every arm of a conditional directive counts, except an arm that no preprocessor configuration allowed by the supplied source compiles, which counts like a comment. Inside a function body, a conditional group of which configurations compile at least two arms (a group without `#else` has an empty one) counts like the control flow it expresses: `#if`, `#ifdef`, and `#ifndef` like `if`, `#elif` like `else if`, and `#else` like `else`, in cyclomatic and cognitive complexity and nesting depth, with the logical operators of each condition counted as written; code inside an arm is one level deeper. Groups outside function bodies add nothing. A function is identified by its name position and closing boundary in the file: definitions in different arms are separate functions, alternative headers that share a closing boundary (or split bodies that share a name position) are one function, and alternative headers with distinct closing boundaries around a shared body are reported as separate functions. In merged files, file-level `cyclomaticComplexity` adds 1 per reported function, 1 per distinct decision across the file by original position (deduplicating shared-body decisions), and 1 when the file has top-level statements; each case label that closes a stack in some configuration counts at its own position; and `cognitiveBlocks` is empty (so CLI text and JSON `largestBlocks` omit block details). Locations, physical line counts, and duplication describe the submitted source.
 
 The input is one file without build flags or included header contents, so external conditions can take any value. When finding the configurations that compile each arm reaches its work limit, the analysis reports a measurement error. To measure a particular build, supply its preprocessed source.
 
-`measureCode` reports, per file:
+Subject to the C, C++, and C# preprocessor merge rules above, `measureCode` reports, per file:
 
 - Physical LOC, code lines (with their line numbers), comment-only lines, and blank lines
 - Per-function cognitive complexity (following the SonarSource specification, except its recursion
   increment, which is not counted; cross-validated against PMD's Java rules) with the up to three
-  parts of the function adding the most to it (omitted for C, C++, and C# files merged across
-  preprocessor configurations), plus the file-level total and maximum
+  parts of the function adding the most to it (none when all of it comes from operator sequences
+  and jumps outside any branching construct), plus the file-level total and maximum
 - Per-function and per-file NCSS (non-commenting source statements), calibrated against PMD's
   `NcssCount` rule for Java and generalized to every supported language; unlike PMD, package and
   import declarations count, and statement-shaped content is counted uniformly in expression
   positions too
 - Per-function and file-level nesting depth
 - Per-function cyclomatic complexity (McCabe, own body only), counted as NIST SP 500-235 defines it:
-  every decision and short-circuit operator adds one, one per case-labelled statement (when merged
-  across preprocessor configurations, each case label that closes a stack in some configuration
-  counts at its own position), plus the
+  every decision and short-circuit operator adds one, one per case-labelled statement, plus the
   file total over McCabe's components (every function, every initializer block, decisions outside
   functions, and the module body of a file that runs top-level code)
 - Per-function parameter counts and locations (name, the type, module, or object a function is a
