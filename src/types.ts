@@ -134,8 +134,9 @@ export interface FunctionMetrics {
    * §4 prescribes: 1 plus one per decision (branch, loop, catch, ternary, pattern guard), per
    * short-circuit operator (`&&`, `||`, `and`, `or`) wherever it appears, and per case-labelled
    * statement or match arm (stacked labels share one; default and catch-all arms add none).
-   * Full-evaluation operators and `throw` add nothing. Nested function bodies are excluded, so
-   * summing over functions counts each decision once.
+   * Full-evaluation operators and `throw` add nothing. Nested function bodies are excluded; use
+   * the file-level `cyclomaticComplexity` for the deduplicated total when alternative preprocessor
+   * headers and endings around a shared body produce separate function records.
    */
   cyclomaticComplexity: number;
   cognitiveComplexity: number;
