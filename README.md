@@ -529,15 +529,17 @@ The input is one file without build flags or included header contents, so extern
 - Physical LOC, code lines (with their line numbers), comment-only lines, and blank lines
 - Per-function cognitive complexity (following the SonarSource specification, except its recursion
   increment, which is not counted; cross-validated against PMD's Java rules) with the up to three
-  parts of the function adding the most to it (omitted for C, C++, and C# files with conditional
-  preprocessor directives), plus the file-level total and maximum
+  parts of the function adding the most to it (omitted for C, C++, and C# files merged across
+  preprocessor configurations), plus the file-level total and maximum
 - Per-function and per-file NCSS (non-commenting source statements), calibrated against PMD's
   `NcssCount` rule for Java and generalized to every supported language; unlike PMD, package and
   import declarations count, and statement-shaped content is counted uniformly in expression
   positions too
 - Per-function and file-level nesting depth
 - Per-function cyclomatic complexity (McCabe, own body only), counted as NIST SP 500-235 defines it:
-  every decision and short-circuit operator adds one, one per case-labelled statement, plus the
+  every decision and short-circuit operator adds one, one per case-labelled statement (when merged
+  across preprocessor configurations, each case label that closes a stack in some configuration
+  counts at its own position), plus the
   file total over McCabe's components (every function, every initializer block, decisions outside
   functions, and the module body of a file that runs top-level code)
 - Per-function parameter counts and locations (name, the type, module, or object a function is a

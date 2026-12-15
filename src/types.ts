@@ -133,7 +133,9 @@ export interface FunctionMetrics {
    * McCabe cyclomatic complexity of the function's own body, counted from source as NIST SP 500-235
    * §4 prescribes: 1 plus one per decision (branch, loop, catch, ternary, pattern guard), per
    * short-circuit operator (`&&`, `||`, `and`, `or`) wherever it appears, and per case-labelled
-   * statement or match arm (stacked labels share one; default and catch-all arms add none).
+   * statement or match arm (stacked labels share one within a configuration, while in C, C++, and
+   * C# files merged across preprocessor configurations each case label that closes a stack in some
+   * configuration counts at its own position; default and catch-all arms add none).
    * Full-evaluation operators and `throw` add nothing. Nested function bodies are excluded; use
    * the file-level `cyclomaticComplexity` for the deduplicated total when alternative preprocessor
    * headers and endings around a shared body produce separate function records.
