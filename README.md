@@ -381,7 +381,8 @@ touches.
     `level` whose limit the value violates, and that `limit`. A value violates when it is above the
     limit; `duplicateLines`, the lines of the block matched in another copy, violates from the limit on;
   - `largestBlocks`: only for a function exceeding a cognitive-complexity limit that has a
-    branching construct or a nested function adding to it; the parts the
+    branching construct or a nested function adding to it (omitted for C, C++, and C# files merged
+    across preprocessor configurations); the parts the
     text report names, each with its line span, the `cognitiveComplexity` it adds to the function,
     and its `name` when it is a named nested function;
   - `partners`: only for kind `duplication`; every other copy of the block, largest first. A

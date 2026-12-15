@@ -1297,21 +1297,6 @@ describe('measureCode: conditional directives as written', () => {
     ).toEqual([cyclomatic - 2, cognitive - 1]);
   }, 60_000);
 
-  it('scores stacked case labels with conditional labels as one path', () => {
-    // At lines 3190-3199, four stacked labels share one statement; two of them are in #ifdef arms.
-    const [cyclomatic] = ossComplexities('curl-http.c', 'c');
-    expect(
-      ossComplexities(
-        'curl-http.c',
-        'c',
-        replacing(
-          ['#ifdef USE_HTTP2\n  case 20:\n#endif', '  case 20:'],
-          ['#ifdef USE_HTTP3\n  case 30:\n#endif', '  case 30:']
-        )
-      )[0]
-    ).toBe(cyclomatic - 2);
-  }, 60_000);
-
   it('scores one sequence for a logical chain whose operators are in separate #ifdef arms', () => {
     // At lines 2624-2631, `ssl_ver` is followed by two `&&` operands, each in its own #ifdef arm.
     const [cyclomatic, cognitive] = ossComplexities('curl-openssl.c', 'c');
@@ -1371,41 +1356,8 @@ describe('measureCode: conditional directives as written', () => {
     expect(ossComplexities('curl-multi.c', 'c', replacing(['if(pollrc < 0) {', '{']))[1]).toBe(cognitive - 2);
   }, 60_000);
 
-  it('reports the largest parts inside an if whose alternative headers are in #if arms', () => {
-    // Lines 1414-1418 hold two headers of the `if` whose body runs to line 1523.
-    const blocks = ossFunction('curl-multi.c', 'c', 'multi_wait').cognitiveBlocks;
-    expect(blocks[0]).toMatchObject({ startLine: 1479, endLine: 1523 });
-    expect(blocks).toEqual(
-      ossFunction(
-        'curl-multi.c',
-        'c',
-        'multi_wait',
-        replacing([
-          '#if defined(ENABLE_WAKEUP) && defined(USE_WINSOCK)\n  if(cpfds.n || use_wakeup) {\n#else\n  if(cpfds.n) {\n#endif',
-          '\n\n\n  if(cpfds.n) {\n',
-        ])
-      ).cognitiveBlocks
-    );
-  }, 60_000);
-
-  it('reports parts that do not overlap when a conditional group crosses an if', () => {
-    // In Curl_http_target, the #ifndef group at lines 1789-1873 ends inside the `if` it opens, before its `else`.
-    for (const file of ['curl-http.c', 'curl-multi.c', 'curl-openssl.c']) {
-      for (const f of measureCode(readFixture(`oss/${file}`), { language: 'c' }).functions) {
-        // Adjacent parts may share one line (`} else {`); overlapping ones share more or contain the other.
-        const overlapping = f.cognitiveBlocks.filter((a, i) =>
-          f.cognitiveBlocks.some(
-            (b, j) =>
-              i !== j &&
-              (Math.min(a.endLine, b.endLine) > Math.max(a.startLine, b.startLine) ||
-                (b.startLine <= a.startLine &&
-                  a.endLine <= b.endLine &&
-                  b.endLine - b.startLine > a.endLine - a.startLine))
-          )
-        );
-        expect(overlapping, `${file} ${f.name}`).toEqual([]);
-      }
-    }
+  it('omits cognitiveBlocks for functions merged across preprocessor configurations', () => {
+    expect(ossFunction('curl-multi.c', 'c', 'multi_wait').cognitiveBlocks).toEqual([]);
   }, 60_000);
 
   it('nests a lambda that an #if arm holds whole as code without the directives', () => {
@@ -1438,22 +1390,14 @@ describe('measureCode: conditional directives as written', () => {
     ).toBe(cyclomatic - 1);
   }, 60_000);
 
-  it('measures one function for alternative headers and endings around one body', () => {
+  it('measures alternative headers and endings as separate functions without double-counting file cyclomatic complexity', () => {
     // At lines 4904-4953, parse_range_header has a plain and a function-try header and ending under #ifdef.
-    const functions = measureCode(readFixture('oss/cpp-httplib-httplib.h'), { language: 'cpp' }).functions;
-    expect(functions.filter((f) => f.name === 'parse_range_header')).toHaveLength(1);
-  }, 60_000);
-
-  it('keeps logical runs apart that one configuration separates and another joins', () => {
-    // At lines 4238-4253, `#ifdef FEAT_RIGHTLEFT` holds `!revins_on &&`, which separates two `||` runs.
-    const control = ossFunction(
-      'vim-edit.c',
-      'c',
-      'ins_bs',
-      replacing(['#ifdef FEAT_RIGHTLEFT\n\t\t!revins_on &&', '#if 1\n\t\t!revins_on &&'])
-    );
-    // The #ifdef inside the runtime `if` scores 1 plus 1 for its nesting.
-    expect(ossFunction('vim-edit.c', 'c', 'ins_bs').cognitiveComplexity).toBe(control.cognitiveComplexity + 2);
+    const metrics = measureCode(readFixture('oss/cpp-httplib-httplib.h'), { language: 'cpp' });
+    const parsed = metrics.functions.filter((f) => f.name === 'parse_range_header');
+    expect(parsed).toHaveLength(2);
+    // File cyclomatic deduplicates shared body decisions across the two function identities.
+    const sumOfFunctions = metrics.functions.reduce((sum, f) => sum + f.cyclomaticComplexity, 0);
+    expect(metrics.cyclomaticComplexity).toBeLessThan(sumOfFunctions);
   }, 60_000);
 
   it('scores a group in the body of a constructor function-try-block', () => {

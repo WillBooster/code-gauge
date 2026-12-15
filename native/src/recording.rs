@@ -16,8 +16,6 @@ pub type Origin = (usize, u16);
 
 /// A node kind no grammar uses, for the directives of a conditional group.
 pub const DIRECTIVE_KIND: u16 = u16::MAX;
-/// A node kind no grammar uses, for a conditional group as a block.
-pub const GROUP_KIND: u16 = u16::MAX - 1;
 /// A node kind no grammar uses, for the point of an `else` keyword, which one configuration can
 /// read as a plain `else` and another as the start of an `else if`.
 pub const ELSE_KIND: u16 = u16::MAX - 3;
@@ -27,7 +25,6 @@ pub struct Recording {
     pub increments: Vec<Increment>,
     pub functions: Vec<FunctionOccurrence>,
     pub sequences: Vec<Sequence>,
-    pub blocks: Vec<Block>,
     /// For each token that the scan was given, the nesting of the code that starts there.
     pub levels: Vec<Option<Level>>,
     pub max_nesting: u64,
@@ -36,9 +33,6 @@ pub struct Recording {
 /// The complexity that one node adds.
 pub struct Increment {
     pub origin: Origin,
-    /// Where the statement of a switch branch starts: two branches that share their origin or this
-    /// position in different configurations are one branch.
-    pub statement: Option<usize>,
     /// The innermost function whose frame the node is in.
     pub owner: Option<usize>,
     /// Whether the cyclomatic path belongs to the owner's own body rather than to the file.
@@ -66,9 +60,6 @@ pub struct FunctionOccurrence {
     pub depth: u32,
     pub anchor: usize,
     pub end: usize,
-    /// Where the first statement of its own body starts, which alternative headers and endings
-    /// around one body share.
-    pub first_statement: Option<usize>,
     /// The function whose frame holds this one.
     pub parent: Option<usize>,
     pub entry_cognitive: u64,
@@ -79,20 +70,8 @@ pub struct FunctionOccurrence {
 /// A sequence of one logical operator, which scores one cognitive point.
 pub struct Sequence {
     pub owner: Option<usize>,
-    /// The start of its first operator token.
-    pub position: usize,
     /// Where each operator token and each of its operands start, tagged with the operator.
     pub parts: Vec<(u8, usize)>,
-}
-
-/// A branching construct or nested function that the reported blocks of a function can name.
-pub struct Block {
-    pub origin: Origin,
-    pub span: Range<usize>,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub name: Option<String>,
-    pub owner: usize,
 }
 
 /// The nesting that the code starting at a token gets from the syntax around it.
@@ -172,7 +151,6 @@ impl<'t, 'scan> Recorder<'t, 'scan> {
                     let sequences = &mut self.recording.sequences;
                     sequences.push(Sequence {
                         owner,
-                        position: token.start_byte(),
                         parts: Vec::new(),
                     });
                     break sequences.len() - 1;
@@ -183,7 +161,6 @@ impl<'t, 'scan> Recorder<'t, 'scan> {
             self.sequence_of.insert(id, sequence);
         }
         let sequence = &mut self.recording.sequences[sequence];
-        sequence.position = sequence.position.min(token.start_byte());
         sequence
             .parts
             .extend(operator_parts(token, binary).map(|at| (tag, at)));

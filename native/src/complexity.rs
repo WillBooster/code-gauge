@@ -5,8 +5,7 @@ use tree_sitter::Node;
 use crate::languages::LANGUAGES;
 pub use crate::recording::Scan;
 use crate::recording::{
-    level_owner, Block, FunctionOccurrence, Increment, Level, PathEntry, Recorder, Recording,
-    ELSE_KIND,
+    level_owner, FunctionOccurrence, Increment, Level, PathEntry, Recorder, Recording, ELSE_KIND,
 };
 use crate::tree_index::{KindSet, NodeExt};
 use crate::types::CognitiveBlock;
@@ -500,9 +499,8 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
 
     #[inline(never)]
     fn open_cognitive_block(&mut self, node: Node<'_>) {
-        // The merge rebuilds every block tree of a recorded scan from the recorded blocks.
+        // Cross-configuration scans emit empty cognitive_blocks rather than per-config trees.
         if self.recorder.is_some() {
-            self.record_block(node);
             return;
         }
         let frame = self.top_frame();
@@ -659,7 +657,6 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
             let holder = parent.filter(|_| continues).unwrap_or(node);
             increments.push(Increment {
                 origin: (else_keyword_start(holder), ELSE_KIND),
-                statement: None,
                 owner,
                 own_body: counts_for_own_body,
                 cyclomatic: 0,
@@ -673,7 +670,6 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         }
         increments.push(Increment {
             origin: (node.start_byte(), node.kind_id()),
-            statement: case_statement(node).map(|statement| statement.start_byte()),
             owner,
             own_body: counts_for_own_body,
             cyclomatic,
@@ -703,9 +699,6 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
             depth: u32::try_from(depth).unwrap_or(u32::MAX),
             anchor: crate::functions::function_anchor(node),
             end: node.end_byte(),
-            first_statement: crate::measure::function_body(node)
-                .map(|body| body.child_by_field_name("body").unwrap_or(body))
-                .and_then(|body| non_comment_children(body).first().map(Node::start_byte)),
             parent,
             entry_cognitive,
             entry_structural,
@@ -713,25 +706,6 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         });
         let occurrence = functions.len() - 1;
         self.top_frame().occurrence = Some(occurrence);
-    }
-
-    #[inline(never)]
-    fn record_block(&mut self, node: Node<'_>) {
-        let Some(owner) = self.top_frame().occurrence else {
-            return;
-        };
-        let name = is_function_boundary(node, &self.sets.function_nodes)
-            .then(|| crate::functions::find_function_name(node, self.code))
-            .flatten();
-        let recorder = self.recorder.as_mut().expect("recording");
-        recorder.recording.blocks.push(Block {
-            origin: (node.start_byte(), node.kind_id()),
-            span: node.start_byte()..node.end_byte(),
-            start_line: node.start_position().row + 1,
-            end_line: node.end_position().row + 1,
-            name,
-            owner,
-        });
     }
 }
 

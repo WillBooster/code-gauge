@@ -12,7 +12,7 @@ use tree_sitter::Node;
 use crate::complexity::{LanguageSets, Scan};
 use crate::languages::LanguageDefinition;
 use crate::preprocessor::{Conditional, Coverage, Directives, Selection, Space};
-use crate::recording::{Block, Increment, Level, Recording, DIRECTIVE_KIND, GROUP_KIND};
+use crate::recording::{Increment, Level, Recording, DIRECTIVE_KIND};
 
 use crate::tree_index::{visit_named_nodes, TreeIndex};
 use crate::types::FunctionMetrics;
@@ -32,10 +32,6 @@ pub(crate) struct Plan<'d> {
 /// activate, counting the empty arm of a group without `#else`, so that the reader faces a branch.
 struct Group {
     arms: Vec<Arm>,
-    /// From the `#if` to the end of the `#endif`, in UTF-16 bytes.
-    span: Range<usize>,
-    start_line: usize,
-    end_line: usize,
 }
 
 /// A conditional arm with its ranges in UTF-16 bytes.
@@ -64,8 +60,7 @@ struct ArmDepth {
 
 /// UTF-16 byte offsets, as the trees of the configurations report positions, of the original
 /// file's UTF-8 offsets.
-struct Offsets<'a> {
-    code: &'a str,
+struct Offsets {
     /// The UTF-16 unit before each UTF-8 byte, for a file that is not ASCII.
     units: Option<Vec<u32>>,
 }
@@ -167,7 +162,6 @@ impl<'d> Plan<'d> {
             };
             recording.increments.push(Increment {
                 origin: (arm.directive.start, DIRECTIVE_KIND),
-                statement: None,
                 owner: level.owner,
                 own_body: true,
                 cyclomatic: cyclomatic + arm.condition.0,
@@ -183,14 +177,6 @@ impl<'d> Plan<'d> {
         function.nesting_depth = function
             .nesting_depth
             .max(depth.saturating_sub(function.entry_structural));
-        recording.blocks.push(Block {
-            origin: (group.span.start, GROUP_KIND),
-            span: group.span.clone(),
-            start_line: group.start_line,
-            end_line: group.end_line,
-            name: None,
-            owner,
-        });
     }
 }
 
@@ -232,7 +218,7 @@ fn groups_in_function_bodies(
     searched: &[bool],
     selections: &mut Vec<Selection>,
     space: &mut Space<'_>,
-    offsets: &Offsets<'_>,
+    offsets: &Offsets,
     language: &LanguageDefinition,
 ) -> Result<Vec<Conditional>, String> {
     let unsearched = |group: &Conditional| group.arms.iter().any(|arm| !searched[arm.header]);
@@ -346,7 +332,7 @@ fn branching_groups(
     groups: Vec<Conditional>,
     selections: &[Selection],
     space: &mut Space<'_>,
-    offsets: &Offsets<'_>,
+    offsets: &Offsets,
     language: &LanguageDefinition,
 ) -> Result<Vec<Group>, String> {
     let candidates: Vec<_> = (groups.into_iter())
@@ -399,7 +385,7 @@ impl Candidate {
         })
     }
 
-    fn into_group(self, offsets: &Offsets<'_>, language: &LanguageDefinition) -> Group {
+    fn into_group(self, offsets: &Offsets, language: &LanguageDefinition) -> Group {
         let arms = (self.live.iter().enumerate())
             .map(|(i, &written)| {
                 let arm = &self.group.arms[written];
@@ -419,14 +405,7 @@ impl Candidate {
                 }
             })
             .collect();
-        let first = &self.group.arms[0].directive;
-        let end = &self.group.end_directive;
-        Group {
-            arms,
-            span: offsets.range(&(first.start..end.end)),
-            start_line: offsets.line(first.start),
-            end_line: offsets.line(end.start),
-        }
+        Group { arms }
     }
 }
 
@@ -474,8 +453,8 @@ impl ArmDepth {
     }
 }
 
-impl<'a> Offsets<'a> {
-    fn new(code: &'a str) -> Self {
+impl Offsets {
+    fn new(code: &str) -> Self {
         let units = (!code.is_ascii()).then(|| {
             let mut units = Vec::with_capacity(code.len() + 1);
             let mut unit = 0u32;
@@ -486,7 +465,7 @@ impl<'a> Offsets<'a> {
             units.push(unit);
             units
         });
-        Self { code, units }
+        Self { units }
     }
 
     fn range(&self, range: &Range<usize>) -> Range<usize> {
@@ -498,10 +477,5 @@ impl<'a> Offsets<'a> {
             .units
             .as_ref()
             .map_or(offset, |units| units[offset] as usize)
-    }
-
-    /// The 1-based line of a UTF-8 offset.
-    fn line(&self, offset: usize) -> usize {
-        self.code[..offset].matches('\n').count() + 1
     }
 }

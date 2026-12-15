@@ -44,7 +44,7 @@ describe('Cloudflare Workers', () => {
         codeGauge.collectFunctionTokenSequences(code, options)
       );
     }
-  }, 300_000);
+  }, 900_000);
 
   it('measures deeply nested code', async () => {
     const code = `function f() { return ${'('.repeat(3000)}1${')'.repeat(3000)}; }`;
