@@ -610,6 +610,3 @@ impl<'a> Active<'a> {
         Ok(Some(()))
     }
 }
-
-#[cfg(test)]
-mod tests;

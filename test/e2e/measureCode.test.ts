@@ -1285,6 +1285,16 @@ describe('measureCode: conditional directives as written', () => {
     ]);
   });
 
+  it('fails when the configurations exceed the work limit', () => {
+    const code = Array.from(
+      { length: 1800 },
+      (_, i) => `#if (X / 3 == 0) && (X / 3 == ${i + 1})\nint x${i};\n#endif\n`
+    ).join('');
+    expect(() => measureCode(code, { language: 'c' })).toThrow(
+      'preprocessor configuration analysis exceeded its work limit before covering every feasible configuration'
+    );
+  }, 30_000);
+
   it('scores one sequence for a logical chain whose first operand is in an #if arm', () => {
     // At lines 722-729, the `||` chain starts with an operand written only in an #ifndef arm.
     const [cyclomatic, cognitive] = ossComplexities('curl-http.c', 'c');
