@@ -1402,12 +1402,17 @@ describe('measureCode: conditional directives as written', () => {
 
   it('measures alternative headers and endings as separate functions without double-counting file cyclomatic complexity', () => {
     // At lines 4904-4953, parse_range_header has a plain and a function-try header and ending under #ifdef.
-    const metrics = measureCode(readFixture('oss/cpp-httplib-httplib.h'), { language: 'cpp' });
+    const source = readFixture('oss/cpp-httplib-httplib.h');
+    const metrics = measureCode(source, { language: 'cpp' });
+    const control = measureCode(replacing(['s.size() > 7 && s.compare(0, 6, "bytes=") == 0', 's.size() > 7'])(source), {
+      language: 'cpp',
+    });
     const parsed = metrics.functions.filter((f) => f.name === 'parse_range_header');
+    const controlParsed = control.functions.filter((f) => f.name === 'parse_range_header');
     expect(parsed).toHaveLength(2);
-    // File cyclomatic deduplicates shared body decisions across the two function identities.
-    const sumOfFunctions = metrics.functions.reduce((sum, f) => sum + f.cyclomaticComplexity, 0);
-    expect(metrics.cyclomaticComplexity).toBeLessThan(sumOfFunctions);
+    // Removing the shared `&&` at line 4914 drops each variant by 1 path and the file total by exactly 1.
+    expect(controlParsed.map((f) => f.cyclomaticComplexity)).toEqual(parsed.map((f) => f.cyclomaticComplexity - 1));
+    expect(control.cyclomaticComplexity).toBe(metrics.cyclomaticComplexity - 1);
   }, 60_000);
 
   it('scores a group in the body of a constructor function-try-block', () => {
