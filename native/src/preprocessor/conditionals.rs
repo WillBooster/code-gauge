@@ -10,8 +10,6 @@ pub(crate) struct Conditional {
     /// The header of the `#endif`, after which the code is active exactly when the code before
     /// the group's `#if` is.
     pub end: usize,
-    /// The `#endif`, without its line terminator.
-    pub end_directive: Range<usize>,
     /// Whether the group has an `#else`, so that some arm is active whenever the group is.
     pub has_else: bool,
 }
@@ -95,7 +93,6 @@ impl Directives<'_> {
                     groups.push(Conditional {
                         arms: vec![arm],
                         end: i,
-                        end_directive: header.range.clone(),
                         has_else: false,
                     });
                 }
@@ -104,7 +101,6 @@ impl Directives<'_> {
                     group.arms.last_mut().unwrap().code.end = header.range.start;
                     if matches!(header.directive, Directive::End) {
                         group.end = i;
-                        group.end_directive = arm.directive;
                         open.pop();
                     } else {
                         group.has_else |= arm.is_else;
