@@ -529,7 +529,8 @@ The input is one file without build flags or included header contents, so extern
 - Physical LOC, code lines (with their line numbers), comment-only lines, and blank lines
 - Per-function cognitive complexity (following the SonarSource specification, except its recursion
   increment, which is not counted; cross-validated against PMD's Java rules) with the up to three
-  parts of the function adding the most to it, plus the file-level total and maximum
+  parts of the function adding the most to it (omitted for C, C++, and C# files with conditional
+  preprocessor directives), plus the file-level total and maximum
 - Per-function and per-file NCSS (non-commenting source statements), calibrated against PMD's
   `NcssCount` rule for Java and generalized to every supported language; unlike PMD, package and
   import declarations count, and statement-shaped content is counted uniformly in expression
