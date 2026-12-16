@@ -106,15 +106,15 @@ static CASE_CLAUSE_KINDS: KindSet = KindSet::new(&[
 const IF_LIKE_NODE_TYPES: &[&str] = &["if_statement", "if_expression", "if", "unless"];
 
 /// A block with the blocks directly inside it, as recorded while its function's frame is open.
-pub(crate) struct CognitiveBlockNode {
+struct CognitiveBlockNode {
     /// The name of the nested function the block is.
-    pub name: Option<String>,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub cognitive_complexity: u64,
+    name: Option<String>,
+    start_line: usize,
+    end_line: usize,
+    cognitive_complexity: u64,
     /// Count of the subtree's `1 + nesting` increments, for re-basing on hoist like the frame's.
-    pub nesting_sensitive_count: u64,
-    pub children: Vec<CognitiveBlockNode>,
+    nesting_sensitive_count: u64,
+    children: Vec<CognitiveBlockNode>,
 }
 
 /// A block whose node is being visited: the frame's counters when it opened, and the blocks closed
@@ -135,7 +135,7 @@ const MAX_REPORTED_COGNITIVE_BLOCKS: usize = 3;
 /// when it holds more than half of the function's complexity and the blocks inside it hold at
 /// least three quarters of its own. A named nested function is never replaced: its name is what
 /// the reader acts on, and the enclosing function's violation is the only one reporting it.
-pub(crate) fn select_reported_blocks(
+fn select_reported_blocks(
     blocks: &[CognitiveBlockNode],
     total: u64,
 ) -> Vec<CognitiveBlock> {
