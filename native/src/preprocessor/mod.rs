@@ -258,7 +258,7 @@ impl Search<'_> {
             self,
             &mut env,
             None,
-            &mut Vec::new(),
+            None,
             Component {
                 owners,
                 index: usize::MAX,
@@ -280,7 +280,7 @@ impl Search<'_> {
             match answer {
                 Solution::Unknown => return Err(SOLVER_UNKNOWN_ERROR.into()),
                 Solution::Sat(model) => {
-                    if project(self, &mut env, Some(&model), &mut path, component)?.is_some() {
+                    if project(self, &mut env, Some(&model), Some(&mut path), component)?.is_some() {
                         return Ok(Some(model));
                     }
                 }
@@ -471,7 +471,7 @@ fn project(
     search: &Search<'_>,
     env: &mut Environment,
     model: Option<&Model>,
-    path: &mut Vec<Bv>,
+    mut path: Option<&mut Vec<Bv>>,
     component: Component,
 ) -> Result<Option<Selection>, String> {
     let mut mapping = location::Mapping::default();
@@ -487,19 +487,19 @@ fn project(
     let mut evaluated = BTreeMap::new();
     let mut names = names::Names::default();
     for (i, (header, &owner)) in search.headers.iter().zip(component.owners).enumerate() {
-        let mut ignored = Vec::new();
         let model = if component.index == owner {
             model.unwrap_or(component.baseline[i])
         } else {
             component.baseline[i]
         };
-        let path = if component.index == owner {
-            &mut *path
+        let mut target = if component.index == owner {
+            path.as_deref_mut()
         } else {
-            &mut ignored
+            None
         };
         let csharp = env.csharp;
-        let value = std::cell::RefCell::new(|text| env.select(text, model, path, &mut evaluated));
+        let value =
+            std::cell::RefCell::new(|text| env.select(text, model, target.as_deref_mut(), &mut evaluated));
         let resolve = std::cell::RefCell::new(|parts: &[spelling::Part]| {
             names.resolve(parts, search.headers, &mut |text| {
                 value.borrow_mut()(text)?.ok_or_else(|| "invalid symbolic macro name".into())

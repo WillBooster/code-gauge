@@ -325,45 +325,59 @@ impl Environment {
         &mut self,
         text: String,
         model: &Model,
-        path: &mut Vec<Bv>,
+        path: Option<&mut Vec<Bv>>,
         evaluated: &mut BTreeMap<String, bool>,
     ) -> Result<Option<bool>, String> {
         if let Some(result) = evaluated.get(&text) {
             return Ok(Some(*result));
         }
         let (expr, _) = self.parse_expression_with_depth(&text)?;
+        let result = concrete_select(&expr.value(self, Some(model))?)?;
+        let Some(path) = path else {
+            if let Some(value) = result {
+                evaluated.insert(text, value);
+            }
+            return Ok(result);
+        };
         let symbolic = expr.value(self, None)?;
-        let concrete = expr.value(self, Some(model))?;
         let valid_condition = symbolic.expanded.and(&symbolic.valid);
         if valid_condition.as_const() != Some(1) {
-            let valid = concrete
-                .expanded
-                .and(&concrete.valid)
-                .as_const()
-                .ok_or("could not evaluate preprocessor arithmetic")?
-                != 0;
-            path.push(if valid {
+            path.push(if result.is_some() {
                 valid_condition
             } else {
                 valid_condition.not()
             });
-            if !valid {
-                return Ok(None);
-            }
         }
+        let Some(concrete) = result else {
+            return Ok(None);
+        };
         let symbolic = symbolic.bits.ne(&Bv::val(0, 64));
         if let Some(value) = symbolic.as_const() {
             return Ok(Some(value != 0));
         }
-        let concrete = concrete
-            .bits
-            .as_const()
-            .ok_or("could not evaluate preprocessor condition")?
-            != 0;
         path.push(if concrete { symbolic } else { symbolic.not() });
         evaluated.insert(text, concrete);
         Ok(Some(concrete))
     }
+}
+
+fn concrete_select(concrete: &Value) -> Result<Option<bool>, String> {
+    if concrete
+        .expanded
+        .and(&concrete.valid)
+        .as_const()
+        .ok_or("could not evaluate preprocessor arithmetic")?
+        == 0
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        concrete
+            .bits
+            .as_const()
+            .ok_or("could not evaluate preprocessor condition")?
+            != 0,
+    ))
 }
 
 pub(super) trait Resolver {

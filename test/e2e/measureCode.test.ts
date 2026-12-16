@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -1547,14 +1548,12 @@ describe('measureCode: conditional directives as written', () => {
       deepLines.push(`#ifdef C${i}`, `#define M${i} (M${i - 1}+${terms})`, '#endif');
     }
     deepLines.push('#if M9 > 0', 'int f() { return 1; }', '#endif');
-    expect(measureCode(`${deepLines.join('\n')}\n`, { language: 'c' }).functions).toHaveLength(1);
 
     const dagLines = ['#ifdef C0', '#define M0 1', '#endif'];
     for (let i = 1; i <= 25; i += 1) {
       dagLines.push(`#ifdef C${i}`, `#define M${i} (M${i - 1}+M${i - 1})`, '#endif');
     }
     dagLines.push('#if M25 > 0', 'int f() { return 1; }', '#endif');
-    expect(measureCode(`${dagLines.join('\n')}\n`, { language: 'c' }).functions).toHaveLength(1);
 
     const elifs = [
       '#if defined(X0)',
@@ -1583,19 +1582,11 @@ describe('measureCode: conditional directives as written', () => {
       ...Array.from({ length: 8000 }, (_, i) => `#if defined(M${i})\n#define M${i + 1} 1\n#endif`),
       '#if defined(M8000)\nint x;\n#endif\n',
     ].join('\n');
-    for (const source of [elifs, defines, `${nested}\n`, macroChain, definedChain]) {
-      try {
-        measureCode(source, { language: 'c' });
-      } catch (error) {
-        expect(error).toBeInstanceOf(Error);
-      }
-    }
     const nestedDefines =
       '#if 1\n'.repeat(600) +
       Array.from({ length: 12_000 }, (_, i) => `#define LOCAL_${i} 1\n`).join('') +
       '#endif\n'.repeat(600) +
       'int f(void) { return 0; }\n';
-    expect(measureCode(nestedDefines, { language: 'c' }).functions).toHaveLength(1);
     const nestedWriteInvalidatesCollapse = [
       '#if A',
       '#define M 0',
@@ -1609,9 +1600,50 @@ describe('measureCode: conditional directives as written', () => {
       'int f(void) { return 1; }',
       '#endif\n',
     ].join('\n');
-    expect(measureCode(nestedWriteInvalidatesCollapse, { language: 'c' }).functions).toHaveLength(1);
-    expect(measureCode('#ifdef A\nint f() { return 0; }\n#endif\n', { language: 'c' }).functions).toHaveLength(1);
-  }, 30_000);
+
+    // Run in a subprocess with a parent-enforced deadline because a synchronous native hang
+    // would block Vitest's in-worker timer.
+    const repoRoot = path.join(import.meta.dirname, '..', '..');
+    const runner = `
+      import { readFileSync } from 'node:fs';
+      import { measureCode } from './src/index.ts';
+      const payload = JSON.parse(readFileSync(0, 'utf8'));
+      for (const { source, expectedCount } of payload.expected) {
+        const count = measureCode(source, { language: 'c' }).functions.length;
+        if (count !== expectedCount) {
+          throw new Error(\`Expected \${expectedCount} functions, got \${count}\`);
+        }
+      }
+      for (const source of payload.bounded) {
+        try {
+          measureCode(source, { language: 'c' });
+        } catch (error) {
+          if (!(error instanceof Error)) {
+            throw new Error(\`Expected Error, got \${String(error)}\`);
+          }
+        }
+      }
+    `;
+    const payload = {
+      expected: [
+        { source: `${deepLines.join('\n')}\n`, expectedCount: 1 },
+        { source: `${dagLines.join('\n')}\n`, expectedCount: 1 },
+        { source: nestedDefines, expectedCount: 1 },
+        { source: nestedWriteInvalidatesCollapse, expectedCount: 1 },
+        { source: '#ifdef A\nint f() { return 0; }\n#endif\n', expectedCount: 1 },
+      ],
+      bounded: [elifs, defines, `${nested}\n`, macroChain, definedChain],
+    };
+    const result = spawnSync('bun', ['-e', runner], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      input: JSON.stringify(payload),
+      timeout: 30_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.signal).toBeNull();
+    expect(result.status, result.stderr).toBe(0);
+  }, 45_000);
 });
 
 describe('measureCode: within-file duplication', () => {
