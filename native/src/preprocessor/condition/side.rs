@@ -271,17 +271,26 @@ pub(super) fn mul_const(x: &Bv, c: u64) -> Bv {
     if c == 1 {
         return x.clone();
     }
-    let mut acc: Option<Bv> = None;
-    for bit in 0..64u32 {
-        if (c >> bit) & 1 != 0 {
-            let term = if bit == 0 { x.clone() } else { x.shl(bit) };
-            acc = Some(match acc {
-                None => term,
-                Some(prev) => prev.add(&term),
+    let neg = c.wrapping_neg();
+    if neg.count_ones() < c.count_ones() {
+        return mul_const(x, neg).neg();
+    }
+    let mut terms: Vec<Bv> = (0..64u32)
+        .filter(|&bit| (c >> bit) & 1 != 0)
+        .map(|bit| if bit == 0 { x.clone() } else { x.shl(bit) })
+        .collect();
+    while terms.len() > 1 {
+        let mut next = Vec::with_capacity(terms.len().div_ceil(2));
+        let mut iter = terms.into_iter();
+        while let Some(a) = iter.next() {
+            next.push(match iter.next() {
+                Some(b) => a.add(&b),
+                None => a,
             });
         }
+        terms = next;
     }
-    acc.unwrap()
+    terms.pop().unwrap()
 }
 
 pub(super) fn ite_bv(cond: &Bv, yes: &Bv, no: &Bv) -> Bv {

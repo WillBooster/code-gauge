@@ -1624,6 +1624,8 @@ describe('measureCode: conditional directives as written', () => {
         }
       }
     `;
+    const mulNegChain = `#if X${' * -3'.repeat(100)}\nint f(void) { return 1; }\n#endif\n`;
+    const mulDenseChain = `#if X${' * 0x5555555555555555'.repeat(900)}\nint f(void) { return 1; }\n#endif\n`;
     const payload = {
       expected: [
         { source: `${deepLines.join('\n')}\n`, expectedCount: 1 },
@@ -1632,7 +1634,7 @@ describe('measureCode: conditional directives as written', () => {
         { source: nestedWriteInvalidatesCollapse, expectedCount: 1 },
         { source: '#ifdef A\nint f() { return 0; }\n#endif\n', expectedCount: 1 },
       ],
-      bounded: [elifs, defines, `${nested}\n`, macroChain, definedChain],
+      bounded: [elifs, defines, `${nested}\n`, macroChain, definedChain, mulNegChain, mulDenseChain],
     };
     const result = spawnSync('bun', ['-e', runner], {
       cwd: repoRoot,

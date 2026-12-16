@@ -119,7 +119,7 @@ impl Environment {
         }
         let fallback = if name == "true" {
             self.identifier("__STDC_VERSION__", model)?
-                .binary(">=", Value::new(Bv::val(202311, 64), false), self)?
+                .binary(">=", Value::new(Bv::val(202311, 64), false), self, true)?
                 .bits
         } else {
             Bv::val(0, 64)
@@ -399,9 +399,19 @@ impl Expression {
         self.eval_with(env, model, &mut DefaultResolver(model))
     }
 
-    // code-gauge-allow functionNcss -- each expression variant constructs its value and validity constraint together
     pub(super) fn eval_with(
         &self,
+        env: &mut Environment,
+        model: Option<&Model>,
+        resolver: &mut impl Resolver,
+    ) -> Result<Value, String> {
+        self.eval_at(0, env, model, resolver)
+    }
+
+    // code-gauge-allow functionNcss -- each expression variant constructs its value and validity constraint together
+    fn eval_at(
+        &self,
+        depth: usize,
         env: &mut Environment,
         model: Option<&Model>,
         resolver: &mut impl Resolver,
@@ -412,12 +422,12 @@ impl Expression {
             Self::Multicharacter(key) => Ok(Value::new(env.symbol(key, 64, model), false)),
             Self::Defined(key) => Ok(Value::new(resolver.defined(env, key)?.zext(64), false)),
             Self::PastedInteger(arg) => {
-                let mut value = arg.eval_with(env, model, resolver)?;
+                let mut value = arg.eval_at(depth + 1, env, model, resolver)?;
                 value.unsigned = value.bits.extract(63, 63);
                 Ok(value)
             }
             Self::Radix(radix, key, arg) => {
-                let arg = arg.eval_with(env, model, resolver)?;
+                let arg = arg.eval_at(depth + 1, env, model, resolver)?;
                 Ok(env.radix_value(*radix, key, arg))
             }
             Self::ExternalCall(name, key) => {
@@ -429,7 +439,7 @@ impl Expression {
             Self::Attribute(key) => Ok(Value::new(env.symbol(key, 63, model).zext(64), false)),
             Self::Symbol(key) => resolver.symbol(env, key),
             Self::Unary(op, arg) => {
-                let mut arg = arg.eval_with(env, model, resolver)?;
+                let mut arg = arg.eval_at(depth + 1, env, model, resolver)?;
                 arg.bits = match op.as_str() {
                     "!" => {
                         arg.unsigned = Bv::val(0, 1);
@@ -443,9 +453,9 @@ impl Expression {
                 Ok(arg)
             }
             Self::Conditional(test, yes, no) => {
-                let test = test.eval_with(env, model, resolver)?;
-                let yes = yes.eval_with(env, model, resolver)?;
-                let no = no.eval_with(env, model, resolver)?;
+                let test = test.eval_at(depth + 1, env, model, resolver)?;
+                let yes = yes.eval_at(depth + 1, env, model, resolver)?;
+                let no = no.eval_at(depth + 1, env, model, resolver)?;
                 let condition = test.bits.ne(&zero);
                 Ok(Value {
                     bits: Bv::ite(&condition, &yes.bits, &no.bits),
@@ -455,9 +465,9 @@ impl Expression {
                 })
             }
             Self::Binary(op, left, right) => {
-                let lhs = left.eval_with(env, model, resolver)?;
-                let rhs = right.eval_with(env, model, resolver)?;
-                lhs.binary(op, rhs, env)
+                let lhs = left.eval_at(depth + 1, env, model, resolver)?;
+                let rhs = right.eval_at(depth + 1, env, model, resolver)?;
+                lhs.binary(op, rhs, env, depth < 64)
             }
         }
     }
@@ -521,7 +531,13 @@ impl Value {
     }
 
     // code-gauge-allow functionNcss -- each integer operator selects its signedness, result, and validity together
-    fn binary(self, op: &str, rhs: Self, env: &mut Environment) -> Result<Self, String> {
+    fn binary(
+        self,
+        op: &str,
+        rhs: Self,
+        env: &mut Environment,
+        expand_mul: bool,
+    ) -> Result<Self, String> {
         if matches!(op, "&&" | "||") {
             return Ok(self.logical(op, rhs));
         }
@@ -538,8 +554,16 @@ impl Value {
             "+" => a.add(&b),
             "-" => a.sub(&b),
             "*" => match (a.as_const(), b.as_const()) {
-                (Some(c), None) => mul_const(&b, c),
-                (None, Some(c)) => mul_const(&a, c),
+                (Some(c), None)
+                    if expand_mul && c.count_ones().min(c.wrapping_neg().count_ones()) <= 8 =>
+                {
+                    mul_const(&b, c)
+                }
+                (None, Some(c))
+                    if expand_mul && c.count_ones().min(c.wrapping_neg().count_ones()) <= 8 =>
+                {
+                    mul_const(&a, c)
+                }
                 _ => a.mul(&b),
             },
             "/" | "%" => {
