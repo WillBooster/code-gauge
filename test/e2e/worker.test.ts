@@ -68,4 +68,18 @@ describe('Cloudflare Workers', () => {
       codeGauge.measureCode(code, { language: 'javascript' })
     );
   }, 60_000);
+
+  it('handles long constant multiplication chains without crashing WebAssembly', async () => {
+    const mulNegChain = `#if X${' * -3'.repeat(100)}\nint f(void) { return 1; }\n#endif\n`;
+    const mulDenseChain = `#if X${' * 0x5555555555555555'.repeat(900)}\nint f(void) { return 1; }\n#endif\n`;
+    for (const code of [mulNegChain, mulDenseChain]) {
+      try {
+        const metrics = await worker.measureCode(code, { language: 'c' });
+        expect(metrics.functions.length).toBeGreaterThanOrEqual(0);
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toContain('could not decide which preprocessor configurations are feasible');
+      }
+    }
+  }, 60_000);
 });
