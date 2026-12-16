@@ -186,9 +186,6 @@ impl Environment {
     }
 
     pub(super) fn symbol(&mut self, name: &str, width: u32, model: Option<&Model>) -> Bv {
-        if let Some(value) = self.inputs.get(name).and_then(Bv::as_const) {
-            return Bv::val(value, width);
-        }
         if let Some(model) = model {
             return Bv::val(model.get(name).unwrap_or(0), width);
         }
