@@ -355,45 +355,30 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
             self.open_cognitive_block(current);
         }
 
+        let has_path = is_decision || is_boolean_operator || is_pattern_guard;
         // Each branch, short-circuit operator, and pattern guard adds one path (McCabe; NIST SP
         // 500-235 §4); `else` adds none.
-        if is_decision || is_boolean_operator || is_pattern_guard {
+        if has_path {
             if counts_for_own_body {
                 self.top_frame().cyclomatic_complexity += 1;
             } else if !opens_frame {
                 self.nested_class_decisions += 1;
             }
         }
-        if is_decision && !is_case_clause {
-            if is_continuation {
-                self.top_frame().cognitive_complexity += 1;
-            } else {
-                self.top_frame().cognitive_complexity += 1 + relative_nesting;
-                self.top_frame().nesting_sensitive_count += 1;
-            }
-        }
-        if is_switch_like {
-            self.top_frame().cognitive_complexity += 1 + relative_nesting;
-            self.top_frame().nesting_sensitive_count += 1;
-        }
+        let branches = is_decision && !is_case_clause;
+        let sensitive = u64::from(branches && !is_continuation) + u64::from(is_switch_like);
         // A plain `else` branch adds one flat cognitive point; `else if` chains are charged on the
         // nested if instead.
-        self.top_frame().cognitive_complexity += count_plain_else_branches(current, parent);
-        // Sonar charges flow-breaking jumps: goto and labeled break/continue add one flat point.
-        if is_flow_breaking_jump(current) {
-            self.top_frame().cognitive_complexity += 1;
-        }
-
-        // A sequence of identical boolean operators reads as one condition, so only the operator
-        // starting a sequence adds a cognitive point (Sonar spec).
-        if is_boolean_operator && starts_boolean_operator_sequence(parent, self.code, current) {
-            self.top_frame().cognitive_complexity += 1;
-        }
-
-        // Pattern guards add one independent execution path without nesting.
-        if is_pattern_guard {
-            self.top_frame().cognitive_complexity += 1;
-        }
+        let else_points =
+            count_plain_else_branches(current, parent) + u64::from(branches && is_continuation);
+        // Sonar charges flow-breaking jumps (goto, labeled break/continue) and pattern guards one flat point.
+        let flat = u64::from(is_flow_breaking_jump(current)) + u64::from(is_pattern_guard);
+        let starts_bool_run =
+            is_boolean_operator && starts_boolean_operator_sequence(parent, self.code, current);
+        let frame = self.top_frame();
+        frame.cognitive_complexity +=
+            else_points + flat + sensitive * (1 + relative_nesting) + u64::from(starts_bool_run);
+        frame.nesting_sensitive_count += sensitive;
         let child_nesting = if is_nesting && !is_continuation {
             current_nesting + 1
         } else {
@@ -426,11 +411,14 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
             ncss_frame.has_own_ncss_contribution = true;
         }
 
-        let scored = u8::from(is_decision)
-            | u8::from(is_boolean_operator) << 1
-            | u8::from(is_pattern_guard) << 2
-            | u8::from(counts_for_own_body) << 3
-            | u8::from(opens_frame) << 4;
+        let cyclomatic = has_path && (counts_for_own_body || !opens_frame);
+        let scored = u16::from(is_boolean_operator)
+            | u16::from(counts_for_own_body) << 1
+            | u16::from(cyclomatic) << 2
+            | u16::from(is_continuation) << 3
+            | (flat as u16) << 4
+            | (sensitive as u16) << 6
+            | (else_points.min(u8::MAX as u64) as u16) << 8;
         // Kotlin accessors hang off their property, yet are members of the class body.
         let is_charged_property =
             inside_charged_class_body && current.kind_name() == "property_declaration";
@@ -620,11 +608,11 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
     }
 
     /// Leaves `node` and records what it scores, from the bits of `scored` that `visit` packs.
-    /// Recording here, after the children, with the classification packed in one byte, keeps the
+    /// Recording here, after the children, with the scoring decisions packed in two bytes, keeps the
     /// frame of the recursive `visit`, which bounds the depth of the trees it can measure, as
     /// small as without recording; recording at the classification grew it.
     #[inline(never)]
-    fn leave(&mut self, node: Node<'t>, scored: u8, nesting: u64) {
+    fn leave(&mut self, node: Node<'t>, scored: u16, nesting: u64) {
         let Some(recorder) = self.recorder.as_mut() else {
             return;
         };
@@ -632,20 +620,16 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         self.record_increment(node, scored, nesting);
     }
 
-    fn record_increment(&mut self, node: Node<'t>, scored: u8, nesting: u64) {
+    fn record_increment(&mut self, node: Node<'t>, scored: u16, nesting: u64) {
         let parent = node.parent_node();
-        let [is_decision, is_boolean_operator, is_pattern_guard, counts_for_own_body, opens_frame] =
-            [0, 1, 2, 3, 4].map(|bit| scored >> bit & 1 != 0);
+        let is_boolean_operator = scored & 1 != 0;
+        let counts_for_own_body = scored >> 1 & 1 != 0;
+        let cyclomatic = u64::from(scored >> 2 & 1);
+        let continues = scored >> 3 & 1 != 0;
+        let flat = u64::from(scored >> 4 & 0b11);
+        let sensitive = u64::from(scored >> 6 & 0b11);
+        let else_points = u64::from(scored >> 8);
         let owner = self.top_frame().occurrence;
-        let flat = u64::from(is_flow_breaking_jump(node)) + u64::from(is_pattern_guard);
-        let continues = is_flat_chain_continuation(node, parent);
-        let branches = is_decision && !(node.is_named() && CASE_CLAUSE_KINDS.contains(node));
-        let else_points =
-            count_plain_else_branches(node, parent) + u64::from(branches && continues);
-        let sensitive = u64::from(node.is_named() && SWITCH_LIKE_KINDS.contains(node))
-            + u64::from(branches && !continues);
-        let path = is_decision || is_boolean_operator || is_pattern_guard;
-        let cyclomatic = u64::from(path && (counts_for_own_body || !opens_frame));
         let recorder = self.recorder.as_mut().expect("recording");
         if is_boolean_operator {
             if let Some(binary) = parent {
