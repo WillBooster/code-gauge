@@ -76,5 +76,173 @@
     "repository": "https://github.com/square/okhttp",
     "commit": "4984568367caaf359b82c452bd28b5e192824d1c",
     "path": "okhttp/src/main/kotlin/okhttp3/Cookie.kt"
+  },
+  {
+    "file": "curl-http.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/http.c"
+  },
+  {
+    "file": "curl-ldap.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/ldap.c"
+  },
+  {
+    "file": "curl-multi.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/multi.c"
+  },
+  {
+    "file": "curl-openssl.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/vtls/openssl.c"
+  },
+  {
+    "file": "curl-vauth.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "lib/vauth/vauth.c"
+  },
+  {
+    "file": "curl-tool_cb_soc.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "src/tool_cb_soc.c"
+  },
+  {
+    "file": "curl-upload-pausing.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "tests/http/clients/upload-pausing.c"
+  },
+  {
+    "file": "newtonsoft-json-DefaultSerializationBinder.cs",
+    "repository": "https://github.com/JamesNK/Newtonsoft.Json",
+    "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+    "path": "Src/Newtonsoft.Json/Serialization/DefaultSerializationBinder.cs"
+  },
+  {
+    "file": "polly-KeyHelper.cs",
+    "repository": "https://github.com/App-vNext/Polly",
+    "commit": "c1ef2cfe03998ea6f62747e02d60b1337f2046aa",
+    "path": "src/Polly/Utilities/KeyHelper.cs"
+  },
+  {
+    "file": "zstd-zstd_zlibwrapper.c",
+    "repository": "https://github.com/facebook/zstd",
+    "commit": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+    "path": "zlibWrapper/zstd_zlibwrapper.c"
+  },
+  {
+    "file": "nlohmann-json-hedley.hpp",
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "path": "include/nlohmann/thirdparty/hedley/hedley.hpp"
+  },
+  {
+    "file": "realm-core-sync_client.hpp",
+    "repository": "https://github.com/realm/realm-core",
+    "commit": "f8752e180b7f288feadffafdef818068755efe0a",
+    "path": "src/realm/object-store/sync/impl/sync_client.hpp"
+  },
+  {
+    "file": "foxtunes-RateLimiter.cs",
+    "repository": "https://github.com/pudding-fox/FoxTunes",
+    "commit": "04081817ce13955ca4ec6cf0c80ed0ed0d5780ac",
+    "path": "FoxTunes.Core/Utilities/RateLimiter.cs"
+  },
+  {
+    "file": "newtonsoft-json-TypeExtensions.cs",
+    "repository": "https://github.com/JamesNK/Newtonsoft.Json",
+    "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+    "path": "Src/Newtonsoft.Json/Utilities/TypeExtensions.cs"
+  },
+  {
+    "file": "freebsd-vm_reserv.c",
+    "repository": "https://github.com/freebsd/freebsd-src",
+    "commit": "b36cffd0bfa226b1e61fdfe13a0b3257a643bde0",
+    "path": "sys/vm/vm_reserv.c"
+  },
+  {
+    "file": "cpp-httplib-httplib.h",
+    "repository": "https://github.com/yhirose/cpp-httplib",
+    "commit": "787a34ad7f01f20922a237d5142aae469828be72",
+    "path": "httplib.h"
+  },
+  {
+    "file": "vim-edit.c",
+    "repository": "https://github.com/vim/vim",
+    "commit": "9f991e84ad2177f94d4223aa570c40dd8a40f8b1",
+    "path": "src/edit.c"
+  },
+  {
+    "file": "strata-pinned.dp.cpp",
+    "repository": "https://github.com/Niko1221/Strata",
+    "commit": "53f58154dc32c889d34be7ccd2a0985fc4fa97c7",
+    "path": "engine/sycl/src/core/pinned.dp.cpp"
+  },
+  {
+    "file": "fmt-base.h",
+    "repository": "https://github.com/fmtlib/fmt",
+    "commit": "0c9fce2ffefecfdce794e1859584e25877b7b592",
+    "path": "include/fmt/base.h"
+  },
+  {
+    "file": "sdl-SDL_endian.h",
+    "repository": "https://github.com/libsdl-org/SDL",
+    "commit": "3262a133cf891e9181c29275172a8f91d8d07225",
+    "path": "include/SDL3/SDL_endian.h"
+  },
+  {
+    "file": "llama-cpp-xxhash.h",
+    "repository": "https://github.com/ggml-org/llama.cpp",
+    "commit": "f7cab35ef9e66c57b4a416d09eb6c814e0ba4e4c",
+    "path": "examples/gguf-hash/deps/xxhash/xxhash.h"
+  },
+  {
+    "file": "nlohmann-json-json.hpp",
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "path": "single_include/nlohmann/json.hpp"
+  },
+  {
+    "file": "nlohmann-json-json_v3_10_5.hpp",
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "path": "tests/abi/include/nlohmann/json_v3_10_5.hpp"
+  },
+  {
+    "file": "nlohmann-json-doctest.h",
+    "repository": "https://github.com/nlohmann/json",
+    "commit": "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03",
+    "path": "tests/thirdparty/doctest/doctest.h"
+  },
+  {
+    "file": "fmt-gtest.h",
+    "repository": "https://github.com/fmtlib/fmt",
+    "commit": "0c9fce2ffefecfdce794e1859584e25877b7b592",
+    "path": "test/gtest/gtest/gtest.h"
+  },
+  {
+    "file": "glib-gversionmacros.h.in",
+    "repository": "https://github.com/GNOME/glib",
+    "commit": "ba72ed0b188741619bfc2ae0a022230981ab2cff",
+    "path": "glib/gversionmacros.h.in"
+  },
+  {
+    "file": "curl-nonblock.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "400fffa90f30c7a2dc762fa33009d24851bd2016",
+    "path": "lib/curlx/nonblock.c"
+  },
+  {
+    "file": "sqlite-sqliteInt.h",
+    "repository": "https://github.com/sqlite/sqlite",
+    "commit": "ddce6cc07a7ef0e507f6832c4b9611af4f8ff224",
+    "path": "src/sqliteInt.h"
   }
 ]

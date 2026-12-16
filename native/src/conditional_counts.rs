@@ -10,7 +10,7 @@ pub(crate) struct ConditionalCounts<'a> {
     source: &'a Source<'a>,
     guards: FxHashMap<usize, Guard>,
     sections: Vec<Range<usize>>,
-    functions: FxHashMap<(usize, Option<String>), Occurrences>,
+    functions: FxHashMap<usize, Occurrences>,
 }
 
 struct Guard {
@@ -87,10 +87,7 @@ impl<'a> ConditionalCounts<'a> {
             return;
         };
         let next = self.sections.partition_point(|r| r.start < span.end);
-        let entry = self
-            .functions
-            .entry((function.anchor, function.name.clone()))
-            .or_default();
+        let entry = self.functions.entry(function.anchor).or_default();
         entry.conditional |=
             section.contains(&span.start) || self.sections[next - 1].end >= span.end;
         entry.record(node, code, sets);
@@ -108,12 +105,9 @@ impl<'a> ConditionalCounts<'a> {
     pub fn apply(mut self, functions: &mut [FunctionMetrics]) {
         let mut guards = FxHashMap::default();
         for f in functions {
-            let mut events = self
-                .functions
-                .remove(&(f.anchor, f.name.clone()))
-                .unwrap_or_default();
+            let mut events = self.functions.remove(&f.anchor).unwrap_or_default();
             for &anchor in &f.alternate_anchors {
-                if let Some(other) = self.functions.remove(&(anchor, f.name.clone())) {
+                if let Some(other) = self.functions.remove(&anchor) {
                     events.merge(other);
                 }
             }

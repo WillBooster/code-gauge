@@ -18,3 +18,5 @@ copy to keep.
 `mattermost-webapp-5.39.0-NOTICE.txt` keeps the portion of Mattermost's Apache-2.0 NOTICE that
 pertains to the vendored file (the third-party dependency list it also contains does not and is
 omitted, as Apache-2.0 §4(d) permits).
+`nlohmann-json-hedley-NOTICE.txt` keeps the copyright notices that nlohmann/json's MIT license
+covers for `nlohmann-json-hedley.hpp`.

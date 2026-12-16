@@ -56,11 +56,16 @@ pub fn is_implemented_function(node: Node<'_>) -> bool {
             .any(|child| child.kind_name() == "function_body");
     }
 
-    // C++ constructor/destructor function-try-blocks carry their `try_statement` outside the
-    // `body` field; they are implementations, unlike `= 0`/`= default`/`= delete` members.
+    // Function-try-blocks are implementations, unlike `= 0`/`= default`/`= delete` members.
+    function_try_block(node).is_some()
+}
+
+/// The `try_statement` of a C++ constructor or destructor function-try-block, which lies outside
+/// the function's `body` field and holds its member initializers, body, and handlers.
+pub fn function_try_block(node: Node<'_>) -> Option<Node<'_>> {
     named_children(node)
-        .iter()
-        .any(|child| child.kind_name() == "try_statement")
+        .into_iter()
+        .find(|child| child.kind_name() == "try_statement")
 }
 
 /// Counts declared parameters of a function/method, ignoring punctuation and comments.
@@ -1310,6 +1315,14 @@ fn unwrap_declarator_name(declarator: Option<Node<'_>>, code: &Source<'_>) -> Op
     } else {
         Some(node_text(node, code).to_string())
     }
+}
+
+/// Where a function's name is written, or where the function starts without one.
+pub(crate) fn function_anchor(node: Node<'_>) -> usize {
+    node.child_by_field_name("name")
+        .or_else(|| declarator_name_node(node.child_by_field_name("declarator")))
+        .unwrap_or(node)
+        .start_byte()
 }
 
 pub(crate) fn declarator_name_node(declarator: Option<Node<'_>>) -> Option<Node<'_>> {

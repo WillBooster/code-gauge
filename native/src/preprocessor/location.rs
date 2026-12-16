@@ -1,4 +1,5 @@
 use super::{macros, Header};
+use std::cell::Cell;
 
 pub(super) struct Mapping {
     next_line: usize,
@@ -24,6 +25,7 @@ pub(super) struct Site<'a> {
     pub lookup: &'a super::names::Lookup<'a>,
     pub mapping: &'a Mapping,
     pub header: &'a Header,
+    pub used_line: Option<&'a Cell<bool>>,
 }
 
 impl Mapping {
@@ -69,6 +71,7 @@ impl Mapping {
                 mapping: self,
                 lookup,
                 header,
+                used_line: None,
             }),
         )?;
         let first = words

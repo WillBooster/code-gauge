@@ -84,18 +84,6 @@ export interface CognitiveBlock {
   cognitiveComplexity: number;
 }
 
-/** A conditional directive (`#if`, `#elif`, ...) and whether a preprocessor configuration satisfies its condition. */
-export interface DirectiveCondition {
-  line: number;
-  satisfied: boolean;
-}
-
-export interface MaximizingConfigurations {
-  cognitiveComplexity?: DirectiveCondition[];
-  cyclomaticComplexity?: DirectiveCondition[];
-  nestingDepth?: DirectiveCondition[];
-}
-
 export interface FunctionMetrics {
   name?: string;
   /**
@@ -146,8 +134,8 @@ export interface FunctionMetrics {
    * §4 prescribes: 1 plus one per decision (branch, loop, catch, ternary, pattern guard), per
    * short-circuit operator (`&&`, `||`, `and`, `or`) wherever it appears, and per case-labelled
    * statement or match arm (stacked labels share one; default and catch-all arms add none).
-   * Full-evaluation operators and `throw` add nothing. Nested function bodies are excluded, so
-   * summing over functions counts each decision once.
+   * Full-evaluation operators and `throw` add nothing; nested function bodies are excluded.
+   * For C, C++, and C# files merged across preprocessor configurations, see README Metrics.
    */
   cyclomaticComplexity: number;
   cognitiveComplexity: number;
@@ -157,16 +145,9 @@ export interface FunctionMetrics {
    * and nested functions of its body, where one that merely wraps most of the function (it holds
    * more than half of the function's complexity, and the blocks inside it hold at least three
    * quarters of its own) is replaced by the blocks inside it, unless it is a named function.
+   * For C, C++, and C# files merged across preprocessor configurations, see README Metrics.
    */
   cognitiveBlocks: CognitiveBlock[];
-  /**
-   * For C, C++, and C#, per metric maximized over preprocessor configurations, the conditional
-   * directives that the maximizing configuration evaluates and whose `#if`...`#endif` group
-   * overlaps the function, in source order, so that the measured build can be reproduced. A
-   * directive in a branch the configuration leaves out is not evaluated. Absent without such
-   * directives.
-   */
-  maximizingConfigurations?: MaximizingConfigurations;
   nestingDepth: number;
   /**
    * Non-commenting source statements in the function, PMD-style: the declaration itself, each
@@ -258,10 +239,11 @@ export interface CodeMetrics {
    * The file's cyclomatic complexity as McCabe's v = e - n + 2p over its components: the sum of
    * every function's value, plus 1 per initializer block (Java static/instance initializers, Kotlin
    * `init`, JavaScript/TypeScript class `static` blocks), plus the decisions outside functions,
-   * plus 1 for the module body when
-   * the file runs top-level code (always for JavaScript, TypeScript, Python, and Ruby; for C# and
-   * Kotlin when the file has top-level statements, except a Kotlin file with parse errors, whose top
-   * level the grammar cannot be trusted to have read correctly).
+   * plus 1 for the module body when the file runs top-level code (always for JavaScript,
+   * TypeScript, Python, and Ruby; for C# and Kotlin when the file has top-level statements, except
+   * a Kotlin file with parse errors, whose top level the grammar cannot be trusted to have read
+   * correctly). For C, C++, and C# files merged across preprocessor configurations, see README
+   * Metrics.
    */
   cyclomaticComplexity: number;
   cognitiveComplexity: number;

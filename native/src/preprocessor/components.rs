@@ -1,45 +1,25 @@
 use super::{Directive, Header};
 use std::collections::BTreeMap;
-use std::ops::Range;
 
-pub(super) fn components(
-    headers: &[Header],
-    outer: &[Range<usize>],
-    fixed: &[Option<bool>],
-    language: &str,
-    live: &[bool],
-    held: &BTreeMap<String, bool>,
-) -> Vec<usize> {
-    let mut groups = Groups::new(outer.len() + headers.len() + 1, headers, held);
+/// The component of each header: headers whose conditions can affect each other, including
+/// every header of a group and of the groups nested in it, share one.
+pub(super) fn components(headers: &[Header], language: &str) -> Vec<usize> {
+    let mut groups = Groups::new(headers.len(), headers);
     let mut owners = Vec::with_capacity(headers.len());
-    let mut enclosing: Vec<(usize, usize)> = Vec::new();
+    let mut enclosing: Vec<usize> = Vec::new();
     for (i, header) in headers.iter().enumerate() {
-        if !live[i] {
-            owners.push(outer.len());
-            continue;
-        }
-        let body = outer
-            .partition_point(|b| b.start < header.range.start)
-            .checked_sub(1)
-            .filter(|i| header.range.end <= outer[*i].end);
         let starts = matches!(header.directive, Directive::If(_));
         let parent = enclosing.last().copied();
-        let surrounding = parent.filter(|_| !starts).map(|(_, owner)| owner);
-        let owner = body.or(surrounding).unwrap_or(outer.len() + 1 + i);
-        if let Some((_, parent)) = parent.filter(|(opener, _)| fixed[*opener].is_none() || !starts)
-        {
+        let owner = parent.filter(|_| !starts).unwrap_or(i);
+        if let Some(parent) = parent {
             groups.join(owner, parent);
         }
         owners.push(owner);
         groups.link_inputs(owner, &header.directive, language);
         match header.directive {
-            Directive::If(_) => {
-                enclosing.push((i, owner));
-            }
+            Directive::If(_) => enclosing.push(owner),
             Directive::End => {
-                let (opener, group) = enclosing.pop().unwrap();
-                let span = headers[opener].range.start..header.range.end;
-                groups.join_crossing(group, outer, span);
+                enclosing.pop();
             }
             _ => {}
         }
@@ -49,7 +29,6 @@ pub(super) fn components(
 
 struct Groups<'a> {
     parents: Vec<usize>,
-    held: std::collections::BTreeSet<String>,
     symbols: BTreeMap<&'a str, usize>,
     probes: BTreeMap<&'a str, BTreeMap<&'a [String], usize>>,
     pasted: std::collections::BTreeSet<&'a str>,
@@ -59,10 +38,9 @@ struct Groups<'a> {
 }
 
 impl<'a> Groups<'a> {
-    fn new(count: usize, headers: &'a [Header], held: &BTreeMap<String, bool>) -> Self {
+    fn new(count: usize, headers: &'a [Header]) -> Self {
         Self {
             parents: (0..count).collect(),
-            held: held.keys().cloned().collect(),
             symbols: BTreeMap::new(),
             probes: BTreeMap::new(),
             pasted: Default::default(),
@@ -77,19 +55,6 @@ impl<'a> Groups<'a> {
                     _ => None,
                 })
                 .collect(),
-        }
-    }
-
-    fn join_crossing(&mut self, group: usize, outer: &[Range<usize>], span: Range<usize>) {
-        let first = outer.partition_point(|scope| scope.end <= span.start);
-        for (offset, scope) in outer[first..]
-            .iter()
-            .enumerate()
-            .take_while(|(_, scope)| scope.start < span.end)
-        {
-            if scope.start < span.start || scope.end > span.end {
-                self.join(group, first + offset);
-            }
         }
     }
 
@@ -204,9 +169,6 @@ impl<'a> Groups<'a> {
     }
 
     fn is_input(&self, token: &str, language: &str, defined_operand: bool) -> bool {
-        if self.held.contains(token) && (defined_operand || language == "csharp") {
-            return false;
-        }
         if token == "defined" || !crate::cpp::identifier(token) {
             return false;
         }

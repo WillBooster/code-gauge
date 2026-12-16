@@ -44,7 +44,6 @@ import {
   checkThresholds,
   type CodeViolation,
   compareStrings,
-  describeConfiguration,
   type LocatedDirectiveProblem,
   type ProjectViolation,
   type Violation,
@@ -667,7 +666,7 @@ function byLocation(left: { file: string; line: number }, right: { file: string;
 /** One violation as a single line: its level, the location, then every limit it exceeds. */
 function formatViolation(violation: Violation, checksChange: boolean): string {
   const exceeded = violation.exceeded
-    .map(({ metric, label, value, level, limit, configuration }) => {
+    .map(({ metric, label, value, level, limit }) => {
       // Halstead values are fractional; rounding up keeps a violating value above the printed maximum.
       const roundedValue = Math.ceil(value * 10) / 10;
       const levelPrefix = level === violation.level ? '' : `${level} `;
@@ -678,8 +677,7 @@ function formatViolation(violation: Violation, checksChange: boolean): string {
         metric === 'functionCognitiveComplexity' && violation.kind === 'function'
           ? describeLargestBlocks(violation)
           : '';
-      const configurationText = describeConfiguration(configuration);
-      return `${label} ${roundedValue} (${levelPrefix}max ${maxAllowed}${blocks}${configurationText && `; ${configurationText}`})`;
+      return `${label} ${roundedValue} (${levelPrefix}max ${maxAllowed}${blocks})`;
     })
     .join(', ');
   return `${violation.level}: ${describeViolation(violation, exceeded, checksChange)}`;

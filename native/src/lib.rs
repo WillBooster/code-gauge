@@ -3,6 +3,7 @@
 use crate::duplication::DuplicationSettings;
 
 mod complexity;
+mod conditional;
 mod conditional_counts;
 mod container;
 mod cpp;
@@ -20,6 +21,7 @@ mod ncss;
 mod near_miss;
 mod near_miss_groups;
 mod preprocessor;
+mod recording;
 mod tokenize;
 mod tree_index;
 mod types;
@@ -37,7 +39,7 @@ mod worker_pool;
 /// src/nativeMetrics.ts.
 /// scripts/installNative.mjs parses the literal from this function's source.
 pub fn payload_version() -> u32 {
-    13
+    14
 }
 
 /// Measures code metrics for the given source, returning the NativeMetrics payload as JSON; with

@@ -3,9 +3,15 @@ use std::sync::OnceLock;
 use tree_sitter::Node;
 
 use crate::languages::LANGUAGES;
+pub use crate::recording::Scan;
+use crate::recording::{
+    level_owner, FunctionOccurrence, Increment, Level, PathEntry, Recorder, Recording, ELSE_KIND,
+};
 use crate::tree_index::{KindSet, NodeExt};
 use crate::types::CognitiveBlock;
 use crate::util::{all_children, node_text, Source};
+
+// code-gauge-allow-file fileNcss -- the recording of configurations hooks into the one pass that classifies every node, whose frames it reads
 
 /// Node-type lookup sets of a language.
 pub struct LanguageSets {
@@ -129,7 +135,10 @@ const MAX_REPORTED_COGNITIVE_BLOCKS: usize = 3;
 /// when it holds more than half of the function's complexity and the blocks inside it hold at
 /// least three quarters of its own. A named nested function is never replaced: its name is what
 /// the reader acts on, and the enclosing function's violation is the only one reporting it.
-fn select_reported_blocks(blocks: &[CognitiveBlockNode], total: u64) -> Vec<CognitiveBlock> {
+fn select_reported_blocks(
+    blocks: &[CognitiveBlockNode],
+    total: u64,
+) -> Vec<CognitiveBlock> {
     let mut selected: Vec<&CognitiveBlockNode> = blocks.iter().collect();
     while let Some(index) =
         (0..selected.len()).max_by_key(|&index| selected[index].cognitive_complexity)
@@ -193,11 +202,14 @@ struct FunctionBodyFrame {
     entry_structural_nesting: u64,
     cognitive_blocks: Vec<CognitiveBlockNode>,
     open_cognitive_blocks: Vec<OpenCognitiveBlock>,
+    /// The frame's function in the recording, if the pass records.
+    occurrence: Option<usize>,
 }
 
 impl FunctionBodyFrame {
     fn new(entry_cognitive_nesting: u64, entry_structural_nesting: u64) -> Self {
         FunctionBodyFrame {
+            occurrence: None,
             cyclomatic_complexity: 1,
             cognitive_complexity: 0,
             nesting_sensitive_count: 0,
@@ -212,7 +224,7 @@ impl FunctionBodyFrame {
     }
 }
 
-struct FunctionBodyPass<'sets, 'code, 'source> {
+struct FunctionBodyPass<'sets, 'code, 'source, 't, 'scan> {
     sets: &'sets LanguageSets,
     code: &'code Source<'source>,
     frames: Vec<FunctionBodyFrame>,
@@ -221,6 +233,7 @@ struct FunctionBodyPass<'sets, 'code, 'source> {
     nested_class_decisions: u64,
     /// Deepest structural nesting anywhere in the file.
     max_nesting: u64,
+    recorder: Option<Box<Recorder<'t, 'scan>>>,
 }
 
 /// Per-function body metrics, plus the file-level totals and the cyclomatic decisions no function
@@ -235,6 +248,7 @@ pub struct BodyMetrics {
     pub cognitive_complexity: u64,
     pub nesting_depth: u64,
     pub ncss: u64,
+    pub recording: Option<Recording>,
 }
 
 /// Per-function complexity and NCSS for every function boundary, in one post-order pass so each
@@ -245,10 +259,11 @@ pub struct BodyMetrics {
 /// site, while flat increments (else branches, boolean-operator sequences, chain continuations,
 /// jumps, guards) hoist unchanged; cyclomatic complexity and nesting depth describe the own body
 /// only, so nothing hoists.
-pub fn measure_function_body_metrics(
-    root: Node<'_>,
+pub fn measure_function_body_metrics<'t>(
+    root: Node<'t>,
     sets: &LanguageSets,
     code: &Source<'_>,
+    scan: Option<&Scan<'_>>,
 ) -> BodyMetrics {
     let mut pass = FunctionBodyPass {
         sets,
@@ -258,8 +273,14 @@ pub fn measure_function_body_metrics(
         results: FxHashMap::default(),
         nested_class_decisions: 0,
         max_nesting: 0,
+        recorder: scan.map(|scan| Box::new(Recorder::new(scan))),
     };
     pass.visit(root, 0, 0, false, false, false);
+    let recording = pass.recorder.take().map(|recorder| {
+        let mut recording = recorder.recording;
+        recording.max_nesting = pass.max_nesting;
+        recording
+    });
     // Every closed frame hoists into its parent, so the sentinel's cognitive increments are re-based
     // to absolute nesting (its entry nesting is 0).
     let file_frame = &pass.frames[0];
@@ -269,13 +290,14 @@ pub fn measure_function_body_metrics(
         nesting_depth: pass.max_nesting,
         ncss: file_frame.ncss,
         by_function: pass.results,
+        recording,
     }
 }
 
-impl FunctionBodyPass<'_, '_, '_> {
+impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
     fn visit(
         &mut self,
-        current: Node<'_>,
+        current: Node<'t>,
         current_nesting: u64,
         mut function_nesting_bonus: u64,
         mut inside_function: bool,
@@ -286,6 +308,10 @@ impl FunctionBodyPass<'_, '_, '_> {
         // level once for everything inside it — PMD charges the class body, not the methods it
         // holds, so methods directly inside a charged class body skip the function-boundary bonus.
         let parent = current.parent_node();
+        // A node nests as deep as the syntax around it plus the conditional arms around its start,
+        // so a block opened in an arm does not carry that arm's level to code after the `#endif`.
+        let arms = self.enter(current, current_nesting, function_nesting_bonus);
+        let current_nesting = current_nesting + arms;
         let is_charged_class_body = current.kind_name() == "class_body" && inside_function;
         if is_charged_class_body {
             inside_nested_region = true;
@@ -329,46 +355,30 @@ impl FunctionBodyPass<'_, '_, '_> {
             self.open_cognitive_block(current);
         }
 
+        let has_path = is_decision || is_boolean_operator || is_pattern_guard;
         // Each branch, short-circuit operator, and pattern guard adds one path (McCabe; NIST SP
         // 500-235 §4); `else` adds none.
-        if is_decision || is_boolean_operator || is_pattern_guard {
+        if has_path {
             if counts_for_own_body {
                 self.top_frame().cyclomatic_complexity += 1;
             } else if !opens_frame {
                 self.nested_class_decisions += 1;
             }
         }
-        if is_decision && !is_case_clause {
-            if is_continuation {
-                self.top_frame().cognitive_complexity += 1;
-            } else {
-                self.top_frame().cognitive_complexity += 1 + relative_nesting;
-                self.top_frame().nesting_sensitive_count += 1;
-            }
-        }
-        if is_switch_like {
-            self.top_frame().cognitive_complexity += 1 + relative_nesting;
-            self.top_frame().nesting_sensitive_count += 1;
-        }
+        let branches = is_decision && !is_case_clause;
+        let sensitive = u64::from(branches && !is_continuation) + u64::from(is_switch_like);
         // A plain `else` branch adds one flat cognitive point; `else if` chains are charged on the
         // nested if instead.
-        self.top_frame().cognitive_complexity += count_plain_else_branches(current, parent);
-        // Sonar charges flow-breaking jumps: goto and labeled break/continue add one flat point.
-        if is_flow_breaking_jump(current) {
-            self.top_frame().cognitive_complexity += 1;
-        }
-
-        // A sequence of identical boolean operators reads as one condition, so only the operator
-        // starting a sequence adds a cognitive point (Sonar spec).
-        if is_boolean_operator && starts_boolean_operator_sequence(parent, self.code, current) {
-            self.top_frame().cognitive_complexity += 1;
-        }
-
-        // Pattern guards add one independent execution path without nesting.
-        if is_pattern_guard {
-            self.top_frame().cognitive_complexity += 1;
-        }
-
+        let else_points =
+            count_plain_else_branches(current, parent) + u64::from(branches && is_continuation);
+        // Sonar charges flow-breaking jumps (goto, labeled break/continue) and pattern guards one flat point.
+        let flat = u64::from(is_flow_breaking_jump(current)) + u64::from(is_pattern_guard);
+        let starts_bool_run =
+            is_boolean_operator && starts_boolean_operator_sequence(parent, self.code, current);
+        let frame = self.top_frame();
+        frame.cognitive_complexity +=
+            else_points + flat + sensitive * (1 + relative_nesting) + u64::from(starts_bool_run);
+        frame.nesting_sensitive_count += sensitive;
         let child_nesting = if is_nesting && !is_continuation {
             current_nesting + 1
         } else {
@@ -383,10 +393,8 @@ impl FunctionBodyPass<'_, '_, '_> {
         }
 
         if opens_frame {
-            self.frames.push(FunctionBodyFrame::new(
-                child_nesting + function_nesting_bonus,
-                child_nesting,
-            ));
+            // A function is inside the arms around all of it, not those around only its header.
+            self.open_frame(current, child_nesting - arms, function_nesting_bonus);
         }
         // The node's NCSS contribution belongs to the innermost frame whose subtree holds it — the
         // frame the node opens, if any (per-function NCSS includes the declaration node itself).
@@ -403,13 +411,23 @@ impl FunctionBodyPass<'_, '_, '_> {
             ncss_frame.has_own_ncss_contribution = true;
         }
 
+        let cyclomatic = has_path && (counts_for_own_body || !opens_frame);
+        let scored = u16::from(is_boolean_operator)
+            | u16::from(counts_for_own_body) << 1
+            | u16::from(cyclomatic) << 2
+            | u16::from(is_continuation) << 3
+            | (flat as u16) << 4
+            | (sensitive as u16) << 6
+            | (else_points.min(u8::MAX as u64) as u16) << 8;
         // Kotlin accessors hang off their property, yet are members of the class body.
         let is_charged_property =
             inside_charged_class_body && current.kind_name() == "property_declaration";
         for child in all_children(current) {
             self.visit(
                 child,
-                child_nesting,
+                // Children start outside the arms around this node's start; `visit` adds the arms
+                // around theirs.
+                child_nesting - arms,
                 function_nesting_bonus,
                 inside_function,
                 if opens_frame {
@@ -426,6 +444,7 @@ impl FunctionBodyPass<'_, '_, '_> {
             self.close_frame(current);
         }
         self.close_cognitive_block(current);
+        self.leave(current, scored, current_nesting + function_nesting_bonus);
     }
 
     // The bookkeeping below is kept out of the recursive visit, whose frame size bounds the depth
@@ -434,6 +453,9 @@ impl FunctionBodyPass<'_, '_, '_> {
     #[inline(never)]
     fn close_frame(&mut self, node: Node<'_>) {
         let mut closed = self.frames.pop().expect("frame opened above");
+        if let (Some(recorder), Some(occurrence)) = (&mut self.recorder, closed.occurrence) {
+            recorder.recording.functions[occurrence].nesting_depth = closed.nesting_depth;
+        }
         self.results.insert(
             node.id(),
             FunctionBodyMetrics {
@@ -465,6 +487,10 @@ impl FunctionBodyPass<'_, '_, '_> {
 
     #[inline(never)]
     fn open_cognitive_block(&mut self, node: Node<'_>) {
+        // Cross-configuration scans emit empty cognitive_blocks rather than per-config trees.
+        if self.recorder.is_some() {
+            return;
+        }
         let frame = self.top_frame();
         let open = OpenCognitiveBlock {
             node_id: node.id(),
@@ -523,6 +549,147 @@ impl FunctionBodyPass<'_, '_, '_> {
         self.frames
             .last_mut()
             .expect("sentinel frame always present")
+    }
+
+    #[inline(never)]
+    fn open_frame(&mut self, node: Node<'t>, nesting: u64, bonus: u64) {
+        let nesting = nesting
+            + self
+                .recorder
+                .as_ref()
+                .map_or(0, |r| (r.scan.arms_around)(node.byte_range()));
+        self.frames
+            .push(FunctionBodyFrame::new(nesting + bonus, nesting));
+        if self.recorder.is_some() {
+            self.record_function(node);
+        }
+    }
+
+    /// Enters `node`, which gets the syntactic nesting `nesting` and the function bonus `bonus`
+    /// from its parent, records the level of each token that it is the outermost node at, and
+    /// returns how many arms of conditional groups enclose its start.
+    #[inline(never)]
+    fn enter(&mut self, node: Node<'t>, nesting: u64, bonus: u64) -> u64 {
+        let owner = self.top_frame().occurrence;
+        let Some(recorder) = self.recorder.as_mut() else {
+            return 0;
+        };
+        recorder.path.push(PathEntry {
+            node,
+            nesting,
+            bonus,
+        });
+        let arms = (recorder.scan.arm_depth)(node.start_byte());
+        let Some(indices) = recorder.waiting.get_mut(&node.start_byte()) else {
+            return arms;
+        };
+        let tokens = recorder.scan.tokens;
+        let mut covered = Vec::new();
+        // The first node visited that starts at a token and covers it is the outermost.
+        indices.retain(|&i| {
+            let waits = node.end_byte() < tokens[i].end;
+            if !waits {
+                covered.push(i);
+            }
+            waits
+        });
+        if !covered.is_empty() {
+            let first = &recorder.path[level_owner(&recorder.path)];
+            let level = Level {
+                cognitive: first.nesting + first.bonus,
+                structural: first.nesting,
+                owner,
+            };
+            for i in covered {
+                recorder.recording.levels[i] = Some(level);
+            }
+        }
+        arms
+    }
+
+    /// Leaves `node` and records what it scores, from the bits of `scored` that `visit` packs.
+    /// Recording here, after the children, with the scoring decisions packed in two bytes, keeps the
+    /// frame of the recursive `visit`, which bounds the depth of the trees it can measure, as
+    /// small as without recording; recording at the classification grew it.
+    #[inline(never)]
+    fn leave(&mut self, node: Node<'t>, scored: u16, nesting: u64) {
+        let Some(recorder) = self.recorder.as_mut() else {
+            return;
+        };
+        recorder.path.pop();
+        self.record_increment(node, scored, nesting);
+    }
+
+    fn record_increment(&mut self, node: Node<'t>, scored: u16, nesting: u64) {
+        let parent = node.parent_node();
+        let is_boolean_operator = scored & 1 != 0;
+        let counts_for_own_body = scored >> 1 & 1 != 0;
+        let cyclomatic = u64::from(scored >> 2 & 1);
+        let continues = scored >> 3 & 1 != 0;
+        let flat = u64::from(scored >> 4 & 0b11);
+        let sensitive = u64::from(scored >> 6 & 0b11);
+        let else_points = u64::from(scored >> 8);
+        let owner = self.top_frame().occurrence;
+        let recorder = self.recorder.as_mut().expect("recording");
+        if is_boolean_operator {
+            if let Some(binary) = parent {
+                recorder.record_operator(node, binary, owner, self.code);
+            }
+        }
+        let increments = &mut recorder.recording.increments;
+        if else_points > 0 {
+            let holder = parent.filter(|_| continues).unwrap_or(node);
+            increments.push(Increment {
+                origin: (else_keyword_start(holder), ELSE_KIND),
+                owner,
+                own_body: counts_for_own_body,
+                cyclomatic: 0,
+                flat: else_points,
+                sensitive: 0,
+                nesting,
+            });
+        }
+        if cyclomatic == 0 && flat == 0 && sensitive == 0 {
+            return;
+        }
+        increments.push(Increment {
+            origin: (node.start_byte(), node.kind_id()),
+            owner,
+            own_body: counts_for_own_body,
+            cyclomatic,
+            flat,
+            sensitive,
+            nesting,
+        });
+    }
+
+    #[inline(never)]
+    fn record_function(&mut self, node: Node<'_>) {
+        let parent = self.frames[self.frames.len() - 2].occurrence;
+        let frame = self.top_frame();
+        let (entry_cognitive, entry_structural) = (
+            frame.entry_cognitive_nesting,
+            frame.entry_structural_nesting,
+        );
+        let same_end = |ancestor: &Node<'_>| ancestor.end_byte() == node.end_byte();
+        let depth = std::iter::successors(node.parent_node(), |n| n.parent_node())
+            .take_while(same_end)
+            .filter(|ancestor| ancestor.kind_id() == node.kind_id())
+            .count();
+        let recorder = self.recorder.as_mut().expect("recording");
+        let functions = &mut recorder.recording.functions;
+        functions.push(FunctionOccurrence {
+            kind: node.kind_id(),
+            depth: u32::try_from(depth).unwrap_or(u32::MAX),
+            anchor: crate::functions::function_anchor(node),
+            end: node.end_byte(),
+            parent,
+            entry_cognitive,
+            entry_structural,
+            nesting_depth: 0,
+        });
+        let occurrence = functions.len() - 1;
+        self.top_frame().occurrence = Some(occurrence);
     }
 }
 
@@ -613,28 +780,29 @@ fn starts_boolean_operator_sequence(
     code: &Source<'_>,
     token: Node<'_>,
 ) -> bool {
-    let Some(binary) = binary else {
-        return true;
-    };
+    let operator = normalize_boolean_operator(node_text(token, code));
+    binary.is_none_or(|binary| enclosing_sequence_binary(binary, operator, code).is_none())
+}
+
+/// The binary, through parentheses, that continues the sequence of `operator` that `binary` is in.
+pub(crate) fn enclosing_sequence_binary<'t>(
+    binary: Node<'t>,
+    operator: &str,
+    code: &Source<'_>,
+) -> Option<Node<'t>> {
     let mut ancestor = binary.parent_node();
-    while let Some(node) = ancestor {
-        if !PARENTHESIZED_NODE_TYPES.contains(&node.kind_name()) {
-            break;
-        }
+    while let Some(node) = ancestor.filter(|n| PARENTHESIZED_NODE_TYPES.contains(&n.kind_name())) {
         ancestor = node.parent_node();
     }
-    let Some(ancestor) = ancestor else {
-        return true;
-    };
-    if ancestor.kind_name() != binary.kind_name() {
-        return true;
-    }
-    find_boolean_operator_text(ancestor, code).map(normalize_boolean_operator)
-        != Some(normalize_boolean_operator(node_text(token, code)))
+    ancestor.filter(|outer| {
+        outer.kind_name() == binary.kind_name()
+            && find_boolean_operator_text(*outer, code).map(normalize_boolean_operator)
+                == Some(operator)
+    })
 }
 
 /// C++ `and`/`or` are alternative spellings of `&&`/`||`, so mixing them keeps one sequence.
-fn normalize_boolean_operator(text: &str) -> &str {
+pub(crate) fn normalize_boolean_operator(text: &str) -> &str {
     match text {
         "and" => "&&",
         "or" => "||",
@@ -768,26 +936,36 @@ fn has_pattern_guard(node: Node<'_>) -> bool {
     })
 }
 
+/// Where the `else` keyword of `holder`, an else clause or an `if` holding one, starts, so that
+/// one `else` scores once whether a configuration reads it as `else` or as `else if`.
+fn else_keyword_start(holder: Node<'_>) -> usize {
+    let keyword = all_children(holder)
+        .into_iter()
+        .find(|child| child.kind_name() == "else");
+    keyword.unwrap_or(holder).start_byte()
+}
+
 /// A C/C++/JS/Java/C# case whose labels share the next case's statements; every grammar parses each
 /// stacked label as its own case node.
 fn is_label_only_case(node: Node<'_>) -> bool {
-    let children = non_comment_children(node);
     match node.kind_name() {
         "case_statement" => {
             let value = node.child_by_field_name("value").map(|value| value.id());
-            children.iter().all(|child| Some(child.id()) == value)
+            non_comment_children(node)
+                .into_iter()
+                .all(|child| Some(child.id()) == value)
         }
-        "switch_case" | "switch_default" => node.child_by_field_name("body").is_none(),
-        "switch_block_statement_group" => children
-            .iter()
-            .all(|child| child.kind_name() == "switch_label"),
         // A C# label is a pattern (`case 1:` parses as a constant pattern) plus an optional `when`
         // guard; anything else, a `#if` block included, is the section's body.
-        "switch_section" => children.iter().all(|child| {
+        "switch_section" => non_comment_children(node).into_iter().all(|child| {
             child.kind_name().ends_with("pattern")
                 || child.kind_name() == "discard"
                 || child.kind_name() == "when_clause"
         }),
+        "switch_case" | "switch_default" => node.child_by_field_name("body").is_none(),
+        "switch_block_statement_group" => non_comment_children(node)
+            .iter()
+            .all(|child| child.kind_name() == "switch_label"),
         _ => false,
     }
 }

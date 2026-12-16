@@ -1,10 +1,13 @@
+mod side;
+
 use super::tokens::character_values;
+use side::{divide_or_rem, ite_bit, ite_bv, mul_const, SideConstraint, SideStore};
 use smtlite::{Bv, Model, Solver};
 use std::collections::BTreeMap;
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
 
 #[derive(Clone)]
-enum Expression {
+pub(super) enum Expression {
     Literal(u64, bool),
     Conditional(Box<Self>, Box<Self>, Box<Self>),
     Symbol(String),
@@ -21,26 +24,35 @@ enum Expression {
 
 pub(super) struct Environment {
     pub(super) solver: Solver,
+    side: SideStore,
     inputs: BTreeMap<String, Bv>,
+    ident_cache: BTreeMap<String, Value>,
     digits: BTreeMap<String, Vec<Bv>>,
     pub(super) csharp: bool,
     cpp: bool,
     parser: Parser,
-    expressions: BTreeMap<String, Expression>,
+    expressions: BTreeMap<String, (Expression, usize)>,
 }
 
 impl Environment {
-    pub(super) fn new(language: &str, held: &BTreeMap<String, bool>) -> Result<Self, String> {
+    pub(super) fn new(language: &str) -> Result<Self, String> {
+        Self::with_lazy(language, false)
+    }
+
+    pub(super) fn new_symbolic(language: &str) -> Result<Self, String> {
+        Self::with_lazy(language, true)
+    }
+
+    fn with_lazy(language: &str, lazy: bool) -> Result<Self, String> {
         let mut parser = Parser::new();
         parser
             .set_language(&tree_sitter_c::LANGUAGE.into())
             .map_err(|e| e.to_string())?;
         Ok(Self {
             solver: Solver::new().with_max_clauses(500_000),
-            inputs: held
-                .iter()
-                .map(|(name, v)| (format!("defined {name}"), Bv::val(u64::from(*v), 1)))
-                .collect(),
+            side: SideStore::new(lazy),
+            inputs: BTreeMap::new(),
+            ident_cache: BTreeMap::new(),
             digits: BTreeMap::new(),
             csharp: language == "csharp",
             cpp: language == "cpp",
@@ -48,29 +60,81 @@ impl Environment {
             expressions: BTreeMap::new(),
         })
     }
-    fn identifier(&mut self, name: &str, model: Option<&Model>) -> Result<Value, String> {
+
+    pub(super) fn small_nonneg_assumptions(&self, roots: &[Bv], zero_rem: bool) -> Vec<Bv> {
+        self.side
+            .small_nonneg_assumptions(&self.inputs, roots, zero_rem)
+    }
+
+    pub(super) fn relevant_side_indices(&self, roots: &[Bv]) -> Vec<usize> {
+        self.side.relevant_indices(roots)
+    }
+
+    pub(super) fn refine_side_constraints(
+        &self,
+        relevant: &[usize],
+        included: &mut [bool],
+        model: &Model,
+    ) -> Vec<Bv> {
+        self.side.refine(relevant, included, model)
+    }
+
+    pub(super) fn side_constraints_count(&self) -> usize {
+        self.side.len()
+    }
+
+    pub(super) fn parse_expression_with_depth(
+        &mut self,
+        text: &str,
+    ) -> Result<(Expression, usize), String> {
+        if let Some(entry) = self.expressions.get(text) {
+            return Ok(entry.clone());
+        }
+        let entry = expression(&mut self.parser, text)?;
+        self.expressions.insert(text.to_owned(), entry.clone());
+        Ok(entry)
+    }
+
+    pub(super) fn identifier(
+        &mut self,
+        name: &str,
+        model: Option<&Model>,
+    ) -> Result<Value, String> {
+        if model.is_none() {
+            if let Some(cached) = self.ident_cache.get(name) {
+                return Ok(cached.clone());
+            }
+        }
         let boolean = matches!(name, "true" | "false");
         if boolean && (self.cpp || self.csharp) {
             return Ok(Value::new(Bv::val(u64::from(name == "true"), 64), false));
         }
         let defined = self.symbol(&format!("defined {name}"), 1, model);
         if self.csharp {
-            return Ok(Value::new(defined.zext(64), false));
+            let val = Value::new(defined.zext(64), false);
+            if model.is_none() {
+                self.ident_cache.insert(name.to_owned(), val.clone());
+            }
+            return Ok(val);
         }
         let fallback = if name == "true" {
             self.identifier("__STDC_VERSION__", model)?
-                .binary(">=", Value::new(Bv::val(202311, 64), false))?
+                .binary(">=", Value::new(Bv::val(202311, 64), false), self, true)?
                 .bits
         } else {
             Bv::val(0, 64)
         };
         let bits = Bv::ite(&defined, &self.symbol(name, 64, model), &fallback);
-        Ok(Value {
+        let val = Value {
             bits,
             unsigned: defined.and(&self.symbol(&format!("unsigned {name}"), 1, model)),
             expanded: Bv::val(1, 1),
             valid: Bv::val(1, 1),
-        })
+        };
+        if model.is_none() {
+            self.ident_cache.insert(name.to_owned(), val.clone());
+        }
+        Ok(val)
     }
 
     fn radix_value(&mut self, radix: u32, key: &str, line: Value) -> Value {
@@ -83,14 +147,27 @@ impl Environment {
         } else {
             let mut sum = Bv::val(0, 64);
             let mut digits = Vec::new();
+            let mut vars = Vec::new();
+            let mut constraints = Vec::new();
             for i in 0..10 {
-                let digit = self.solver.var(&format!("decimal {i} {key}"), 4);
-                self.solver.assert(digit.ult(&Bv::val(10, 4)));
-                sum = sum.add(&digit.zext(64).mul(&Bv::val(10u64.pow(i), 64)));
+                let digit = self
+                    .side
+                    .new_var(&mut self.solver, format!("decimal {i} {key}"), 4);
+                vars.extend(digit.var_ids());
+                constraints.push(digit.ult(&Bv::val(10, 4)));
+                sum = sum.add(&mul_const(&digit.zext(64), 10u64.pow(i)));
                 digits.push(digit);
             }
-            self.solver
-                .assert(sum.eq(&line.bits.extract(31, 0).zext(64)));
+            constraints.push(sum.eq(&line.bits.extract(31, 0).zext(64)));
+            self.side.add(
+                &mut self.solver,
+                SideConstraint {
+                    vars,
+                    watch_vars: Vec::new(),
+                    divrem: None,
+                    constraints,
+                },
+            );
             self.digits.insert(key.into(), digits.clone());
             digits
         };
@@ -108,25 +185,26 @@ impl Environment {
         result
     }
 
-    fn symbol(&mut self, name: &str, width: u32, model: Option<&Model>) -> Bv {
-        if let Some(value) = self.inputs.get(name).and_then(Bv::as_const) {
-            return Bv::val(value, width);
-        }
+    pub(super) fn symbol(&mut self, name: &str, width: u32, model: Option<&Model>) -> Bv {
         if let Some(model) = model {
             return Bv::val(model.get(name).unwrap_or(0), width);
         }
-        self.inputs
-            .entry(name.to_owned())
-            .or_insert_with(|| self.solver.var(name, width))
-            .clone()
+        if let Some(existing) = self.inputs.get(name) {
+            return existing.clone();
+        }
+        let bv = self.side.new_var(&mut self.solver, name.to_owned(), width);
+        self.inputs.insert(name.to_owned(), bv.clone());
+        bv
     }
 }
 
-fn expression(parser: &mut Parser, text: &str) -> Result<Expression, String> {
+/// The deepest condition that `Expression::read`, `Expression::value`, and the solver follow on the
+/// call stack; deeper ones would exhaust the Wasm stack, so they are an error.
+pub(super) const MAX_EXPRESSION_DEPTH: usize = 1000;
+
+fn expression(parser: &mut Parser, text: &str) -> Result<(Expression, usize), String> {
     let code = format!("#if {text}\n#endif\n");
-    let tree = parser
-        .parse(code.as_bytes())
-        .ok_or("conditional expression parse failed")?;
+    let (tree, tree_depth) = parse(parser, &code)?;
     let condition = tree
         .root_node()
         .named_child(0)
@@ -135,12 +213,10 @@ fn expression(parser: &mut Parser, text: &str) -> Result<Expression, String> {
         .filter(|_| !tree.root_node().has_error())
         .and_then(|n| Expression::read(n, &code))
     {
-        return Ok(result);
+        return Ok((result, tree_depth));
     }
     let code = format!("int f(void) {{ return {text}; }}");
-    let tree = parser
-        .parse(code.as_bytes())
-        .ok_or("conditional expression parse failed")?;
+    let (tree, tree_depth) = parse(parser, &code)?;
     let result = tree
         .root_node()
         .named_child(0)
@@ -150,7 +226,39 @@ fn expression(parser: &mut Parser, text: &str) -> Result<Expression, String> {
     result
         .filter(|_| !tree.root_node().has_error())
         .and_then(|node| Expression::read(node, &code))
+        .map(|expr| (expr, tree_depth))
         .ok_or_else(|| format!("unsupported preprocessor expression: {text}"))
+}
+
+fn parse(parser: &mut Parser, code: &str) -> Result<(Tree, usize), String> {
+    let tree = parser
+        .parse(code.as_bytes())
+        .ok_or("conditional expression parse failed")?;
+    let tree_depth = depth(tree.root_node());
+    if tree_depth > MAX_EXPRESSION_DEPTH {
+        return Err(format!(
+            "preprocessor condition nests deeper than {MAX_EXPRESSION_DEPTH} levels"
+        ));
+    }
+    Ok((tree, tree_depth))
+}
+
+fn depth(root: Node<'_>) -> usize {
+    let mut cursor = root.walk();
+    let (mut current, mut deepest) = (0, 0);
+    loop {
+        if cursor.goto_first_child() {
+            current += 1;
+            deepest = deepest.max(current);
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return deepest;
+            }
+            current -= 1;
+        }
+    }
 }
 
 impl Expression {
@@ -208,73 +316,118 @@ impl Expression {
         })
     }
 }
+
 impl Environment {
     pub(super) fn select(
         &mut self,
         text: String,
         model: &Model,
-        path: &mut Vec<Bv>,
+        path: Option<&mut Vec<Bv>>,
         evaluated: &mut BTreeMap<String, bool>,
     ) -> Result<Option<bool>, String> {
         if let Some(result) = evaluated.get(&text) {
             return Ok(Some(*result));
         }
-        if !self.expressions.contains_key(&text) {
-            self.expressions
-                .insert(text.clone(), expression(&mut self.parser, &text)?);
-        }
-        let expr = self.expressions[&text].clone();
+        let (expr, _) = self.parse_expression_with_depth(&text)?;
+        let result = concrete_select(&expr.value(self, Some(model))?)?;
+        let Some(path) = path else {
+            if let Some(value) = result {
+                evaluated.insert(text, value);
+            }
+            return Ok(result);
+        };
         let symbolic = expr.value(self, None)?;
-        let concrete = expr.value(self, Some(model))?;
         let valid_condition = symbolic.expanded.and(&symbolic.valid);
         if valid_condition.as_const() != Some(1) {
-            let valid = concrete
-                .expanded
-                .and(&concrete.valid)
-                .as_const()
-                .ok_or("could not evaluate preprocessor arithmetic")?
-                != 0;
-            path.push(if valid {
+            path.push(if result.is_some() {
                 valid_condition
             } else {
                 valid_condition.not()
             });
-            if !valid {
-                return Ok(None);
-            }
         }
+        let Some(concrete) = result else {
+            return Ok(None);
+        };
         let symbolic = symbolic.bits.ne(&Bv::val(0, 64));
         if let Some(value) = symbolic.as_const() {
             return Ok(Some(value != 0));
         }
-        let concrete = concrete
-            .bits
-            .as_const()
-            .ok_or("could not evaluate preprocessor condition")?
-            != 0;
         path.push(if concrete { symbolic } else { symbolic.not() });
         evaluated.insert(text, concrete);
         Ok(Some(concrete))
     }
 }
+
+fn concrete_select(concrete: &Value) -> Result<Option<bool>, String> {
+    if concrete
+        .expanded
+        .and(&concrete.valid)
+        .as_const()
+        .ok_or("could not evaluate preprocessor arithmetic")?
+        == 0
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        concrete
+            .bits
+            .as_const()
+            .ok_or("could not evaluate preprocessor condition")?
+            != 0,
+    ))
+}
+
+pub(super) trait Resolver {
+    fn symbol(&mut self, env: &mut Environment, key: &str) -> Result<Value, String>;
+    fn defined(&mut self, env: &mut Environment, key: &str) -> Result<Bv, String>;
+}
+
+struct DefaultResolver<'a>(Option<&'a Model>);
+
+impl Resolver for DefaultResolver<'_> {
+    fn symbol(&mut self, env: &mut Environment, key: &str) -> Result<Value, String> {
+        env.identifier(key, self.0)
+    }
+
+    fn defined(&mut self, env: &mut Environment, key: &str) -> Result<Bv, String> {
+        Ok(env.symbol(&format!("defined {key}"), 1, self.0))
+    }
+}
+
 impl Expression {
-    // code-gauge-allow functionNcss -- each expression variant constructs its value and validity constraint together
     fn value(&self, env: &mut Environment, model: Option<&Model>) -> Result<Value, String> {
+        self.eval_with(env, model, &mut DefaultResolver(model))
+    }
+
+    pub(super) fn eval_with(
+        &self,
+        env: &mut Environment,
+        model: Option<&Model>,
+        resolver: &mut impl Resolver,
+    ) -> Result<Value, String> {
+        self.eval_at(0, env, model, resolver)
+    }
+
+    // code-gauge-allow functionNcss -- each expression variant constructs its value and validity constraint together
+    fn eval_at(
+        &self,
+        depth: usize,
+        env: &mut Environment,
+        model: Option<&Model>,
+        resolver: &mut impl Resolver,
+    ) -> Result<Value, String> {
         let zero = Bv::val(0, 64);
         match self {
             Self::Literal(value, unsigned) => Ok(Value::new(Bv::val(*value, 64), *unsigned)),
             Self::Multicharacter(key) => Ok(Value::new(env.symbol(key, 64, model), false)),
-            Self::Defined(key) => Ok(Value::new(
-                env.symbol(&format!("defined {key}"), 1, model).zext(64),
-                false,
-            )),
+            Self::Defined(key) => Ok(Value::new(resolver.defined(env, key)?.zext(64), false)),
             Self::PastedInteger(arg) => {
-                let mut value = arg.value(env, model)?;
+                let mut value = arg.eval_at(depth + 1, env, model, resolver)?;
                 value.unsigned = value.bits.extract(63, 63);
                 Ok(value)
             }
             Self::Radix(radix, key, arg) => {
-                let arg = arg.value(env, model)?;
+                let arg = arg.eval_at(depth + 1, env, model, resolver)?;
                 Ok(env.radix_value(*radix, key, arg))
             }
             Self::ExternalCall(name, key) => {
@@ -284,9 +437,9 @@ impl Expression {
             }
             Self::Header(key) => Ok(Value::new(env.symbol(key, 1, model).zext(64), false)),
             Self::Attribute(key) => Ok(Value::new(env.symbol(key, 63, model).zext(64), false)),
-            Self::Symbol(key) => env.identifier(key, model),
+            Self::Symbol(key) => resolver.symbol(env, key),
             Self::Unary(op, arg) => {
-                let mut arg = arg.value(env, model)?;
+                let mut arg = arg.eval_at(depth + 1, env, model, resolver)?;
                 arg.bits = match op.as_str() {
                     "!" => {
                         arg.unsigned = Bv::val(0, 1);
@@ -300,9 +453,9 @@ impl Expression {
                 Ok(arg)
             }
             Self::Conditional(test, yes, no) => {
-                let test = test.value(env, model)?;
-                let yes = yes.value(env, model)?;
-                let no = no.value(env, model)?;
+                let test = test.eval_at(depth + 1, env, model, resolver)?;
+                let yes = yes.eval_at(depth + 1, env, model, resolver)?;
+                let no = no.eval_at(depth + 1, env, model, resolver)?;
                 let condition = test.bits.ne(&zero);
                 Ok(Value {
                     bits: Bv::ite(&condition, &yes.bits, &no.bits),
@@ -312,21 +465,24 @@ impl Expression {
                 })
             }
             Self::Binary(op, left, right) => {
-                left.value(env, model)?.binary(op, right.value(env, model)?)
+                let lhs = left.eval_at(depth + 1, env, model, resolver)?;
+                let rhs = right.eval_at(depth + 1, env, model, resolver)?;
+                lhs.binary(op, rhs, env, depth < 64)
             }
         }
     }
 }
 
-struct Value {
-    bits: Bv,
-    unsigned: Bv,
-    expanded: Bv,
-    valid: Bv,
+#[derive(Clone)]
+pub(super) struct Value {
+    pub(super) bits: Bv,
+    pub(super) unsigned: Bv,
+    pub(super) expanded: Bv,
+    pub(super) valid: Bv,
 }
 
 impl Value {
-    fn new(bits: Bv, unsigned: bool) -> Self {
+    pub(super) fn new(bits: Bv, unsigned: bool) -> Self {
         Self {
             bits,
             unsigned: Bv::val(u64::from(unsigned), 1),
@@ -334,6 +490,29 @@ impl Value {
             valid: Bv::val(1, 1),
         }
     }
+
+    pub(super) fn invalid() -> Self {
+        Self {
+            bits: Bv::val(0, 64),
+            unsigned: Bv::val(0, 1),
+            expanded: Bv::val(0, 1),
+            valid: Bv::val(0, 1),
+        }
+    }
+
+    pub(super) fn ite(cond: &Bv, yes: &Self, no: &Self) -> Self {
+        match cond.as_const() {
+            Some(1) => yes.clone(),
+            Some(0) => no.clone(),
+            _ => Self {
+                bits: ite_bv(cond, &yes.bits, &no.bits),
+                unsigned: ite_bit(cond, &yes.unsigned, &no.unsigned),
+                expanded: ite_bit(cond, &yes.expanded, &no.expanded),
+                valid: ite_bit(cond, &yes.valid, &no.valid),
+            },
+        }
+    }
+
     fn logical(self, op: &str, rhs: Self) -> Self {
         let zero = Bv::val(0, 64);
         let a = self.bits.ne(&zero);
@@ -350,8 +529,15 @@ impl Value {
             unsigned: Bv::val(0, 1),
         }
     }
+
     // code-gauge-allow functionNcss -- each integer operator selects its signedness, result, and validity together
-    fn binary(self, op: &str, rhs: Self) -> Result<Self, String> {
+    fn binary(
+        self,
+        op: &str,
+        rhs: Self,
+        env: &mut Environment,
+        expand_mul: bool,
+    ) -> Result<Self, String> {
         if matches!(op, "&&" | "||") {
             return Ok(self.logical(op, rhs));
         }
@@ -367,14 +553,22 @@ impl Value {
             ),
             "+" => a.add(&b),
             "-" => a.sub(&b),
-            "*" => a.mul(&b),
+            "*" => match (a.as_const(), b.as_const()) {
+                (Some(c), None)
+                    if expand_mul && c.count_ones().min(c.wrapping_neg().count_ones()) <= 8 =>
+                {
+                    mul_const(&b, c)
+                }
+                (None, Some(c))
+                    if expand_mul && c.count_ones().min(c.wrapping_neg().count_ones()) <= 8 =>
+                {
+                    mul_const(&a, c)
+                }
+                _ => a.mul(&b),
+            },
             "/" | "%" => {
                 valid = valid.and(&b.ne(&zero));
-                if op == "/" {
-                    Bv::ite(&unsigned, &a.udiv(&b), &a.sdiv(&b))
-                } else {
-                    Bv::ite(&unsigned, &a.urem(&b), &a.srem(&b))
-                }
+                divide_or_rem(op, &a, &b, &unsigned, &mut env.solver, &mut env.side)
             }
             "&" => a.and(&b),
             "|" => a.or(&b),
