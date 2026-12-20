@@ -1128,6 +1128,15 @@ return 0;
     expect(measureCode(pair, { language: 'rust', duplication: exact }).duplication.duplicateBlockGroupCount).toBe(1);
   });
 
+  it.each([
+    ['typescript', 'vscode-1.85.0-uri.ts'],
+    ['tsx', 'nextjs-14.0.4-image-component.tsx'],
+  ] as const)('keeps undefined verbatim in %s duplication tokens', (language, file) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language });
+    const kinds = tokens.filter((token) => token.text === 'undefined').map((token) => token.kind);
+    expect(new Set(kinds)).toEqual(new Set(['text']));
+  });
+
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
     const code = '[assembly: Alpha("v")]\n[Beta]\nclass A { [Gamma] void F() { var delta = 1; } }\n';
     const { tokens } = collectCrossFileDuplicationFileData(code, { language: 'csharp' });

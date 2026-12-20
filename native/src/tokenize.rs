@@ -896,7 +896,9 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
         return true;
     }
     if node.kind_name() == "identifier"
-        && (is_csharp_semantic_name(node, parent) || is_kotlin_semantic_name(node, parent))
+        && (node.grammar_name() == "undefined"
+            || is_csharp_semantic_name(node, parent)
+            || is_kotlin_semantic_name(node, parent))
     {
         return true;
     }
