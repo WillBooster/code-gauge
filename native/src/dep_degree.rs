@@ -483,9 +483,8 @@ fn is_definition_field(holder: Node<'_>, field_name: Option<&str>) -> bool {
         })
 }
 
-/// C++ reference declarators can wrap the declared name with or without a `declarator`
-/// field. Parenthesized declarators also have fieldless children. A member pointer uses
-/// the `name` field of a `qualified_identifier`, while an array size never declares a name.
+/// The inner declarator can be fieldless in a C++ reference declarator. Parenthesized
+/// declarators require `declarator`, and a member pointer uses `name` in a qualified identifier.
 fn unwrap_declarator_wrappers<'t>(leaf: &DepDegreeLeaf<'t>) -> (Node<'t>, Option<&'t str>) {
     let mut current = leaf.node;
     let mut field_name = leaf.field_name;

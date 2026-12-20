@@ -1345,8 +1345,8 @@ pub(crate) fn declarator_name_node(declarator: Option<Node<'_>>) -> Option<Node<
     None
 }
 
-/// C++ reference declarators can omit the `declarator` field. When it is absent, their
-/// inner declarator is the first named child, as in parenthesized declarators.
+/// C++ reference declarators can omit `declarator`. Parenthesized declarators in C and
+/// C++ require it and can have a calling convention before the inner declarator.
 pub(crate) fn next_declarator(node: Node<'_>) -> Option<Node<'_>> {
     if let Some(direct) = node.child_by_field_name("declarator") {
         return Some(direct);
