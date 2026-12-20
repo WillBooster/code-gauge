@@ -358,8 +358,12 @@ fn advance_position(text: &str, offset: &mut usize, point: &mut tree_sitter::Poi
 }
 
 pub fn node_text<'a>(node: Node<'_>, code: &'a Source<'_>) -> &'a str {
-    let start = code.utf8_offset(node.start_byte());
-    let end = code.utf8_offset(node.end_byte());
+    source_text(node.start_byte(), node.end_byte(), code)
+}
+
+pub fn source_text<'a>(start: usize, end: usize, code: &'a Source<'_>) -> &'a str {
+    let start = code.utf8_offset(start);
+    let end = code.utf8_offset(end);
     let text = &code.code[start..end];
     if let Some(spliced) = &code.spliced {
         if text.contains('\\') {

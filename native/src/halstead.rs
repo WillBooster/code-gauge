@@ -180,7 +180,7 @@ pub(crate) static OPERAND_KINDS: KindSet = KindSet::new(&[
     "none",
 ]);
 
-/// Non-leaf literals counted as one Halstead operand without descending.
+/// Nodes counted as one Halstead operand without descending.
 /// `character_literal` is a leaf in Java but wraps its content in C# and Kotlin.
 static ATOMIC_OPERAND_KINDS: KindSet = KindSet::new(&[
     "interpreted_string_literal",
@@ -314,6 +314,25 @@ pub(crate) fn visit_halstead_token<'a>(
         return false;
     }
 
+    if is_builtin_type(node)
+        && crate::tree_index::language_name() == "c"
+        && node
+            .parent_node()
+            .is_some_and(|p| p.kind_name() == "type_definition")
+    {
+        if !node.prev_sibling().is_some_and(is_builtin_type) {
+            let last = std::iter::successors(Some(node), |n| {
+                n.next_sibling().filter(|&s| is_builtin_type(s))
+            })
+            .last()
+            .unwrap_or(node);
+            count(
+                false,
+                crate::util::source_text(node.start_byte(), last.end_byte(), code),
+            );
+        }
+        return false;
+    }
     if is_atomic_operand(node) {
         count(false, node_text(node, code));
         return false;
@@ -345,6 +364,11 @@ pub(crate) fn visit_halstead_token<'a>(
         count(true, key);
     }
     false
+}
+
+// C typedefs expose one type field per word. A directive breaks the run of siblings.
+fn is_builtin_type(node: Node<'_>) -> bool {
+    matches!(node.kind_name(), "sized_type_specifier" | "primitive_type")
 }
 
 #[inline(never)]

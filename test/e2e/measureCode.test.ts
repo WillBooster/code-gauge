@@ -1078,6 +1078,17 @@ return 0;
     );
   });
 
+  it('counts each multiword C typedef type as one Halstead operand', () => {
+    const source = readFixture('oss/curl-openssl.c');
+    const singleWord = replacing(
+      ['typedef unsigned long sslerr_t;', 'typedef long sslerr_t;'],
+      ['typedef unsigned long ctx_option_t;', 'typedef long ctx_option_t;']
+    )(source);
+    expect(measureCode(source, { language: 'c' }).halstead.totalOperands).toBe(
+      measureCode(singleWord, { language: 'c' }).halstead.totalOperands
+    );
+  }, 60_000);
+
   it('reads Kotlin shorthand interpolations and C# implicit accessor bindings as variables', () => {
     // `$x` is a read of the parameter, like `${x}`, also when the name is a soft keyword.
     expect(measureCode('fun f(x: String) = "$x"\n', { language: 'kotlin' }).functions[0]?.depDegree).toBe(1);
