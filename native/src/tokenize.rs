@@ -785,7 +785,7 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
         None => make_text_token(
             node_text(node, code),
             None,
-            node.is_named(),
+            node.is_named() && node.kind_name() != "sized_type_specifier",
             start_row,
             end_row,
         ),

@@ -1097,6 +1097,20 @@ return 0;
     );
   });
 
+  it('counts the signedness and width of a C23 typedef as one type operand', () => {
+    const source = readFixture('oss/freebsd-nvmecontrol.h');
+    const singleWord = replacing(['unsigned _BitInt(128)', '__uint128_t'])(source);
+    expect(measureCode(source, { language: 'c' }).halstead.totalOperands).toBe(
+      measureCode(singleWord, { language: 'c' }).halstead.totalOperands
+    );
+  });
+
+  it('keeps C size and sign keywords out of the name tokens used for clone matching', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/curl-openssl.c'), { language: 'c' });
+    const keywords = tokens.filter((token) => token.text === 'unsigned' || token.text === 'long');
+    expect(new Set(keywords.map((token) => token.isName))).toEqual(new Set([undefined]));
+  });
+
   it('reads Kotlin shorthand interpolations and C# implicit accessor bindings as variables', () => {
     // `$x` is a read of the parameter, like `${x}`, also when the name is a soft keyword.
     expect(measureCode('fun f(x: String) = "$x"\n', { language: 'kotlin' }).functions[0]?.depDegree).toBe(1);

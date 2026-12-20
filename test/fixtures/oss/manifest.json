@@ -250,5 +250,11 @@
     "repository": "https://github.com/yoya/x.org",
     "commit": "f6cf4b0467b06f2c8c8aa62e27e3272f826e6bcf",
     "path": "X11R2/X.V11R2/server/ddx/ibm/ega/ega_video.h"
+  },
+  {
+    "file": "freebsd-nvmecontrol.h",
+    "repository": "https://github.com/freebsd/freebsd-src",
+    "commit": "bdb74a7ae0d5a0204505dbd6e4053e22894179f7",
+    "path": "sbin/nvmecontrol/nvmecontrol.h"
   }
 ]

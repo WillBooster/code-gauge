@@ -316,10 +316,16 @@ pub(crate) fn visit_halstead_token<'a>(
     }
 
     if is_builtin_type(node) && in_c_typedef(node) {
-        if let Some(text) = typedef_operand(node, code) {
-            count(false, text);
+        let Some(last) = typedef_operand_end(node) else {
+            return false;
+        };
+        if last != node {
+            count(
+                false,
+                crate::util::source_text(node.start_byte(), last.end_byte(), code),
+            );
+            return false;
         }
-        return false;
     }
     if is_atomic_operand(node) {
         count(false, node_text(node, code));
@@ -355,7 +361,10 @@ pub(crate) fn visit_halstead_token<'a>(
 }
 
 fn is_builtin_type(node: Node<'_>) -> bool {
-    matches!(node.kind_name(), "sized_type_specifier" | "primitive_type")
+    matches!(
+        node.kind_name(),
+        "sized_type_specifier" | "primitive_type" | "bit_int_specifier"
+    )
 }
 
 fn in_c_typedef(node: Node<'_>) -> bool {
@@ -366,7 +375,7 @@ fn in_c_typedef(node: Node<'_>) -> bool {
 }
 
 // C typedefs expose one type field per word. Group siblings within an arm, never across directives.
-fn typedef_operand<'a>(node: Node<'_>, code: &'a Source<'_>) -> Option<&'a str> {
+fn typedef_operand_end(node: Node<'_>) -> Option<Node<'_>> {
     if std::iter::successors(node.prev_sibling(), Node::prev_sibling)
         .find(|n| !is_type_separator(*n))
         .is_some_and(is_builtin_type)
@@ -378,7 +387,7 @@ fn typedef_operand<'a>(node: Node<'_>, code: &'a Source<'_>) -> Option<&'a str> 
         .filter(|&n| is_builtin_type(n))
         .last()
         .unwrap_or(node);
-    Some(crate::util::source_text(node.start_byte(), last.end_byte(), code))
+    Some(last)
 }
 
 fn is_type_separator(node: Node<'_>) -> bool {
