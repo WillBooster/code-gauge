@@ -315,22 +315,9 @@ pub(crate) fn visit_halstead_token<'a>(
         return false;
     }
 
-    if is_builtin_type(node)
-        && crate::tree_index::language_name() == "c"
-        && node
-            .parent_node()
-            .is_some_and(|p| p.kind_name() == "type_definition")
-    {
-        if !node.prev_sibling().is_some_and(is_builtin_type) {
-            let last = std::iter::successors(Some(node), |n| {
-                n.next_sibling().filter(|&s| is_builtin_type(s))
-            })
-            .last()
-            .unwrap_or(node);
-            count(
-                false,
-                crate::util::source_text(node.start_byte(), last.end_byte(), code),
-            );
+    if is_builtin_type(node) && in_c_typedef(node) {
+        if let Some(text) = typedef_operand(node, code) {
+            count(false, text);
         }
         return false;
     }
@@ -367,9 +354,35 @@ pub(crate) fn visit_halstead_token<'a>(
     false
 }
 
-// C typedefs expose one type field per word. A directive breaks the run of siblings.
 fn is_builtin_type(node: Node<'_>) -> bool {
     matches!(node.kind_name(), "sized_type_specifier" | "primitive_type")
+}
+
+fn in_c_typedef(node: Node<'_>) -> bool {
+    crate::tree_index::language_name() == "c"
+        && std::iter::successors(node.parent_node(), |n| n.parent_node())
+            .find(|n| !n.kind_name().starts_with("preproc_"))
+            .is_some_and(|n| n.kind_name() == "type_definition")
+}
+
+// C typedefs expose one type field per word. Group siblings within an arm, never across directives.
+fn typedef_operand<'a>(node: Node<'_>, code: &'a Source<'_>) -> Option<&'a str> {
+    if std::iter::successors(node.prev_sibling(), Node::prev_sibling)
+        .find(|n| !is_type_separator(*n))
+        .is_some_and(is_builtin_type)
+    {
+        return None;
+    }
+    let last = std::iter::successors(node.next_sibling(), Node::next_sibling)
+        .take_while(|&n| is_builtin_type(n) || is_type_separator(n))
+        .filter(|&n| is_builtin_type(n))
+        .last()
+        .unwrap_or(node);
+    Some(crate::util::source_text(node.start_byte(), last.end_byte(), code))
+}
+
+fn is_type_separator(node: Node<'_>) -> bool {
+    matches!(node.kind_name(), "comment" | "type_qualifier")
 }
 
 #[inline(never)]

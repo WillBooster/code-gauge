@@ -1089,6 +1089,14 @@ return 0;
     );
   }, 60_000);
 
+  it('counts the same operands when a qualifier moves within a C typedef', () => {
+    const source = readFixture('oss/x11-ega_video.h');
+    const reordered = replacing(['unsigned volatile char', 'volatile unsigned char'])(source);
+    expect(measureCode(source, { language: 'c' }).halstead.totalOperands).toBe(
+      measureCode(reordered, { language: 'c' }).halstead.totalOperands
+    );
+  });
+
   it('reads Kotlin shorthand interpolations and C# implicit accessor bindings as variables', () => {
     // `$x` is a read of the parameter, like `${x}`, also when the name is a soft keyword.
     expect(measureCode('fun f(x: String) = "$x"\n', { language: 'kotlin' }).functions[0]?.depDegree).toBe(1);

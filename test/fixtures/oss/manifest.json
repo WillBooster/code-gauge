@@ -244,5 +244,11 @@
     "repository": "https://github.com/sqlite/sqlite",
     "commit": "ddce6cc07a7ef0e507f6832c4b9611af4f8ff224",
     "path": "src/sqliteInt.h"
+  },
+  {
+    "file": "x11-ega_video.h",
+    "repository": "https://github.com/yoya/x.org",
+    "commit": "f6cf4b0467b06f2c8c8aa62e27e3272f826e6bcf",
+    "path": "X11R2/X.V11R2/server/ddx/ibm/ega/ega_video.h"
   }
 ]
