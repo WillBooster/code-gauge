@@ -16,18 +16,18 @@ regex = "1"
 rustc-hash = "2"
 
 # Pin grammars exactly because parse-table changes can alter metrics even on malformed input.
-tree-sitter = { package = "willbooster-tree-sitter", version = "=33.3.1" }
-tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=61.0.1" }
-tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=39.0.1" }
-tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=52.0.0" }
-tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=19.0.2" }
-tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=38.1.1" }
-tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=32.1.1" }
-tree-sitter-kotlin = { package = "willbooster-tree-sitter-kotlin", version = "=26.1.1" }
-tree-sitter-python = { package = "willbooster-tree-sitter-python", version = "=28.0.2" }
-tree-sitter-ruby = { package = "willbooster-tree-sitter-ruby", version = "=27.1.2" }
-tree-sitter-rust = { package = "willbooster-tree-sitter-rust", version = "=28.1.1" }
-tree-sitter-typescript = { package = "willbooster-tree-sitter-typescript", version = "=45.2.1" }
+tree-sitter = { package = "willbooster-tree-sitter", version = "=38.0.0" }
+tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=73.0.0" }
+tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=44.0.0" }
+tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=63.0.0" }
+tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=20.0.2" }
+tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=39.2.0" }
+tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=33.2.0" }
+tree-sitter-kotlin = { package = "willbooster-tree-sitter-kotlin", version = "=28.2.0" }
+tree-sitter-python = { package = "willbooster-tree-sitter-python", version = "=29.0.2" }
+tree-sitter-ruby = { package = "willbooster-tree-sitter-ruby", version = "=33.0.0" }
+tree-sitter-rust = { package = "willbooster-tree-sitter-rust", version = "=29.0.3" }
+tree-sitter-typescript = { package = "willbooster-tree-sitter-typescript", version = "=47.2.0" }
 smtlite = "0.2.0"
 unicode_names2 = "4"
 
