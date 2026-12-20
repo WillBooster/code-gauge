@@ -762,6 +762,7 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
     }
     if node.is_named()
         && ANONYMIZED_IDENTIFIER_TYPES.contains(&node.kind_name())
+        && !is_aliased_undefined(node)
         && !is_semantic_name_leaf(node, code)
     {
         tokens.push(make_id_token(node_text(node, code), start_row, end_row));
@@ -790,6 +791,10 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
             end_row,
         ),
     });
+}
+
+pub(crate) fn is_aliased_undefined(node: Node<'_>) -> bool {
+    node.kind_name() == "identifier" && node.grammar_name() == "undefined"
 }
 
 fn literal_kind_by_type() -> &'static FxHashMap<&'static str, &'static str> {
@@ -898,9 +903,7 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
         return true;
     }
     if node.kind_name() == "identifier"
-        && (node.grammar_name() == "undefined"
-            || is_csharp_semantic_name(node, parent)
-            || is_kotlin_semantic_name(node, parent))
+        && (is_csharp_semantic_name(node, parent) || is_kotlin_semantic_name(node, parent))
     {
         return true;
     }

@@ -561,7 +561,9 @@ fn collect_token_symbols(
         }
         return;
     }
-    if crate::util::is_kotlin_keyword_literal(node, code) {
+    if crate::tokenize::is_aliased_undefined(node)
+        || crate::util::is_kotlin_keyword_literal(node, code)
+    {
         symbols.push(hash_text(node_text(node, code)));
         return;
     }

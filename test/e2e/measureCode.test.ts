@@ -4,7 +4,12 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { collectCrossFileDuplicationFileData, measureCode, supportedLanguages } from '../../src/index.js';
+import {
+  collectCrossFileDuplicationFileData,
+  collectFunctionTokenSequences,
+  measureCode,
+  supportedLanguages,
+} from '../../src/index.js';
 
 // Cognitive complexity follows the SonarSource specification (cross-validated against PMD's Java
 // rules during authoring); Halstead metrics are checked for internal consistency because every
@@ -1162,12 +1167,19 @@ return 0;
   });
 
   it.each([
-    ['typescript', 'vscode-1.85.0-uri.ts'],
-    ['tsx', 'nextjs-14.0.4-image-component.tsx'],
-  ] as const)('keeps undefined verbatim in %s duplication tokens', (language, file) => {
-    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language });
+    ['typescript', 'vscode-1.85.0-uri.ts', 'with'],
+    ['tsx', 'nextjs-14.0.4-image-component.tsx', 'ImagePreload'],
+  ] as const)('keeps undefined verbatim in %s duplication tokens', (language, file, name) => {
+    const source = readFixture(`oss/${file}`);
+    const { tokens } = collectCrossFileDuplicationFileData(source, { language });
     const kinds = tokens.filter((token) => token.text === 'undefined').map((token) => token.kind);
     expect(new Set(kinds)).toEqual(new Set(['text']));
+
+    const index = measureCode(source, { language }).functions.findIndex((fn) => fn.name === name);
+    const renamed = source.replaceAll('undefined', 'otherValue');
+    expect(collectFunctionTokenSequences(source, { language })[index]).not.toEqual(
+      collectFunctionTokenSequences(renamed, { language })[index]
+    );
   });
 
   it('keeps the keyword and variable distinct in C conditionals sharing a body', () => {
