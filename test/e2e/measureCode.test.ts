@@ -1155,6 +1155,17 @@ return 0;
     expect(tokens.filter((token) => token.text === 'extrawait').map((token) => token.kind)).toEqual(['id', 'id', 'id']);
   });
 
+  it('counts and anonymizes a C++ directive name inside a template argument', () => {
+    const code = readFixture('oss/fmt-base.h');
+    const options = { language: 'cpp' } as const;
+    const { tokens } = collectCrossFileDuplicationFileData(code, options);
+    expect(tokens.find((token) => token.text === '__cpp_char8_t')?.kind).toBe('id');
+    const renamed = replacing(['#ifdef __cpp_char8_t', '#ifdef other'])(code);
+    expect(measureCode(code, options).halstead.totalOperands).toBe(
+      measureCode(renamed, options).halstead.totalOperands
+    );
+  });
+
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
     const code = '[assembly: Alpha("v")]\n[Beta]\nclass A { [Gamma] void F() { var delta = 1; } }\n';
     const { tokens } = collectCrossFileDuplicationFileData(code, { language: 'csharp' });

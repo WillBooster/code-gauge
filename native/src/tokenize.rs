@@ -116,8 +116,10 @@ const CSHARP_DECLARATION_LIST_PARENT_TYPES: &[&str] = &[
 ];
 
 /// Identifier leaves anonymized by occurrence order so consistently renamed copies still match.
-const ANONYMIZED_IDENTIFIER_TYPES: &[&str] = &[
+pub(crate) const ANONYMIZED_IDENTIFIER_TYPES: &[&str] = &[
     "identifier",
+    // C++ recovery can emit a bare macro name without an identifier child.
+    "macro_specifier",
     "implicit_parameter",
     "constant",
     "instance_variable",

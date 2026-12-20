@@ -122,6 +122,7 @@ const OPERATOR_TEXTS: &[&str] = &[
 
 pub(crate) static OPERAND_KINDS: KindSet = KindSet::new(&[
     "identifier",
+    "macro_specifier",
     "implicit_parameter",
     "property_identifier",
     "field_identifier",
