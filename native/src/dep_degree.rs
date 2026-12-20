@@ -483,11 +483,9 @@ fn is_definition_field(holder: Node<'_>, field_name: Option<&str>) -> bool {
         })
 }
 
-/// Climbs from the identifier through the C/C++ declarator wrappers it is the declared name of
-/// (`reference_declarator` and `parenthesized_declarator` expose no field, so their name is the
-/// fieldless child; a member pointer's `pointer_declarator` is the `name` of a
-/// `qualified_identifier`; an `array_declarator` size or a nested parameter has another field and
-/// stops the climb) to the outermost wrapper and its field in the declaration.
+/// C++ reference declarators can wrap the declared name with or without a `declarator`
+/// field. Parenthesized declarators also have fieldless children. A member pointer uses
+/// the `name` field of a `qualified_identifier`, while an array size never declares a name.
 fn unwrap_declarator_wrappers<'t>(leaf: &DepDegreeLeaf<'t>) -> (Node<'t>, Option<&'t str>) {
     let mut current = leaf.node;
     let mut field_name = leaf.field_name;
