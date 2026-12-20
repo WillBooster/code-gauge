@@ -122,6 +122,7 @@ const OPERATOR_TEXTS: &[&str] = &[
 
 pub(crate) static OPERAND_KINDS: KindSet = KindSet::new(&[
     "identifier",
+    "macro_specifier",
     "implicit_parameter",
     "property_identifier",
     "field_identifier",
@@ -180,7 +181,7 @@ pub(crate) static OPERAND_KINDS: KindSet = KindSet::new(&[
     "none",
 ]);
 
-/// Non-leaf literals counted as one Halstead operand without descending.
+/// Nodes counted as one Halstead operand without descending.
 /// `character_literal` is a leaf in Java but wraps its content in C# and Kotlin.
 static ATOMIC_OPERAND_KINDS: KindSet = KindSet::new(&[
     "interpreted_string_literal",
@@ -314,6 +315,18 @@ pub(crate) fn visit_halstead_token<'a>(
         return false;
     }
 
+    if is_builtin_type(node) && in_c_typedef(node) {
+        let Some(last) = typedef_operand_end(node) else {
+            return false;
+        };
+        if last != node {
+            count(
+                false,
+                crate::util::source_text(node.start_byte(), last.end_byte(), code),
+            );
+            return false;
+        }
+    }
     if is_atomic_operand(node) {
         count(false, node_text(node, code));
         return false;
@@ -345,6 +358,40 @@ pub(crate) fn visit_halstead_token<'a>(
         count(true, key);
     }
     false
+}
+
+fn is_builtin_type(node: Node<'_>) -> bool {
+    matches!(
+        node.kind_name(),
+        "sized_type_specifier" | "primitive_type" | "bit_int_specifier"
+    )
+}
+
+fn in_c_typedef(node: Node<'_>) -> bool {
+    crate::tree_index::language_name() == "c"
+        && std::iter::successors(node.parent_node(), |n| n.parent_node())
+            .find(|n| !n.kind_name().starts_with("preproc_"))
+            .is_some_and(|n| n.kind_name() == "type_definition")
+}
+
+// C typedefs expose one type field per word. Group siblings within an arm, never across directives.
+fn typedef_operand_end(node: Node<'_>) -> Option<Node<'_>> {
+    if std::iter::successors(node.prev_sibling(), Node::prev_sibling)
+        .find(|n| !is_type_separator(*n))
+        .is_some_and(is_builtin_type)
+    {
+        return None;
+    }
+    let last = std::iter::successors(node.next_sibling(), Node::next_sibling)
+        .take_while(|&n| is_builtin_type(n) || is_type_separator(n))
+        .filter(|&n| is_builtin_type(n))
+        .last()
+        .unwrap_or(node);
+    Some(last)
+}
+
+fn is_type_separator(node: Node<'_>) -> bool {
+    matches!(node.kind_name(), "comment" | "type_qualifier")
 }
 
 #[inline(never)]

@@ -1,3 +1,4 @@
+// code-gauge-allow-file fileNcss -- Statement window matching, gap merging and coverage share the same token ranges.
 import { clamp } from '@willbooster/shared-lib';
 
 import type { DuplicationOptions } from './types.js';
@@ -70,7 +71,7 @@ export interface Token {
   /**
    * True for verbatim-kept NAMES (member/callee/type names, named grammar leaves): together with
    * value-carrying literals these are the content-bearing tokens the near-miss content gate
-   * counts. Keywords, operators, and punctuation come from unnamed nodes and stay false.
+   * counts. C size and sign keywords stay false even when a typedef gives them named leaves.
    */
   isName?: boolean;
   /** 0-based source rows the token occupies, so line coverage counts only matched-token lines. */

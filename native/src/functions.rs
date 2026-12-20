@@ -1345,8 +1345,8 @@ pub(crate) fn declarator_name_node(declarator: Option<Node<'_>>) -> Option<Node<
     None
 }
 
-/// Steps into the inner declarator; `reference_declarator` and `parenthesized_declarator` do not
-/// expose a `declarator` field in tree-sitter-cpp, so their sole named child is the inner node.
+/// C++ reference declarators can omit `declarator`. Parenthesized declarators in C and
+/// C++ require it and can have a calling convention before the inner declarator.
 pub(crate) fn next_declarator(node: Node<'_>) -> Option<Node<'_>> {
     if let Some(direct) = node.child_by_field_name("declarator") {
         return Some(direct);

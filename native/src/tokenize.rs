@@ -116,8 +116,10 @@ const CSHARP_DECLARATION_LIST_PARENT_TYPES: &[&str] = &[
 ];
 
 /// Identifier leaves anonymized by occurrence order so consistently renamed copies still match.
-const ANONYMIZED_IDENTIFIER_TYPES: &[&str] = &[
+pub(crate) const ANONYMIZED_IDENTIFIER_TYPES: &[&str] = &[
     "identifier",
+    // C++ recovery can emit a bare macro name without an identifier child.
+    "macro_specifier",
     "implicit_parameter",
     "constant",
     "instance_variable",
@@ -760,6 +762,7 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
     }
     if node.is_named()
         && ANONYMIZED_IDENTIFIER_TYPES.contains(&node.kind_name())
+        && !is_aliased_undefined(node)
         && !is_semantic_name_leaf(node, code)
     {
         tokens.push(make_id_token(node_text(node, code), start_row, end_row));
@@ -783,11 +786,15 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
         None => make_text_token(
             node_text(node, code),
             None,
-            node.is_named(),
+            node.is_named() && node.kind_name() != "sized_type_specifier",
             start_row,
             end_row,
         ),
     });
+}
+
+pub(crate) fn is_aliased_undefined(node: Node<'_>) -> bool {
+    node.kind_name() == "identifier" && node.grammar_name() == "undefined"
 }
 
 fn literal_kind_by_type() -> &'static FxHashMap<&'static str, &'static str> {

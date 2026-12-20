@@ -4,7 +4,12 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { collectCrossFileDuplicationFileData, measureCode, supportedLanguages } from '../../src/index.js';
+import {
+  collectCrossFileDuplicationFileData,
+  collectFunctionTokenSequences,
+  measureCode,
+  supportedLanguages,
+} from '../../src/index.js';
 
 // Cognitive complexity follows the SonarSource specification (cross-validated against PMD's Java
 // rules during authoring); Halstead metrics are checked for internal consistency because every
@@ -1078,6 +1083,39 @@ return 0;
     );
   });
 
+  it('counts each multiword C typedef type as one Halstead operand', () => {
+    const source = readFixture('oss/curl-openssl.c');
+    const singleWord = replacing(
+      ['typedef unsigned long sslerr_t;', 'typedef long sslerr_t;'],
+      ['typedef unsigned long ctx_option_t;', 'typedef long ctx_option_t;']
+    )(source);
+    expect(measureCode(source, { language: 'c' }).halstead.totalOperands).toBe(
+      measureCode(singleWord, { language: 'c' }).halstead.totalOperands
+    );
+  }, 60_000);
+
+  it('counts the same operands when a qualifier moves within a C typedef', () => {
+    const source = readFixture('oss/x11-ega_video.h');
+    const reordered = replacing(['unsigned volatile char', 'volatile unsigned char'])(source);
+    expect(measureCode(source, { language: 'c' }).halstead.totalOperands).toBe(
+      measureCode(reordered, { language: 'c' }).halstead.totalOperands
+    );
+  });
+
+  it('counts the signedness and width of a C23 typedef as one type operand', () => {
+    const source = readFixture('oss/freebsd-nvmecontrol.h');
+    const singleWord = replacing(['unsigned _BitInt(128)', '__uint128_t'])(source);
+    expect(measureCode(source, { language: 'c' }).halstead.totalOperands).toBe(
+      measureCode(singleWord, { language: 'c' }).halstead.totalOperands
+    );
+  });
+
+  it('keeps C size and sign keywords out of the name tokens used for clone matching', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/curl-openssl.c'), { language: 'c' });
+    const keywords = tokens.filter((token) => token.text === 'unsigned' || token.text === 'long');
+    expect(new Set(keywords.map((token) => token.isName))).toEqual(new Set([undefined]));
+  });
+
   it('reads Kotlin shorthand interpolations and C# implicit accessor bindings as variables', () => {
     // `$x` is a read of the parameter, like `${x}`, also when the name is a soft keyword.
     expect(measureCode('fun f(x: String) = "$x"\n', { language: 'kotlin' }).functions[0]?.depDegree).toBe(1);
@@ -1126,6 +1164,40 @@ return 0;
     const pair = rustVariantClone('Alpha') + rustVariantClone('Beta');
     const exact = { minSimilarityPercent: 100, maxGapTokens: 0 };
     expect(measureCode(pair, { language: 'rust', duplication: exact }).duplication.duplicateBlockGroupCount).toBe(1);
+  });
+
+  it.each([
+    ['typescript', 'vscode-1.85.0-uri.ts', 'with'],
+    ['tsx', 'nextjs-14.0.4-image-component.tsx', 'ImagePreload'],
+  ] as const)('keeps undefined verbatim in %s duplication tokens', (language, file, name) => {
+    const source = readFixture(`oss/${file}`);
+    const { tokens } = collectCrossFileDuplicationFileData(source, { language });
+    const kinds = tokens.filter((token) => token.text === 'undefined').map((token) => token.kind);
+    expect(new Set(kinds)).toEqual(new Set(['text']));
+
+    const index = measureCode(source, { language }).functions.findIndex((fn) => fn.name === name);
+    const renamed = source.replaceAll('undefined', 'otherValue');
+    expect(collectFunctionTokenSequences(source, { language })[index]).not.toEqual(
+      collectFunctionTokenSequences(renamed, { language })[index]
+    );
+  });
+
+  it('keeps the keyword and variable distinct in C conditionals sharing a body', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/curl-multi.c'), { language: 'c' });
+    const keywords = tokens.filter((token) => token.text === 'if');
+    expect(new Set(keywords.map((token) => token.kind))).toEqual(new Set(['text']));
+    expect(tokens.filter((token) => token.text === 'extrawait').map((token) => token.kind)).toEqual(['id', 'id', 'id']);
+  });
+
+  it('counts and anonymizes a C++ directive name inside a template argument', () => {
+    const code = readFixture('oss/fmt-base.h');
+    const options = { language: 'cpp' } as const;
+    const { tokens } = collectCrossFileDuplicationFileData(code, options);
+    expect(tokens.find((token) => token.text === '__cpp_char8_t')?.kind).toBe('id');
+    const renamed = replacing(['#ifdef __cpp_char8_t', '#ifdef other'])(code);
+    expect(measureCode(code, options).halstead.totalOperands).toBe(
+      measureCode(renamed, options).halstead.totalOperands
+    );
   });
 
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
@@ -1359,6 +1431,13 @@ describe('measureCode: conditional directives as written', () => {
         )
       )
     ).toEqual([cyclomatic - 1, cognitive - 2]);
+  });
+
+  it.each([
+    ['z_deflateInit_', 263, 287],
+    ['z_inflateInit2_', 626, 642],
+  ] as const)('measures the complete C function %s with macro-wrapped parameters', (name, startLine, endLine) => {
+    expect(ossFunction('zstd-zstd_zlibwrapper.c', 'c', name)).toMatchObject({ startLine, endLine, parameterCount: 4 });
   });
 
   it('nests code after #endif by the block it is in, not by the arm that opened the block', () => {

@@ -507,19 +507,6 @@ fn to_cross_file_data(
     }
 }
 
-/// Name-carrying leaf types anonymized by tokenize_function so consistent renames still match.
-const IDENTIFIER_LEAF_NODE_TYPES: &[&str] = &[
-    "identifier",
-    "implicit_parameter",
-    "property_identifier",
-    "field_identifier",
-    "type_identifier",
-    "constant",
-    "instance_variable",
-    "class_variable",
-    "global_variable",
-];
-
 /// Normalized token hash sequences of every function, index-parallel to the functions array of
 /// measure().
 pub fn collect_function_token_sequences(
@@ -574,11 +561,18 @@ fn collect_token_symbols(
         }
         return;
     }
-    if crate::util::is_kotlin_keyword_literal(node, code) {
+    if crate::tokenize::is_aliased_undefined(node)
+        || crate::util::is_kotlin_keyword_literal(node, code)
+    {
         symbols.push(hash_text(node_text(node, code)));
         return;
     }
-    if IDENTIFIER_LEAF_NODE_TYPES.contains(&node.kind_name()) {
+    if crate::tokenize::ANONYMIZED_IDENTIFIER_TYPES.contains(&node.kind_name())
+        || matches!(
+            node.kind_name(),
+            "property_identifier" | "field_identifier" | "type_identifier"
+        )
+    {
         let next_index = id_index_by_name.len();
         let index = *id_index_by_name
             .entry(node_text(node, code).to_string())
