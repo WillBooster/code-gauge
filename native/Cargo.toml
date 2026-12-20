@@ -17,7 +17,7 @@ rustc-hash = "2"
 
 # Pin grammars exactly because parse-table changes can alter metrics even on malformed input.
 tree-sitter = { package = "willbooster-tree-sitter", version = "=38.0.0" }
-tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=73.0.0" }
+tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=74.0.0" }
 tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=44.0.0" }
 tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=63.0.0" }
 tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=20.0.2" }

@@ -1137,6 +1137,13 @@ return 0;
     expect(new Set(kinds)).toEqual(new Set(['text']));
   });
 
+  it('keeps the keyword and variable distinct in C conditionals sharing a body', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/curl-multi.c'), { language: 'c' });
+    const keywords = tokens.filter((token) => token.text === 'if');
+    expect(new Set(keywords.map((token) => token.kind))).toEqual(new Set(['text']));
+    expect(tokens.filter((token) => token.text === 'extrawait').map((token) => token.kind)).toEqual(['id', 'id', 'id']);
+  });
+
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
     const code = '[assembly: Alpha("v")]\n[Beta]\nclass A { [Gamma] void F() { var delta = 1; } }\n';
     const { tokens } = collectCrossFileDuplicationFileData(code, { language: 'csharp' });
@@ -1368,6 +1375,13 @@ describe('measureCode: conditional directives as written', () => {
         )
       )
     ).toEqual([cyclomatic - 1, cognitive - 2]);
+  });
+
+  it.each([
+    ['z_deflateInit_', 263, 287],
+    ['z_inflateInit2_', 626, 642],
+  ] as const)('measures the complete C function %s with macro-wrapped parameters', (name, startLine, endLine) => {
+    expect(ossFunction('zstd-zstd_zlibwrapper.c', 'c', name)).toMatchObject({ startLine, endLine, parameterCount: 4 });
   });
 
   it('nests code after #endif by the block it is in, not by the arm that opened the block', () => {
