@@ -1200,6 +1200,22 @@ return 0;
     );
   });
 
+  it('keeps built-in Rust type names verbatim among macro tokens', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
+    const kinds = (text: string): Set<string> =>
+      new Set(tokens.filter((token) => token.text === text).map((token) => token.kind));
+    expect(kinds('u16')).toEqual(new Set(['text']));
+    expect(kinds('ReadU16')).toEqual(new Set(['id']));
+  });
+
+  it('does not count the sign that makes a mapped TypeScript type required as an operator', () => {
+    const code = readFixture('oss/type-fest-has-optional-keys.d.ts');
+    const options = { language: 'typescript' } as const;
+    expect(measureCode(code, options).halstead.totalOperators).toBe(
+      measureCode(replacing([']-?: ', ']: '])(code), options).halstead.totalOperators
+    );
+  });
+
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
     const code = '[assembly: Alpha("v")]\n[Beta]\nclass A { [Gamma] void F() { var delta = 1; } }\n';
     const { tokens } = collectCrossFileDuplicationFileData(code, { language: 'csharp' });
@@ -1526,6 +1542,17 @@ describe('measureCode: conditional directives as written', () => {
     // The #ifdef adds one point, and each of the four constructs in its arm one level of nesting.
     expect(ossFunction('vim-edit.c', 'c', 'cursor_up_inner').cognitiveComplexity).toBe(control.cognitiveComplexity + 5);
   }, 60_000);
+
+  it('counts the statements of an else-if link that starts and ends in an #if arm as without the directives', () => {
+    const file = 'nginx-ngx_stream_access_module.c';
+    const plain = replacing(
+      ['#if (NGX_HAVE_UNIX_DOMAIN)\n    } else if (value[1].len == 5', '    } else if (value[1].len == 5'],
+      ['        cidr.family = AF_UNIX;\n#endif\n', '        cidr.family = AF_UNIX;\n']
+    );
+    expect(ossFunction(file, 'c', 'ngx_stream_access_rule').ncss).toBe(
+      ossFunction(file, 'c', 'ngx_stream_access_rule', plain).ncss
+    );
+  });
 
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.

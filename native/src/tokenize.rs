@@ -80,6 +80,7 @@ const STATEMENT_CONTAINER_TYPES: &[&str] = &[
     "statement_block",
     "block",
     "compound_statement",
+    "guarded_block",
     "body_statement",
     "constructor_body",
     "class_body",
@@ -216,6 +217,11 @@ const STRING_FRAGMENT_TYPES: &[&str] = &[
     "string_literal_encoding",
     "interpolation_start",
     "interpolation_quote",
+];
+
+const RUST_PRIMITIVE_TYPES: &[&str] = &[
+    "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "usize", "isize", "f16",
+    "f32", "f64", "f128", "bool", "char", "str",
 ];
 
 /// Grammar fields whose plain-`identifier` leaves are semantic API names, kept verbatim.
@@ -559,7 +565,17 @@ fn is_statement_container(node: Node<'_>) -> bool {
 }
 
 fn is_run_statement(child: Node<'_>, code: &Source<'_>) -> bool {
-    child.is_named() && !is_tokenless(child, code) && child.kind_name() != "lambda_parameters"
+    child.is_named()
+        && !is_tokenless(child, code)
+        && child.kind_name() != "lambda_parameters"
+        && !is_guarded_block_condition(child)
+}
+
+fn is_guarded_block_condition(node: Node<'_>) -> bool {
+    node.kind_name() == "parenthesized_expression"
+        && node
+            .parent_node()
+            .is_some_and(|parent| parent.kind_name() == "guarded_block")
 }
 
 fn record_statement_run(
@@ -903,7 +919,9 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
         return true;
     }
     if node.kind_name() == "identifier"
-        && (is_csharp_semantic_name(node, parent) || is_kotlin_semantic_name(node, parent))
+        && (is_csharp_semantic_name(node, parent)
+            || is_kotlin_semantic_name(node, parent)
+            || is_rust_primitive_type_name(node, parent, code))
     {
         return true;
     }
@@ -1000,6 +1018,19 @@ fn is_kotlin_semantic_name(node: Node<'_>, parent: Node<'_>) -> bool {
         && node
             .next_sibling()
             .is_some_and(|next| !next.is_named() && next.kind_name() == "=")
+}
+
+/// The Rust grammar spells built-in types as plain identifiers in macro tokens and paths
+/// (`reader!(ReadU16, u16)`, `u32::MAX`), where they name types like a `type_identifier`.
+fn is_rust_primitive_type_name(node: Node<'_>, parent: Node<'_>, code: &Source<'_>) -> bool {
+    crate::tree_index::language_name() == "rust"
+        && (matches!(
+            parent.kind_name(),
+            "token_tree" | "token_repetition" | "token_tree_pattern" | "token_repetition_pattern"
+        ) || parent
+            .child_by_field_name("path")
+            .is_some_and(|path| path.id() == node.id()))
+        && RUST_PRIMITIVE_TYPES.contains(&node_text(node, code))
 }
 
 /// Java/C# static receivers (`Alpha.run(...)`, `Console.WriteLine(...)`) name the invoked type;

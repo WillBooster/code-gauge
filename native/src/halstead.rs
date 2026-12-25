@@ -446,6 +446,15 @@ fn is_countable_contextual_token(node: Node<'_>, text: &str) -> bool {
             .parent_node()
             .is_some_and(|parent| parent.kind_name() == "default_expression");
     }
+    if matches!(text, "-" | "+") {
+        // The sign of a TypeScript mapped type's `-?:`/`+?:` marks optionality.
+        return !node.parent_node().is_some_and(|parent| {
+            matches!(
+                parent.kind_name(),
+                "omitting_type_annotation" | "adding_type_annotation"
+            )
+        });
+    }
     if text != "?" {
         return true;
     }

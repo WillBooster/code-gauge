@@ -367,8 +367,6 @@ const PYTHON_NCSS_NODES: &[&str] = &[
     "import_statement",
     "import_from_statement",
     "future_import_statement",
-    "print_statement",
-    "exec_statement",
     "assert_statement",
     "expression_statement",
     "return_statement",

@@ -256,5 +256,23 @@
     "repository": "https://github.com/freebsd/freebsd-src",
     "commit": "bdb74a7ae0d5a0204505dbd6e4053e22894179f7",
     "path": "sbin/nvmecontrol/nvmecontrol.h"
+  },
+  {
+    "file": "nginx-ngx_stream_access_module.c",
+    "repository": "https://github.com/nginx/nginx",
+    "commit": "e76b6746c92d8b1167f361977032d123f8f92393",
+    "path": "src/stream/ngx_stream_access_module.c"
+  },
+  {
+    "file": "type-fest-has-optional-keys.d.ts",
+    "repository": "https://github.com/sindresorhus/type-fest",
+    "commit": "50dae0b4fd17fadf8ce5fbd5a2cea5d1f09deef6",
+    "path": "source/has-optional-keys.d.ts"
+  },
+  {
+    "file": "tokio-read_int.rs",
+    "repository": "https://github.com/tokio-rs/tokio",
+    "commit": "4d71b417f4ee3494bb60addd280dd9bc212ce47b",
+    "path": "tokio/src/io/util/read_int.rs"
   }
 ]
