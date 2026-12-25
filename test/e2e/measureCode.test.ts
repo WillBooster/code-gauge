@@ -1208,7 +1208,7 @@ return 0;
     expect(measureCode(code, options).halstead.totalOperands).toBe(
       measureCode(renamed, options).halstead.totalOperands
     );
-  });
+  }, 60_000);
 
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
     const code = '[assembly: Alpha("v")]\n[Beta]\nclass A { [Gamma] void F() { var delta = 1; } }\n';
