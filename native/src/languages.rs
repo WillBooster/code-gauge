@@ -366,7 +366,6 @@ const JS_NCSS_NODES: &[&str] = &[
 const PYTHON_NCSS_NODES: &[&str] = &[
     "import_statement",
     "import_from_statement",
-    "future_import_statement",
     "assert_statement",
     "expression_statement",
     "return_statement",

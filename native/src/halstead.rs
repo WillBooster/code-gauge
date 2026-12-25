@@ -311,7 +311,8 @@ pub(crate) fn visit_halstead_token<'a>(
     if matches!(
         node.kind_name(),
         "comment" | "line_comment" | "block_comment"
-    ) {
+    ) || is_python_future_module(node, code)
+    {
         return false;
     }
 
@@ -419,6 +420,20 @@ fn is_csharp_nameof_callee(node: Node<'_>, text: &str) -> bool {
                 && parent
                     .child_by_field_name("function")
                     .is_some_and(|callee| callee.id() == node.id())
+        })
+}
+
+/// `from __future__` spells a compiler directive, not a module the code uses.
+fn is_python_future_module(node: Node<'_>, code: &Source<'_>) -> bool {
+    node.kind_name() == "identifier"
+        && node_text(node, code) == "__future__"
+        && node.parent_node().is_some_and(|name| {
+            name.parent_node().is_some_and(|parent| {
+                parent.kind_name() == "import_from_statement"
+                    && parent
+                        .child_by_field_name("module_name")
+                        .is_some_and(|module| module.id() == name.id())
+            })
         })
 }
 

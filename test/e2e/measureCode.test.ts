@@ -1236,6 +1236,14 @@ return 0;
     );
   });
 
+  it('does not count the module name of a Python future import as an operand', () => {
+    const code = readFixture('oss/poetry-layout.py');
+    const plain = replacing(['from __future__ import annotations\n', 'import annotations\n'])(code);
+    expect(measureCode(code, { language: 'python' }).halstead.totalOperands).toBe(
+      measureCode(plain, { language: 'python' }).halstead.totalOperands
+    );
+  });
+
   it('counts no dependencies on the type names in the annotations of Python parameters', () => {
     const plain = replacing(
       ['project: str,', 'project,'],

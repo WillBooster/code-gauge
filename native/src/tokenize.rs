@@ -181,7 +181,6 @@ const COMMENT_TYPES: &[&str] = &["comment", "line_comment", "block_comment"];
 const DEPENDENCY_DECLARATION_TYPES: &[&str] = &[
     "import_statement",
     "import_from_statement",
-    "future_import_statement",
     "import_alias",
     "import_declaration",
     "package_clause",
