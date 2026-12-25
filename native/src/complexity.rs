@@ -334,12 +334,7 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
 
         let is_decision = self.is_decision(current);
         let is_case_clause = current.is_named() && CASE_CLAUSE_KINDS.contains(current);
-        // Ruby's `case ... else` arm is an `else` node; like every other language's default branch
-        // it nests its contents inside the switch (it cannot go in the Ruby nesting set because
-        // `if`/`begin` else branches would then double-nest under their already-nesting parent).
-        let is_nesting = current.is_named()
-            && (self.sets.nesting_nodes.contains(current)
-                || (current.kind_name() == "else" && is_case_else_parent(parent)));
+        let is_nesting = self.is_nesting(current, parent);
         // `elsif`/`elif`/`else if` continue a flat chain: they add a decision without a nesting
         // surcharge (Sonar cognitive-complexity semantics).
         let is_continuation = is_decision && is_flat_chain_continuation(current, parent);
@@ -543,6 +538,16 @@ impl<'t> FunctionBodyPass<'_, '_, '_, 't, '_> {
         node.is_named()
             && (self.sets.decision_nodes.contains(node) || crate::util::is_else_if_clause(node))
             && !is_pathless_switch_branch(node)
+    }
+
+    fn is_nesting(&self, node: Node<'_>, parent: Option<Node<'_>>) -> bool {
+        // Ruby's `case ... else` arm is an `else` node; like every other language's default branch
+        // it nests its contents inside the switch (it cannot go in the Ruby nesting set because
+        // `if`/`begin` else branches would then double-nest under their already-nesting parent).
+        node.is_named()
+            && (self.sets.nesting_nodes.contains(node)
+                || (node.kind_name() == "else" && is_case_else_parent(parent)))
+            && labelled_case(node).is_none()
     }
 
     fn top_frame(&mut self) -> &mut FunctionBodyFrame {
@@ -909,6 +914,9 @@ fn is_pathless_switch_branch(node: Node<'_>) -> bool {
         return true;
     }
     let mut stacked = vec![node];
+    stacked.extend(std::iter::successors(labelled_case(node), |label| {
+        labelled_case(*label)
+    }));
     let mut previous = node.prev_named_sibling();
     while let Some(sibling) = previous {
         if !crate::ncss::COMMENT_NODE_TYPES.contains(&sibling.kind_name()) {
@@ -945,6 +953,16 @@ fn else_keyword_start(holder: Node<'_>) -> usize {
     keyword.unwrap_or(holder).start_byte()
 }
 
+/// The case that directly labels `node`, itself a case: the stacked labels of a C/C++ `switch` body
+/// without braces (`switch (x) case 0: case 1: f();`) nest instead of being siblings.
+fn labelled_case(node: Node<'_>) -> Option<Node<'_>> {
+    if node.kind_name() != "case_statement" {
+        return None;
+    }
+    node.parent_node()
+        .filter(|parent| parent.kind_name() == "case_statement")
+}
+
 /// A C/C++/JS/Java/C# case whose labels share the next case's statements; every grammar parses each
 /// stacked label as its own case node.
 fn is_label_only_case(node: Node<'_>) -> bool {
@@ -953,7 +971,7 @@ fn is_label_only_case(node: Node<'_>) -> bool {
             let value = node.child_by_field_name("value").map(|value| value.id());
             non_comment_children(node)
                 .into_iter()
-                .all(|child| Some(child.id()) == value)
+                .all(|child| Some(child.id()) == value || child.kind_name() == "case_statement")
         }
         // A C# label is a pattern (`case 1:` parses as a constant pattern) plus an optional `when`
         // guard; anything else, a `#if` block included, is the section's body.
