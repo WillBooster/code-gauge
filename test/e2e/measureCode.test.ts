@@ -1216,6 +1216,23 @@ return 0;
     );
   });
 
+  it('counts no dependencies on the type names in the annotations of Python parameters', () => {
+    const plain = replacing(
+      ['project: str,', 'project,'],
+      ['version: str = "0.1.0"', 'version="0.1.0"'],
+      ['description: str = ""', 'description=""'],
+      ['readme_format: str = "md"', 'readme_format="md"'],
+      ['author: str | None = None', 'author=None'],
+      ['license: str | None = None', 'license=None'],
+      ['python: str | None = None', 'python=None'],
+      ['        dependencies: Mapping[str, str | Mapping[str, Any]] | None = None', '        dependencies=None'],
+      ['dev_dependencies: Mapping[str, str | Mapping[str, Any]] | None = None', 'dev_dependencies=None']
+    );
+    expect(ossFunction('poetry-layout.py', 'python', '__init__').depDegree).toBe(
+      ossFunction('poetry-layout.py', 'python', '__init__', plain).depDegree
+    );
+  });
+
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
     const code = '[assembly: Alpha("v")]\n[Beta]\nclass A { [Gamma] void F() { var delta = 1; } }\n';
     const { tokens } = collectCrossFileDuplicationFileData(code, { language: 'csharp' });

@@ -18,15 +18,15 @@ rustc-hash = "2"
 # Pin grammars exactly because parse-table changes can alter metrics even on malformed input.
 tree-sitter = { package = "willbooster-tree-sitter", version = "=52.0.2" }
 tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=81.0.0" }
-tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=51.0.0" }
+tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=52.0.0" }
 tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=68.0.0" }
 tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=22.0.0" }
 tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=45.0.0" }
-tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=37.0.0" }
+tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=38.0.0" }
 tree-sitter-kotlin = { package = "willbooster-tree-sitter-kotlin", version = "=28.4.1" }
-tree-sitter-python = { package = "willbooster-tree-sitter-python", version = "=32.0.0" }
-tree-sitter-ruby = { package = "willbooster-tree-sitter-ruby", version = "=39.0.0" }
-tree-sitter-rust = { package = "willbooster-tree-sitter-rust", version = "=31.0.1" }
+tree-sitter-python = { package = "willbooster-tree-sitter-python", version = "=34.0.0" }
+tree-sitter-ruby = { package = "willbooster-tree-sitter-ruby", version = "=40.0.0" }
+tree-sitter-rust = { package = "willbooster-tree-sitter-rust", version = "=33.0.0" }
 tree-sitter-typescript = { package = "willbooster-tree-sitter-typescript", version = "=54.0.1" }
 smtlite = "0.2.0"
 unicode_names2 = "4"

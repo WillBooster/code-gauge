@@ -274,5 +274,11 @@
     "repository": "https://github.com/tokio-rs/tokio",
     "commit": "4d71b417f4ee3494bb60addd280dd9bc212ce47b",
     "path": "tokio/src/io/util/read_int.rs"
+  },
+  {
+    "file": "poetry-layout.py",
+    "repository": "https://github.com/python-poetry/poetry",
+    "commit": "3cc663a738522c90dc2b50fcadc74e39ada4b73a",
+    "path": "src/poetry/layouts/layout.py"
   }
 ]

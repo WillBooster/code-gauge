@@ -347,7 +347,7 @@ fn variable_role(
         next_operator: next_text.and_then(|next| {
             if COMPOUND_ASSIGNMENT_OPERATORS.contains(&next) {
                 Some(AssignmentOperator::Compound)
-            } else if PURE_ASSIGNMENT_OPERATORS.contains(&next) {
+            } else if PURE_ASSIGNMENT_OPERATORS.contains(&next) && !ends_python_type(leaf.node) {
                 Some(AssignmentOperator::Pure)
             } else {
                 None
@@ -355,6 +355,23 @@ fn variable_role(
         }),
         is_binding: is_structural_definition(leaf) || is_parameter_definition(leaf),
     })
+}
+
+/// Whether the `=` after the identifier assigns to the annotated name, not to the identifier
+/// (`x: str = ""`).
+fn ends_python_type(node: Node<'_>) -> bool {
+    let end = node.end_byte();
+    let mut current = node;
+    while let Some(parent) = current
+        .parent_node()
+        .filter(|parent| parent.end_byte() == end)
+    {
+        if parent.kind_name() == "type" {
+            return true;
+        }
+        current = parent;
+    }
+    false
 }
 
 /// Kotlin spells type names as identifiers: in a `user_type`, or as a type parameter's fieldless
