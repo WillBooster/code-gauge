@@ -219,11 +219,6 @@ const STRING_FRAGMENT_TYPES: &[&str] = &[
     "interpolation_quote",
 ];
 
-const RUST_PRIMITIVE_TYPES: &[&str] = &[
-    "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "usize", "isize", "f16",
-    "f32", "f64", "f128", "bool", "char", "str",
-];
-
 /// Grammar fields whose plain-`identifier` leaves are semantic API names, kept verbatim.
 const SEMANTIC_NAME_FIELD_BY_PARENT_TYPE: &[(&str, &str)] = &[
     ("call_expression", "function"),
@@ -802,7 +797,11 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
         None => make_text_token(
             node_text(node, code),
             None,
-            node.is_named() && node.kind_name() != "sized_type_specifier",
+            node.is_named()
+                && !matches!(
+                    node.kind_name(),
+                    "sized_type_specifier" | "fragment_specifier"
+                ),
             start_row,
             end_row,
         ),
@@ -921,7 +920,7 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
     if node.kind_name() == "identifier"
         && (is_csharp_semantic_name(node, parent)
             || is_kotlin_semantic_name(node, parent)
-            || is_rust_primitive_type_name(node, parent, code))
+            || crate::util::is_rust_primitive_type_token(node, parent, code))
     {
         return true;
     }
@@ -1018,19 +1017,6 @@ fn is_kotlin_semantic_name(node: Node<'_>, parent: Node<'_>) -> bool {
         && node
             .next_sibling()
             .is_some_and(|next| !next.is_named() && next.kind_name() == "=")
-}
-
-/// The Rust grammar spells built-in types as plain identifiers in macro tokens and paths
-/// (`reader!(ReadU16, u16)`, `u32::MAX`), where they name types like a `type_identifier`.
-fn is_rust_primitive_type_name(node: Node<'_>, parent: Node<'_>, code: &Source<'_>) -> bool {
-    crate::tree_index::language_name() == "rust"
-        && (matches!(
-            parent.kind_name(),
-            "token_tree" | "token_repetition" | "token_tree_pattern" | "token_repetition_pattern"
-        ) || parent
-            .child_by_field_name("path")
-            .is_some_and(|path| path.id() == node.id()))
-        && RUST_PRIMITIVE_TYPES.contains(&node_text(node, code))
 }
 
 /// Java/C# static receivers (`Alpha.run(...)`, `Console.WriteLine(...)`) name the invoked type;

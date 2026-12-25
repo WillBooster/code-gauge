@@ -1208,6 +1208,26 @@ return 0;
     expect(kinds('ReadU16')).toEqual(new Set(['id']));
   });
 
+  it('reports copies of Rust code that differ only in the built-in type a path starts with', () => {
+    const { duplicateBlockGroups } = measureCode(readFixture('oss/serde_json-number.rs'), {
+      language: 'rust',
+    }).duplication;
+    // `is_i64` starts at line 81 and compares with `i64::MAX`.
+    expect(duplicateBlockGroups.flat().map((block) => block.startLine)).toContain(81);
+  });
+
+  it('takes the kinds of Rust macro fragments for keywords, not names', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
+    expect(tokens.filter((token) => token.text === 'ident' && token.isName)).toEqual([]);
+  });
+
+  it('counts no dependencies on the built-in types among Rust macro tokens', () => {
+    const file = 'zerovec-derive-varule.rs';
+    expect(ossFunction(file, 'rust', 'derive_impl').depDegree).toBe(
+      ossFunction(file, 'rust', 'derive_impl', (code) => code.replaceAll('usize', '_')).depDegree
+    );
+  });
+
   it('does not count the sign that makes a mapped TypeScript type required as an operator', () => {
     const code = readFixture('oss/type-fest-has-optional-keys.d.ts');
     const options = { language: 'typescript' } as const;

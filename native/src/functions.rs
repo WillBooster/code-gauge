@@ -1011,10 +1011,10 @@ pub fn is_value_group(node: Node<'_>) -> bool {
 fn is_target_group(node: Node<'_>) -> bool {
     matches!(
         node.kind_name(),
-        "pattern_list"
+        "expression_list"
             | "left_assignment_list"
-            | "tuple_pattern"
-            | "list_pattern"
+            | "tuple"
+            | "list"
             | "destructured_left_assignment"
     )
 }
@@ -1068,6 +1068,8 @@ pub fn find_parallel_assignment_target<'t>(value: Node<'t>) -> Option<(Node<'t>,
 /// nothing, so they are skipped. Values before every splat align from the left, and values after
 /// every splat align from the right against the targets that follow the starred one; a value with a
 /// splat on both sides, or one the star swallows, binds nothing knowable here.
+// code-gauge-allow functionCognitiveComplexity -- each arm is one alignment rule over the same counts and splat positions
+// code-gauge-allow functionNcss -- each arm is one alignment rule over the same counts and splat positions
 fn aligned_target<'t>(values: Node<'_>, value: Node<'_>, targets: Node<'t>) -> Option<Node<'t>> {
     let value_list = binding_children(values);
     let index = value_list
@@ -1078,7 +1080,7 @@ fn aligned_target<'t>(values: Node<'_>, value: Node<'_>, targets: Node<'t>) -> O
     let trailing = value_list.len() - 1 - index;
     let unpacks = matches!(
         targets.kind_name(),
-        "pattern_list" | "tuple_pattern" | "list_pattern"
+        "expression_list" | "tuple" | "list"
     );
     let targets = binding_children(targets);
     let splats: Vec<usize> = targets
@@ -1136,7 +1138,7 @@ fn aligned_target<'t>(values: Node<'_>, value: Node<'_>, targets: Node<'t>) -> O
 fn is_splat(node: &Node<'_>) -> bool {
     matches!(
         node.kind_name(),
-        "splat_argument" | "rest_assignment" | "list_splat" | "list_splat_pattern"
+        "splat_argument" | "rest_assignment" | "list_splat"
     )
 }
 

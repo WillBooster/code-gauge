@@ -280,5 +280,17 @@
     "repository": "https://github.com/python-poetry/poetry",
     "commit": "3cc663a738522c90dc2b50fcadc74e39ada4b73a",
     "path": "src/poetry/layouts/layout.py"
+  },
+  {
+    "file": "serde_json-number.rs",
+    "repository": "https://github.com/serde-rs/json",
+    "commit": "de8500740cdcabffb9734f503e4889def823cf10",
+    "path": "src/number.rs"
+  },
+  {
+    "file": "zerovec-derive-varule.rs",
+    "repository": "https://github.com/unicode-org/icu4x",
+    "commit": "898d79c69f37da7b45a15a5714663c9b59b3d928",
+    "path": "utils/zerovec/derive/src/varule.rs"
   }
 ]

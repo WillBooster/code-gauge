@@ -640,9 +640,9 @@ dependencies = [
 
 [[package]]
 name = "willbooster-tree-sitter-java"
-version = "45.0.0"
+version = "47.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d831bf0e7821be95f18460770ee83bf911c4fe509802a422e083746b9d211e4"
+checksum = "4c0e47c47bb2132bf831ec70dc81b6fc5990273ab88594d60a4b60890ede83a4"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -650,9 +650,9 @@ dependencies = [
 
 [[package]]
 name = "willbooster-tree-sitter-javascript"
-version = "38.0.0"
+version = "39.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39dabfe7748894df4c93a30ab80c4d4c89274e89fa5bbe0d8b649647d7570d12"
+checksum = "4b97b76f3823f64df2cf62751ea20b01ca8a624a9abc1082d4b948a188231f4c"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -670,9 +670,9 @@ dependencies = [
 
 [[package]]
 name = "willbooster-tree-sitter-python"
-version = "34.0.0"
+version = "36.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0cdd1a5c1fac8a2861c08c5aa9ae39d57bde6361a8067024919b0e13906dcda3"
+checksum = "6b4590220574643a3cbe683225f65b0636f7976959d267a51505b7e9a25b17e3"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -690,9 +690,9 @@ dependencies = [
 
 [[package]]
 name = "willbooster-tree-sitter-rust"
-version = "33.0.0"
+version = "35.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3f6e8e97eb2ddc321b4aeff5a8c263a3e476726b2fc83594b681f8621b43aa1"
+checksum = "f9f07e4bcc768355ddda5cb591a2de99c1ec606df9225bdb4bb70c5dc5f0803e"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -700,9 +700,9 @@ dependencies = [
 
 [[package]]
 name = "willbooster-tree-sitter-typescript"
-version = "54.0.1"
+version = "55.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "448b6aae6e38dea59e9a911d9312537e15a5ec6407b8c3b4331f93f7d11b9fae"
+checksum = "ed2626e449b6fbb013bd2cf7aafef114cde466a0a0d9cb2954bb6fff1627e2b9"
 dependencies = [
  "cc",
  "tree-sitter-language",
