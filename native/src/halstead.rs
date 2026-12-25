@@ -138,7 +138,7 @@ pub(crate) static OPERAND_KINDS: KindSet = KindSet::new(&[
     "super",
     "super_expression",
     "base",
-    // C/C++/Rust/C# built-in types are leaves of their own node type, unlike Go's `type_identifier`.
+    // C/C++/C# built-in types are leaves of their own node type, unlike the `type_identifier` of Go and Rust.
     "primitive_type",
     "predefined_type",
     "boolean_type",
