@@ -4,4 +4,16 @@
     "github>WillBooster/willbooster-configs:renovate.jsonc",
     "github>WillBooster/willbooster-configs:renovate-cargo-automerge.jsonc",
   ],
+  // GitHub's required checks do not include the native builds and packaged notices.
+  "cargo": { "platformAutomerge": false },
+  "packageRules": [
+    {
+      "description": "The notice generator requires a copyright review for each new napi version",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["napi", "napi-*"],
+      "groupName": "napi crates",
+      "groupSlug": "napi-crates",
+      "automerge": false,
+    },
+  ],
 }
