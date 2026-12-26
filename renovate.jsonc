@@ -5,7 +5,11 @@
     "github>WillBooster/willbooster-configs:renovate-cargo-automerge.jsonc",
   ],
   // GitHub's required checks do not include the native builds and packaged notices.
-  "cargo": { "platformAutomerge": false },
+  "cargo": {
+    "platformAutomerge": false,
+    // A blanket cargo update also refreshes napi crates without the version-specific notices.
+    "lockFileMaintenance": { "enabled": false },
+  },
   "packageRules": [
     {
       "description": "The notice generator requires a copyright review for each new napi version",
