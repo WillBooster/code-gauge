@@ -134,10 +134,16 @@ console.info(`Wrote .tmp/THIRD-PARTY-NOTICES.txt (${crates.length} crates and wa
 
 async function downloadLicense(url) {
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(url);
-    if (response.ok) return await response.text();
-    await response.body?.cancel();
-    if (response.status < 500 || attempt >= 3) throw new Error(`GET ${url} responded ${response.status}`);
+    let status;
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (response.ok) return await response.text();
+      status = response.status;
+      await response.body?.cancel();
+      throw new Error(`GET ${url} responded ${status}`);
+    } catch (error) {
+      if (attempt >= 3 || (status !== undefined && status < 500)) throw error;
+    }
     await delay(1000 * 2 ** attempt);
   }
 }
