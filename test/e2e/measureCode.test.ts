@@ -1210,6 +1210,67 @@ return 0;
     );
   }, 60_000);
 
+  it('keeps built-in Rust type names verbatim among macro tokens', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
+    const kinds = (text: string): Set<string> =>
+      new Set(tokens.filter((token) => token.text === text).map((token) => token.kind));
+    expect(kinds('u16')).toEqual(new Set(['text']));
+    expect(kinds('ReadU16')).toEqual(new Set(['id']));
+  });
+
+  it('reports copies of Rust code that differ only in the built-in type a path starts with', () => {
+    const { duplicateBlockGroups } = measureCode(readFixture('oss/serde_json-number.rs'), {
+      language: 'rust',
+    }).duplication;
+    // `is_i64` starts at line 81 and compares with `i64::MAX`.
+    expect(duplicateBlockGroups.flat().map((block) => block.startLine)).toContain(81);
+  });
+
+  it('takes the kinds of Rust macro fragments for keywords, not names', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
+    expect(tokens.filter((token) => token.text === 'ident' && token.isName)).toEqual([]);
+  });
+
+  it('counts no dependencies on the built-in types among Rust macro tokens', () => {
+    const file = 'zerovec-derive-varule.rs';
+    expect(ossFunction(file, 'rust', 'derive_impl').depDegree).toBe(
+      ossFunction(file, 'rust', 'derive_impl', (code) => code.replaceAll('usize', '_')).depDegree
+    );
+  });
+
+  it('does not count the sign that makes a mapped TypeScript type required as an operator', () => {
+    const code = readFixture('oss/type-fest-has-optional-keys.d.ts');
+    const options = { language: 'typescript' } as const;
+    expect(measureCode(code, options).halstead.totalOperators).toBe(
+      measureCode(replacing([']-?: ', ']: '])(code), options).halstead.totalOperators
+    );
+  });
+
+  it('does not count the module name of a Python future import as an operand', () => {
+    const code = readFixture('oss/poetry-layout.py');
+    const plain = replacing(['from __future__ import annotations\n', 'import annotations\n'])(code);
+    expect(measureCode(code, { language: 'python' }).halstead.totalOperands).toBe(
+      measureCode(plain, { language: 'python' }).halstead.totalOperands
+    );
+  });
+
+  it('counts no dependencies on the type names in the annotations of Python parameters', () => {
+    const plain = replacing(
+      ['project: str,', 'project,'],
+      ['version: str = "0.1.0"', 'version="0.1.0"'],
+      ['description: str = ""', 'description=""'],
+      ['readme_format: str = "md"', 'readme_format="md"'],
+      ['author: str | None = None', 'author=None'],
+      ['license: str | None = None', 'license=None'],
+      ['python: str | None = None', 'python=None'],
+      ['        dependencies: Mapping[str, str | Mapping[str, Any]] | None = None', '        dependencies=None'],
+      ['dev_dependencies: Mapping[str, str | Mapping[str, Any]] | None = None', 'dev_dependencies=None']
+    );
+    expect(ossFunction('poetry-layout.py', 'python', '__init__').depDegree).toBe(
+      ossFunction('poetry-layout.py', 'python', '__init__', plain).depDegree
+    );
+  });
+
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
     const code = '[assembly: Alpha("v")]\n[Beta]\nclass A { [Gamma] void F() { var delta = 1; } }\n';
     const { tokens } = collectCrossFileDuplicationFileData(code, { language: 'csharp' });
@@ -1536,6 +1597,17 @@ describe('measureCode: conditional directives as written', () => {
     // The #ifdef adds one point, and each of the four constructs in its arm one level of nesting.
     expect(ossFunction('vim-edit.c', 'c', 'cursor_up_inner').cognitiveComplexity).toBe(control.cognitiveComplexity + 5);
   }, 60_000);
+
+  it('counts the statements of an else-if link that starts and ends in an #if arm as without the directives', () => {
+    const file = 'nginx-ngx_stream_access_module.c';
+    const plain = replacing(
+      ['#if (NGX_HAVE_UNIX_DOMAIN)\n    } else if (value[1].len == 5', '    } else if (value[1].len == 5'],
+      ['        cidr.family = AF_UNIX;\n#endif\n', '        cidr.family = AF_UNIX;\n']
+    );
+    expect(ossFunction(file, 'c', 'ngx_stream_access_rule').ncss).toBe(
+      ossFunction(file, 'c', 'ngx_stream_access_rule', plain).ncss
+    );
+  });
 
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.

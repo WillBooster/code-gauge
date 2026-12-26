@@ -77,7 +77,7 @@ const DECLARATOR_WRAPPER_TYPES: &[&str] = &[
 ];
 
 /// Multi-target lists (`a, b = ...`, `a, b := ...`) whose holder's `left` field marks definitions.
-const DEFINITION_LIST_NODE_TYPES: &[&str] = &["expression_list", "pattern_list", "tuple_pattern"];
+const DEFINITION_LIST_NODE_TYPES: &[&str] = &["expression_list", "tuple"];
 const DEFINITION_LIST_HOLDER_TYPES: &[&str] = &[
     "assignment",
     "assignment_statement",
@@ -338,7 +338,7 @@ fn variable_role(
     leaf: &DepDegreeLeaf<'_>,
     code: &Source<'_>,
 ) -> Option<VariableRole> {
-    if !is_variable_leaf(leaf) {
+    if !is_variable_leaf(leaf, code) {
         return None;
     }
     let next_text =
@@ -347,7 +347,7 @@ fn variable_role(
         next_operator: next_text.and_then(|next| {
             if COMPOUND_ASSIGNMENT_OPERATORS.contains(&next) {
                 Some(AssignmentOperator::Compound)
-            } else if PURE_ASSIGNMENT_OPERATORS.contains(&next) {
+            } else if PURE_ASSIGNMENT_OPERATORS.contains(&next) && !ends_python_type(leaf.node) {
                 Some(AssignmentOperator::Pure)
             } else {
                 None
@@ -357,14 +357,32 @@ fn variable_role(
     })
 }
 
+/// Whether the `=` after the identifier assigns to the annotated name, not to the identifier
+/// (`x: str = ""`).
+fn ends_python_type(node: Node<'_>) -> bool {
+    let end = node.end_byte();
+    let mut current = node;
+    while let Some(parent) = current
+        .parent_node()
+        .filter(|parent| parent.end_byte() == end)
+    {
+        if parent.kind_name() == "type" {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
 /// Kotlin spells type names as identifiers: in a `user_type`, or as a type parameter's fieldless
 /// name (C# puts its type parameter in a `name` field).
-fn is_variable_leaf(leaf: &DepDegreeLeaf<'_>) -> bool {
+fn is_variable_leaf(leaf: &DepDegreeLeaf<'_>, code: &Source<'_>) -> bool {
     let node = leaf.node;
     VARIABLE_NODE_TYPES.contains(&node.kind_name())
         && !node.parent_node().is_some_and(|parent| {
             parent.kind_name() == "user_type"
                 || (parent.kind_name() == "type_parameter" && leaf.field_name.is_none())
+                || crate::util::is_rust_primitive_type_token(node, parent, code)
         })
 }
 

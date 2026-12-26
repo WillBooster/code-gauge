@@ -505,3 +505,23 @@ pub fn is_kotlin_try_expression(node: Node<'_>) -> bool {
             .child(0)
             .is_some_and(|keyword| !keyword.is_named() && keyword.kind_name() == "try")
 }
+
+const RUST_PRIMITIVE_TYPES: &[&str] = &[
+    "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "usize", "isize", "f32",
+    "f64", "bool", "char", "str",
+];
+
+/// The Rust grammar spells built-in types among macro tokens as plain identifiers
+/// (`reader!(ReadU16, u16)`).
+pub(crate) fn is_rust_primitive_type_token(
+    node: Node<'_>,
+    parent: Node<'_>,
+    code: &Source<'_>,
+) -> bool {
+    matches!(
+        parent.kind_name(),
+        "token_tree" | "token_repetition" | "token_tree_pattern" | "token_repetition_pattern"
+    ) && node.kind_name() == "identifier"
+        && crate::tree_index::language_name() == "rust"
+        && RUST_PRIMITIVE_TYPES.contains(&node_text(node, code))
+}

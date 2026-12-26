@@ -262,5 +262,41 @@
     "repository": "https://github.com/freebsd/freebsd-src",
     "commit": "bdb74a7ae0d5a0204505dbd6e4053e22894179f7",
     "path": "sbin/nvmecontrol/nvmecontrol.h"
+  },
+  {
+    "file": "nginx-ngx_stream_access_module.c",
+    "repository": "https://github.com/nginx/nginx",
+    "commit": "e76b6746c92d8b1167f361977032d123f8f92393",
+    "path": "src/stream/ngx_stream_access_module.c"
+  },
+  {
+    "file": "type-fest-has-optional-keys.d.ts",
+    "repository": "https://github.com/sindresorhus/type-fest",
+    "commit": "50dae0b4fd17fadf8ce5fbd5a2cea5d1f09deef6",
+    "path": "source/has-optional-keys.d.ts"
+  },
+  {
+    "file": "tokio-read_int.rs",
+    "repository": "https://github.com/tokio-rs/tokio",
+    "commit": "4d71b417f4ee3494bb60addd280dd9bc212ce47b",
+    "path": "tokio/src/io/util/read_int.rs"
+  },
+  {
+    "file": "poetry-layout.py",
+    "repository": "https://github.com/python-poetry/poetry",
+    "commit": "3cc663a738522c90dc2b50fcadc74e39ada4b73a",
+    "path": "src/poetry/layouts/layout.py"
+  },
+  {
+    "file": "serde_json-number.rs",
+    "repository": "https://github.com/serde-rs/json",
+    "commit": "de8500740cdcabffb9734f503e4889def823cf10",
+    "path": "src/number.rs"
+  },
+  {
+    "file": "zerovec-derive-varule.rs",
+    "repository": "https://github.com/unicode-org/icu4x",
+    "commit": "898d79c69f37da7b45a15a5714663c9b59b3d928",
+    "path": "utils/zerovec/derive/src/varule.rs"
   }
 ]

@@ -138,7 +138,7 @@ pub(crate) static OPERAND_KINDS: KindSet = KindSet::new(&[
     "super",
     "super_expression",
     "base",
-    // C/C++/Rust/C# built-in types are leaves of their own node type, unlike Go's `type_identifier`.
+    // C/C++/C# built-in types are leaves of their own node type, unlike the `type_identifier` of Go and Rust.
     "primitive_type",
     "predefined_type",
     "boolean_type",
@@ -311,7 +311,8 @@ pub(crate) fn visit_halstead_token<'a>(
     if matches!(
         node.kind_name(),
         "comment" | "line_comment" | "block_comment"
-    ) {
+    ) || is_python_future_module(node, code)
+    {
         return false;
     }
 
@@ -422,6 +423,20 @@ fn is_csharp_nameof_callee(node: Node<'_>, text: &str) -> bool {
         })
 }
 
+/// `from __future__` spells a compiler directive, not a module the code uses.
+fn is_python_future_module(node: Node<'_>, code: &Source<'_>) -> bool {
+    node.kind_name() == "identifier"
+        && node_text(node, code) == "__future__"
+        && node.parent_node().is_some_and(|name| {
+            name.parent_node().is_some_and(|parent| {
+                parent.kind_name() == "import_from_statement"
+                    && parent
+                        .child_by_field_name("module_name")
+                        .is_some_and(|module| module.id() == name.id())
+            })
+        })
+}
+
 /// Ternary/conditional and Rust try parents make `?` an operator; TS optional markers do not.
 const QUESTION_OPERATOR_PARENT_TYPES: &[&str] = &[
     "ternary_expression",
@@ -445,6 +460,15 @@ fn is_countable_contextual_token(node: Node<'_>, text: &str) -> bool {
         return node
             .parent_node()
             .is_some_and(|parent| parent.kind_name() == "default_expression");
+    }
+    if matches!(text, "-" | "+") {
+        // The sign of a TypeScript mapped type's `-?:`/`+?:` marks optionality.
+        return !node.parent_node().is_some_and(|parent| {
+            matches!(
+                parent.kind_name(),
+                "omitting_type_annotation" | "adding_type_annotation"
+            )
+        });
     }
     if text != "?" {
         return true;

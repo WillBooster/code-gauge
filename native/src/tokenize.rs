@@ -80,6 +80,7 @@ const STATEMENT_CONTAINER_TYPES: &[&str] = &[
     "statement_block",
     "block",
     "compound_statement",
+    "guarded_block",
     "body_statement",
     "constructor_body",
     "class_body",
@@ -180,7 +181,6 @@ const COMMENT_TYPES: &[&str] = &["comment", "line_comment", "block_comment"];
 const DEPENDENCY_DECLARATION_TYPES: &[&str] = &[
     "import_statement",
     "import_from_statement",
-    "future_import_statement",
     "import_alias",
     "import_declaration",
     "package_clause",
@@ -559,7 +559,17 @@ fn is_statement_container(node: Node<'_>) -> bool {
 }
 
 fn is_run_statement(child: Node<'_>, code: &Source<'_>) -> bool {
-    child.is_named() && !is_tokenless(child, code) && child.kind_name() != "lambda_parameters"
+    child.is_named()
+        && !is_tokenless(child, code)
+        && child.kind_name() != "lambda_parameters"
+        && !is_guarded_block_condition(child)
+}
+
+fn is_guarded_block_condition(node: Node<'_>) -> bool {
+    node.kind_name() == "parenthesized_expression"
+        && node
+            .parent_node()
+            .is_some_and(|parent| parent.kind_name() == "guarded_block")
 }
 
 fn record_statement_run(
@@ -786,7 +796,11 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
         None => make_text_token(
             node_text(node, code),
             None,
-            node.is_named() && node.kind_name() != "sized_type_specifier",
+            node.is_named()
+                && !matches!(
+                    node.kind_name(),
+                    "sized_type_specifier" | "fragment_specifier"
+                ),
             start_row,
             end_row,
         ),
@@ -903,7 +917,9 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
         return true;
     }
     if node.kind_name() == "identifier"
-        && (is_csharp_semantic_name(node, parent) || is_kotlin_semantic_name(node, parent))
+        && (is_csharp_semantic_name(node, parent)
+            || is_kotlin_semantic_name(node, parent)
+            || crate::util::is_rust_primitive_type_token(node, parent, code))
     {
         return true;
     }

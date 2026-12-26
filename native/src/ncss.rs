@@ -122,9 +122,22 @@ pub(crate) fn visit_ncss<'t>(
     if crate::util::is_else_if_clause(node) {
         contribution += 1;
     }
+    contribution += guarded_clause_count(node);
 
     visit_bare_alternatives(node, bare_clause);
     contribution
+}
+
+/// A C `guarded_block` continues a braced statement from inside a conditional group
+/// (`#ifdef A` / `} else if (b) {`) and holds the `else` and the `if` that are nodes elsewhere.
+fn guarded_clause_count(node: Node<'_>) -> u64 {
+    if node.kind_name() != "guarded_block" {
+        return 0;
+    }
+    let has_else = crate::util::all_children(node)
+        .iter()
+        .any(|child| child.kind_name() == "else");
+    u64::from(has_else) + u64::from(node.child_by_field_name("condition").is_some())
 }
 
 fn visit_bare_alternatives<'t>(node: Node<'t>, mut bare_clause: impl FnMut(Node<'t>)) {

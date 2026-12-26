@@ -11547,7 +11547,7 @@ exports[`measureCode: golden metrics for the fixture corpus > matches the golden
     "total": 9,
   },
   "maxCognitiveComplexity": 1,
-  "ncssCount": 4,
+  "ncssCount": 5,
   "nestingDepth": 1,
   "syntaxTree": undefined,
 }
