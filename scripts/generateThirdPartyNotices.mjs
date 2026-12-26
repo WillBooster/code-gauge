@@ -11,6 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { wasiLibcCommit } from './wasiSdk.mjs';
@@ -109,9 +110,7 @@ const sections = crates.map((crate) => {
 const wasiLibcTexts = await Promise.all(
   wasiLibcLicenseFiles.map(async (filePath) => {
     const url = `https://raw.githubusercontent.com/WebAssembly/wasi-libc/${wasiLibcCommit}/${filePath}`;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`GET ${url} responded ${response.status}`);
-    const text = await response.text();
+    const text = await downloadLicense(url);
     return `----- ${filePath} -----\n${text.trim()}\n`;
   })
 );
@@ -132,6 +131,16 @@ mkdirSync(path.join(packageRoot, '.tmp'), { recursive: true });
 writeFileSync(path.join(packageRoot, '.tmp', 'THIRD-PARTY-NOTICES.txt'), output);
 rmSync(vendorDirPath, { recursive: true, force: true });
 console.info(`Wrote .tmp/THIRD-PARTY-NOTICES.txt (${crates.length} crates and wasi-libc).`);
+
+async function downloadLicense(url) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url);
+    if (response.ok) return await response.text();
+    await response.body?.cancel();
+    if (response.status < 500 || attempt >= 3) throw new Error(`GET ${url} responded ${response.status}`);
+    await delay(1000 * 2 ** attempt);
+  }
+}
 
 function mitLicenseText() {
   return `MIT License
