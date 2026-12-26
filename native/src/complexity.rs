@@ -135,10 +135,7 @@ const MAX_REPORTED_COGNITIVE_BLOCKS: usize = 3;
 /// when it holds more than half of the function's complexity and the blocks inside it hold at
 /// least three quarters of its own. A named nested function is never replaced: its name is what
 /// the reader acts on, and the enclosing function's violation is the only one reporting it.
-fn select_reported_blocks(
-    blocks: &[CognitiveBlockNode],
-    total: u64,
-) -> Vec<CognitiveBlock> {
+fn select_reported_blocks(blocks: &[CognitiveBlockNode], total: u64) -> Vec<CognitiveBlock> {
     let mut selected: Vec<&CognitiveBlockNode> = blocks.iter().collect();
     while let Some(index) =
         (0..selected.len()).max_by_key(|&index| selected[index].cognitive_complexity)

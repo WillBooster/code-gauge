@@ -280,7 +280,8 @@ impl Search<'_> {
             match answer {
                 Solution::Unknown => return Err(SOLVER_UNKNOWN_ERROR.into()),
                 Solution::Sat(model) => {
-                    if project(self, &mut env, Some(&model), Some(&mut path), component)?.is_some() {
+                    if project(self, &mut env, Some(&model), Some(&mut path), component)?.is_some()
+                    {
                         return Ok(Some(model));
                     }
                 }
@@ -498,8 +499,9 @@ fn project(
             None
         };
         let csharp = env.csharp;
-        let value =
-            std::cell::RefCell::new(|text| env.select(text, model, target.as_deref_mut(), &mut evaluated));
+        let value = std::cell::RefCell::new(|text| {
+            env.select(text, model, target.as_deref_mut(), &mut evaluated)
+        });
         let resolve = std::cell::RefCell::new(|parts: &[spelling::Part]| {
             names.resolve(parts, search.headers, &mut |text| {
                 value.borrow_mut()(text)?.ok_or_else(|| "invalid symbolic macro name".into())
