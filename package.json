@@ -83,7 +83,7 @@
     "@tsconfig/node-lts": "24.0.0",
     "@tsconfig/node-ts": "23.6.4",
     "@types/bun": "1.5.0",
-    "@types/node": "25.9.4",
+    "@types/node": "26.6.12",
     "@willbooster/oxlint-config": "1.4.9",
     "@willbooster/wb": "24.6.0",
     "build-ts": "21.0.47",
