@@ -1,4 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>WillBooster/willbooster-configs:renovate.jsonc"],
+  "extends": [
+    "github>WillBooster/willbooster-configs:renovate.jsonc",
+    "github>WillBooster/willbooster-configs:renovate-cargo-automerge.jsonc",
+  ],
+  // Lock maintenance would also refresh the grammar crates exempt from the CI age check.
+  "cargo": { "lockFileMaintenance": { "enabled": false } },
 }
