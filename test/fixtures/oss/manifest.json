@@ -580,5 +580,11 @@
     "repository": "https://github.com/abseil/abseil-cpp",
     "commit": "2065f4ded0558c6f89fee67c8e5228feb4eb960e",
     "path": "absl/container/internal/raw_hash_set.h"
+  },
+  {
+    "file": "gcc-charconv.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/charconv.h"
   }
 ]

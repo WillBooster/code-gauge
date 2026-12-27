@@ -248,15 +248,16 @@ pub(crate) fn raw_string_literals(text: &str) -> impl Iterator<Item = std::ops::
         .map(|(at, token)| at..at + token.len())
 }
 
-pub enum ScopeEvent {
-    Open,
+pub enum ScopeEvent<'s> {
+    Open(Vec<(&'s str, bool)>),
     Close,
     If,
     Else,
     Endif,
 }
 
-pub fn visit_scope_events(code: &str, mut visit: impl FnMut(usize, ScopeEvent)) {
+pub fn visit_scope_events<'s>(code: &'s str, mut visit: impl FnMut(usize, ScopeEvent<'s>)) {
+    let mut header = NamespaceHeader::default();
     let mut tokens = Tokens::file(code);
     let mut line_start = true;
     while let Some((at, token)) = tokens.next() {
@@ -274,12 +275,67 @@ pub fn visit_scope_events(code: &str, mut visit: impl FnMut(usize, ScopeEvent)) 
             continue;
         }
         line_start = false;
-        match token {
-            "{" | "<%" => visit(at, ScopeEvent::Open),
-            "}" | "%>" => visit(at, ScopeEvent::Close),
-            _ => {}
+        if let Some(event) = header.observe(token) {
+            visit(at, event);
         }
     }
+}
+
+#[derive(Default)]
+struct NamespaceHeader<'s> {
+    after_inline: bool,
+    tokens: Option<Vec<&'s str>>,
+}
+
+impl<'s> NamespaceHeader<'s> {
+    fn observe(&mut self, token: &'s str) -> Option<ScopeEvent<'s>> {
+        let inline = std::mem::replace(&mut self.after_inline, token == "inline");
+        match token {
+            "namespace" => self.tokens = Some(if inline { vec!["inline"] } else { Vec::new() }),
+            "{" | "<%" => {
+                let parts = self.tokens.take().map(namespace_parts).unwrap_or_default();
+                return Some(ScopeEvent::Open(parts));
+            }
+            "}" | "%>" => {
+                self.tokens = None;
+                return Some(ScopeEvent::Close);
+            }
+            ";" | "=" => self.tokens = None,
+            _ => {
+                if let Some(tokens) = &mut self.tokens {
+                    tokens.push(token);
+                }
+            }
+        }
+        None
+    }
+}
+
+fn namespace_parts(tokens: Vec<&str>) -> Vec<(&str, bool)> {
+    let mut parts = Vec::new();
+    let mut nested = 0usize;
+    let mut inline = false;
+    let mut qualified = false;
+    for (index, &token) in tokens.iter().enumerate() {
+        match token {
+            "(" | "[" => nested += 1,
+            ")" | "]" => nested = nested.saturating_sub(1),
+            _ if nested > 0 => {}
+            "inline" => inline = true,
+            "::" => qualified = true,
+            _ if tokens.get(index + 1) == Some(&"(") => {}
+            _ if identifier(&identifier_value(token)) => {
+                if !qualified {
+                    parts.clear();
+                }
+                parts.push((token, inline));
+                inline = false;
+                qualified = false;
+            }
+            _ => return Vec::new(),
+        }
+    }
+    parts
 }
 
 pub(crate) struct Tokens<'a> {

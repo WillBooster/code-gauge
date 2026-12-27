@@ -358,9 +358,8 @@ impl<'s> Namespaces<'s> {
     }
 }
 
-pub fn find_namespaces<'s>(root: Node<'_>, code: &'s Source<'_>) -> Namespaces<'s> {
-    let openings = namespace_openings(root, code);
-    if openings.is_empty() {
+pub fn find_namespaces<'s>(code: &'s Source<'_>) -> Namespaces<'s> {
+    if crate::tree_index::language_name() != "cpp" || !code.cpp_text().contains("namespace") {
         return Namespaces::default();
     }
     let mut found = Namespaces {
@@ -372,14 +371,10 @@ pub fn find_namespaces<'s>(root: Node<'_>, code: &'s Source<'_>) -> Namespaces<'
     crate::cpp::visit_scope_events(code.cpp_text(), |at, event| {
         let before = current.path;
         match event {
-            ScopeEvent::Open => {
-                if let Some(&node) = openings.get(&at) {
-                    let names = enter_namespace(
-                        node,
-                        &found.paths[current.path].names,
-                        &mut found.inline,
-                        code,
-                    );
+            ScopeEvent::Open(parts) => {
+                if !parts.is_empty() {
+                    let names =
+                        enter_namespace(parts, &found.paths[current.path].names, &mut found.inline);
                     found.paths.push(Namespace {
                         parent: current,
                         names,
@@ -404,24 +399,6 @@ pub fn find_namespaces<'s>(root: Node<'_>, code: &'s Source<'_>) -> Namespaces<'
         }
     });
     found
-}
-
-fn namespace_openings<'t>(
-    root: Node<'t>,
-    code: &Source<'_>,
-) -> rustc_hash::FxHashMap<usize, Node<'t>> {
-    let mut openings = rustc_hash::FxHashMap::default();
-    if crate::tree_index::language_name() != "cpp" {
-        return openings;
-    }
-    crate::tree_index::visit_named_nodes(root, |node| {
-        if node.kind_name() == "namespace_definition" {
-            if let Some(body) = node.child_by_field_name("body") {
-                openings.insert(code.cpp_offset(body.start_byte()), node);
-            }
-        }
-    });
-    openings
 }
 
 #[derive(Default)]
@@ -466,22 +443,12 @@ fn merge_cpp_scopes<'s>(mut enclosing: Vec<&'s str>, spelled: Vec<&'s str>) -> V
 
 /// Records the inline parts of the namespace's name and returns the path of its members.
 fn enter_namespace<'s>(
-    namespace: Node<'_>,
+    parts: Vec<(&'s str, bool)>,
     path: &[&'s str],
     found: &mut Vec<(Vec<&'s str>, &'s str)>,
-    code: &'s Source<'_>,
 ) -> Vec<&'s str> {
     let mut inner_path = path.to_vec();
-    let Some(name) = namespace.child_by_field_name("name") else {
-        return inner_path;
-    };
-    for (part, is_inline) in namespace_parts(
-        name,
-        namespace
-            .child(0)
-            .is_some_and(|first| first.kind_name() == "inline"),
-        code,
-    ) {
+    for (part, is_inline) in parts {
         if is_inline {
             found.push((inner_path.clone(), part));
         } else {
@@ -489,31 +456,6 @@ fn enter_namespace<'s>(
         }
     }
     inner_path
-}
-
-/// The parts of a namespace's name, each with whether it is inline: the namespace itself when
-/// declared `inline namespace v2`, or a part of C++20's `namespace a::inline v2`.
-fn namespace_parts<'s>(
-    name: Node<'_>,
-    is_inline: bool,
-    code: &'s Source<'_>,
-) -> Vec<(&'s str, bool)> {
-    if name.kind_name() != "nested_namespace_specifier" {
-        return vec![(node_text(name, code), is_inline)];
-    }
-    let mut parts = Vec::new();
-    let mut follows_inline = false;
-    for child in crate::util::all_children(name) {
-        // A comment between `inline` and the name is no part and does not end the marking.
-        if child.is_extra() {
-            continue;
-        }
-        if child.is_named() {
-            parts.extend(namespace_parts(child, follows_inline, code));
-        }
-        follows_inline = child.kind_name() == "inline";
-    }
-    parts
 }
 
 /// The nearest class-like declaration around the function, unless something between them makes

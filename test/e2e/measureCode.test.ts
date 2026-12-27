@@ -1480,6 +1480,11 @@ return 0;
     expect(ossFunction('jemalloc-inlines.h', 'c', 'imalloc_fastpath').depDegree).toBe(33);
   });
 
+  it('preserves C++ namespace names around visibility macros', () => {
+    const { functions } = measureCode(readFixture('oss/gcc-charconv.h'), { language: 'cpp' });
+    expect(functions.map((fn) => fn.containerName)).toEqual(['std::__detail', 'std::__detail']);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>
