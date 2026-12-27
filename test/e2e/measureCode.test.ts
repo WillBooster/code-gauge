@@ -1236,6 +1236,17 @@ return 0;
     }
   });
 
+  it.each([
+    ['go-expvar.go', 375, 'runtime', 9],
+    ['go-flag.go', 946, 'time', 20],
+  ] as const)('keeps the package qualifier in the allocation type in %s', (file, line, qualifier, operands) => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(readFixture(`oss/${file}`), {
+      language: 'go',
+    });
+    expect(metrics.functions.find((fn) => fn.startLine === line - 1)?.halstead.totalOperands).toBe(operands);
+    expect(crossFileData.tokens.find((t) => t.startRow === line - 1 && t.text === qualifier)?.kind).toBe('text');
+  });
+
   it('keeps a parenthesized Python wildcard irrefutable under as', () => {
     expect(ossFunction('koreo-prepare.py', 'python', 'prepare_resource_function').cyclomaticComplexity).toBe(27);
   });

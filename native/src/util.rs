@@ -379,24 +379,41 @@ pub fn is_verbatim_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
             "kotlin" => matches!(node_text(node, code), "true" | "false" | "null"),
             "go" => {
                 matches!(node_text(node, code), "true" | "false" | "nil" | "iota")
-                    || is_non_operand_identifier(node)
+                    || is_non_operand_identifier(node, code)
             }
-            "csharp" => is_non_operand_identifier(node),
+            "csharp" => is_non_operand_identifier(node, code),
             _ => false,
         }
 }
 
-pub fn is_non_operand_identifier(node: Node<'_>) -> bool {
+pub fn is_non_operand_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
     node.kind_name() == "identifier"
         && node
             .parent_node()
             .is_some_and(|parent| match parent.kind_name() {
                 "accessor_declaration" => true,
-                "selector_expression" => parent
-                    .parent_node()
-                    .is_some_and(|owner| owner.kind_name() == "composite_literal"),
+                "selector_expression" => is_go_type_position(parent, code),
                 _ => false,
             })
+}
+
+pub fn is_go_type_position(node: Node<'_>, code: &Source<'_>) -> bool {
+    let Some(parent) = node.parent_node() else {
+        return false;
+    };
+    match parent.kind_name() {
+        "composite_literal" => parent.child_by_field_name("type") == Some(node),
+        "argument_list" => {
+            crate::tree_index::language_name() == "go"
+                && parent
+                    .parent_node()
+                    .and_then(|call| call.child_by_field_name("function"))
+                    .is_some_and(|callee| matches!(node_text(callee, code), "make" | "new"))
+                && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
+                    .all(|sibling| sibling.kind_name() == "comment")
+        }
+        _ => false,
+    }
 }
 
 /// A contextual keyword used as a name can wrap the keyword token in C# and JavaScript.

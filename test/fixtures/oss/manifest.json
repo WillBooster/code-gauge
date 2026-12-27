@@ -328,5 +328,17 @@
     "repository": "https://github.com/traefik/yaegi",
     "commit": "e622b4e3a12c394e0e784e0447a8bbfefb56b782",
     "path": "interp/typecheck.go"
+  },
+  {
+    "file": "go-expvar.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/expvar/expvar.go"
+  },
+  {
+    "file": "go-flag.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/flag/flag.go"
   }
 ]

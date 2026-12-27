@@ -902,7 +902,7 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
     }
     if node.kind_name() == "identifier"
         && (is_csharp_semantic_name(node, parent)
-            || is_go_allocation_type(node, parent, code)
+            || crate::util::is_go_type_position(node, code)
             || is_kotlin_semantic_name(node, parent)
             || crate::util::is_rust_primitive_type_token(node, parent, code))
     {
@@ -970,16 +970,6 @@ fn is_csharp_semantic_name(node: Node<'_>, parent: Node<'_>) -> bool {
     CSHARP_TYPE_PARENT_TYPES.contains(&parent.kind_name())
         || (occupies("type") && !NON_CSHARP_TYPE_FIELD_PARENT_TYPES.contains(&parent.kind_name()))
         || (is_csharp_attribute && occupies("name"))
-}
-
-fn is_go_allocation_type(node: Node<'_>, parent: Node<'_>, code: &Source<'_>) -> bool {
-    parent.kind_name() == "argument_list"
-        && crate::tree_index::language_name() == "go"
-        && parent.named_child(0) == Some(node)
-        && parent
-            .parent_node()
-            .and_then(|call| call.child_by_field_name("function"))
-            .is_some_and(|callee| matches!(node_text(callee, code), "make" | "new"))
 }
 
 /// Kotlin (no callee or member fields): a callee (`foo(...)`, whose call ends in Kotlin's own

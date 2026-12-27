@@ -312,7 +312,7 @@ pub(crate) fn visit_halstead_token<'a>(
         node.kind_name(),
         "comment" | "line_comment" | "block_comment"
     ) || is_python_future_module(node, code)
-        || crate::util::is_non_operand_identifier(node)
+        || crate::util::is_non_operand_identifier(node, code)
     {
         return false;
     }
