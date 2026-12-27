@@ -38,12 +38,14 @@ describe('Cloudflare Workers', () => {
     it(
       'matches the N-API metrics and cross-file data',
       async () => {
-        const [wasm, native] = await Promise.all([
-          worker.measureCode(code, options),
+        // Miniflare can block the calling thread until a Worker method returns, so start the native job first.
+        const [native, metrics, crossFileData] = await Promise.all([
           codeGauge.defaultMeasurer.measureWithCrossFileDataAsync(code, options),
+          worker.measureCode(code, options),
+          worker.collectCrossFileDuplicationFileData(code, options),
         ]);
-        expect(wasm).toEqual(native.metrics);
-        expect(await worker.collectCrossFileDuplicationFileData(code, options)).toEqual(native.crossFileData);
+        expect(metrics).toEqual(native.metrics);
+        expect(crossFileData).toEqual(native.crossFileData);
       },
       timeout
     );
@@ -51,9 +53,9 @@ describe('Cloudflare Workers', () => {
     it(
       'matches the N-API function token sequences',
       async () => {
-        const wasm = worker.collectFunctionTokenSequences(code, options);
-        const native = codeGauge.collectFunctionTokenSequences(code, options);
-        expect(await wasm).toEqual(native);
+        expect(await worker.collectFunctionTokenSequences(code, options)).toEqual(
+          codeGauge.collectFunctionTokenSequences(code, options)
+        );
       },
       timeout
     );
