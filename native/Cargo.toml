@@ -16,10 +16,10 @@ regex = "1"
 rustc-hash = "2"
 
 # Pin grammars exactly because parse-table changes can alter metrics even on malformed input.
-tree-sitter = { package = "willbooster-tree-sitter", version = "=59.0.8" }
-tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=105.0.0" }
-tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=59.0.0" }
-tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=80.0.0" }
+tree-sitter = { package = "willbooster-tree-sitter", version = "=60.0.4" }
+tree-sitter-c = { package = "willbooster-tree-sitter-c", version = "=105.0.1" }
+tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "=59.0.1" }
+tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=80.0.1" }
 tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=26.0.1" }
 tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=55.0.0" }
 tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=45.0.1" }
