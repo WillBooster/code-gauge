@@ -415,7 +415,8 @@ pub(crate) fn is_atomic_operand(node: Node<'_>) -> bool {
     ATOMIC_OPERAND_KINDS.contains(node)
         || (matches!(node.kind_name(), "file" | "line" | "encoding")
             && crate::tree_index::language_name() == "ruby")
-        || (node.kind_name() == "raw_string_literal" && crate::tree_index::language_name() == "go")
+        || (node.kind_name() == "raw_string_literal"
+            && matches!(crate::tree_index::language_name(), "go" | "csharp"))
 }
 
 /// tree-sitter-c-sharp parses `nameof(x)` as an invocation of an identifier named `nameof`.

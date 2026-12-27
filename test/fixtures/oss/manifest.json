@@ -388,5 +388,11 @@
     "repository": "https://github.com/spring-projects/spring-framework",
     "commit": "e10abffd4398bfd17280ced2a992d348c8f0de8a",
     "path": "spring-websocket/src/main/java/org/springframework/web/socket/messaging/SubProtocolWebSocketHandler.java"
+  },
+  {
+    "file": "runtime-Emitter.cs",
+    "repository": "https://github.com/dotnet/runtime",
+    "commit": "60629d14374c56f1cb51819049ad1fa529307f8d",
+    "path": "src/libraries/Microsoft.Extensions.Options/gen/Emitter.cs"
   }
 ]

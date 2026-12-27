@@ -1324,6 +1324,13 @@ return 0;
     expect(tokens.find((t) => t.startRow === 252 && t.text === 'SmartLifecycle')?.kind).toBe('text');
   });
 
+  it('counts each C# raw string as one operand', () => {
+    const file = 'runtime-Emitter.cs';
+    const name = 'EmitRangeAttribute';
+    const strings = ossFunction(file, 'csharp', name);
+    expect(strings.halstead.totalOperands).toBe(47);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>
