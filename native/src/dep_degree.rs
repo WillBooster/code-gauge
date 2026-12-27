@@ -76,9 +76,7 @@ const DECLARATOR_WRAPPER_TYPES: &[&str] = &[
     "qualified_identifier",
 ];
 
-/// Multi-target lists (`a, b = ...`, `a, b := ...`) whose holder's `left` field marks definitions.
-const DEFINITION_LIST_NODE_TYPES: &[&str] = &["expression_list", "tuple"];
-const DEFINITION_LIST_HOLDER_TYPES: &[&str] = &[
+const GROUPED_TARGET_HOLDERS: &[&str] = &[
     "assignment",
     "assignment_statement",
     "short_var_declaration",
@@ -482,14 +480,23 @@ fn is_structural_definition(leaf: &DepDegreeLeaf<'_>) -> bool {
     {
         return true;
     }
-    if !DEFINITION_LIST_NODE_TYPES.contains(&parent.kind_name()) {
-        return false;
+    is_grouped_target(parent)
+}
+
+fn is_grouped_target(mut group: Node<'_>) -> bool {
+    while matches!(
+        group.kind_name(),
+        "expression_list" | "tuple" | "parenthesized_expression"
+    ) {
+        let Some(holder) = group.parent_node() else {
+            return false;
+        };
+        if GROUPED_TARGET_HOLDERS.contains(&holder.kind_name()) {
+            return field_name_in_parent(group, holder) == Some("left");
+        }
+        group = holder;
     }
-    let Some(holder) = parent.parent_node() else {
-        return false;
-    };
-    DEFINITION_LIST_HOLDER_TYPES.contains(&holder.kind_name())
-        && field_name_in_parent(parent, holder) == Some("left")
+    false
 }
 
 fn is_definition_field(holder: Node<'_>, field_name: Option<&str>) -> bool {

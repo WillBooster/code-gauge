@@ -1570,6 +1570,10 @@ return 0;
     );
   });
 
+  it('counts reads of a parenthesized Python loop variable', () => {
+    expect(ossFunction('pywallet-WalletServer.py', 'python', 'flatten_tuple').depDegree).toBe(4);
+  });
+
   it('counts no dependencies on the type names in the annotations of Python parameters', () => {
     const plain = replacing(
       ['project: str,', 'project,'],
