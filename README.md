@@ -71,9 +71,10 @@ three 12-line copies scores 24 redundant lines. The score counts each matched li
 in the group, then subtracts the largest copy's matched line count. Groups scoring zero are omitted.
 Raising the minimum token count focuses the search on larger blocks.
 
-The ranking omits a within-file group when one cross-file group already shows distinct copies
-covering more than half of each local copy's matched lines. This allows for differences in
-where the two detectors place block boundaries.
+The ranking omits a within-file group when one cross-file group already shows each local copy
+at a distinct location. The ranges must match exactly or share a majority of the local copy's
+matched lines with at most two of those lines missing. This keeps longer local matches visible
+when only a fragment repeats across files.
 
 Use the score to decide which copies to compare. Groups can overlap, and similar code can serve
 different purposes. To track duplication across edits, compare the reported total of distinct

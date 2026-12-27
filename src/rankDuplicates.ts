@@ -39,31 +39,38 @@ export function rankDuplicates(
   return { ranked, duplicatedLineCount };
 }
 
-function repeatedCopiesByFile(groups: CrossFileDuplicateBlockGroup[]): Map<string, Set<number>[][]> {
-  const repeated = new Map<string, Set<number>[][]>();
+function repeatedCopiesByFile(groups: CrossFileDuplicateBlockGroup[]): Map<string, CrossFileDuplicateOccurrence[][]> {
+  const repeated = new Map<string, CrossFileDuplicateOccurrence[][]>();
   for (const { occurrences } of groups) {
     for (const [file, copies] of Map.groupBy(occurrences, (copy) => copy.file)) {
       if (copies.length < 2) continue;
       const candidates = repeated.get(file) ?? [];
-      candidates.push(copies.map((copy) => new Set(copy.lineNumbers)));
+      candidates.push(copies);
       repeated.set(file, candidates);
     }
   }
   return repeated;
 }
 
-function coversGroup(copies: Set<number>[], group: DuplicateBlockOccurrence[]): boolean {
+function coversGroup(copies: CrossFileDuplicateOccurrence[], group: DuplicateBlockOccurrence[]): boolean {
   if (copies.length < group.length) return false;
   const remaining = new Set(copies);
-  return group.every(({ lineNumbers }) => {
+  return group.every((local) => {
     for (const copy of remaining) {
-      const shared = lineNumbers.filter((line) => copy.has(line)).length;
-      if (shared <= lineNumbers.length / 2) continue;
+      if (!coversCopy(copy, local)) continue;
       remaining.delete(copy);
       return true;
     }
     return false;
   });
+}
+
+function coversCopy(copy: CrossFileDuplicateOccurrence, local: DuplicateBlockOccurrence): boolean {
+  if (copy.startLine === local.startLine && copy.endLine === local.endLine) return true;
+  if (copy.startLine > local.endLine || copy.endLine < local.startLine) return false;
+  const lines = new Set(copy.lineNumbers);
+  const shared = local.lineNumbers.filter((line) => lines.has(line)).length;
+  return shared > local.lineNumbers.length / 2 && local.lineNumbers.length - shared <= 2;
 }
 
 function scoreGroup(copies: CrossFileDuplicateOccurrence[]): RankedGroup {
