@@ -76,44 +76,27 @@ impl Merged {
         self.global_statements |= global_statements > 0;
     }
 
-    pub fn assign_owners(&self, physical: &mut [FunctionMetrics]) -> FxHashMap<usize, usize> {
-        let mut owners = FxHashMap::default();
-        for function in self
-            .occurrences
-            .iter()
-            .filter_map(|occurrence| occurrence.metrics.as_ref())
-        {
-            let owner = Some(&function.container_name);
-            let agreed = owners.entry(function.anchor).or_insert(owner);
-            if *agreed != owner {
-                *agreed = None;
-            }
-        }
-
-        let mut disputed = FxHashMap::default();
-        for (index, function) in physical.iter_mut().enumerate() {
-            if let Some(owner) = owners.get(&function.anchor) {
-                if let Some(name) = owner {
-                    function.container_name = (*name).clone();
-                } else if function.name.is_some() {
-                    disputed.insert(function.anchor, index);
-                }
-            }
-        }
-        disputed
-    }
-
     /// The functions of every configuration, each written function once, replacing `functions`,
     /// whose entries describe the physical file and are kept where a configuration shows the same
     /// function.
-    pub fn finish(mut self, functions: &mut Vec<FunctionMetrics>) -> FileComplexity {
+    pub fn finish(
+        mut self,
+        functions: &mut Vec<FunctionMetrics>,
+        projected_owners: bool,
+    ) -> FileComplexity {
         let physical = std::mem::take(functions);
         let identity: Vec<usize> = (0..self.occurrences.len())
             .map(|i| self.identities.root(i))
             .collect();
         let ((file_cyclomatic, file_cognitive), own_scores) = self.sum_increments(&identity);
         let (file_sequences, function_sequences) = self.score_sequences(&identity);
-        let mut built = self.build(physical, &identity, &own_scores, &function_sequences);
+        let mut built = self.build(
+            physical,
+            &identity,
+            &own_scores,
+            &function_sequences,
+            projected_owners,
+        );
         built.sort_by_key(|f| (f.start_line, f.start_column, f.anchor));
         let file = FileComplexity {
             cyclomatic: built.len() as u64 + file_cyclomatic + u64::from(self.global_statements),
@@ -194,6 +177,7 @@ impl Merged {
         identity: &[usize],
         own_scores: &FxHashMap<usize, (u64, u64)>,
         sequences: &FxHashMap<usize, u64>,
+        projected_owners: bool,
     ) -> Vec<FunctionMetrics> {
         let mut members: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
         for (i, &root) in identity.iter().enumerate() {
@@ -213,7 +197,7 @@ impl Merged {
             let shown: Vec<FunctionMetrics> = (occurrences.iter())
                 .filter_map(|&i| self.occurrences[i].metrics.take())
                 .collect();
-            let Some(mut function) = representative(shown, &mut physical) else {
+            let Some(mut function) = representative(shown, &mut physical, projected_owners) else {
                 continue;
             };
             function.cyclomatic_complexity = 1 + cyc;
@@ -234,6 +218,7 @@ impl Merged {
 fn representative(
     mut shown: Vec<FunctionMetrics>,
     physical: &mut [Option<FunctionMetrics>],
+    projected_owners: bool,
 ) -> Option<FunctionMetrics> {
     shown.sort_by_key(|f| (f.start_line, f.start_column));
     let matched = shown.iter().find_map(|f| {
@@ -253,7 +238,15 @@ fn representative(
     let end = shown.iter().map(|f| (f.end_line, f.end_column)).max()?;
     let mut anchors: Vec<usize> = shown.iter().map(|f| f.anchor).collect();
     let mut function = match matched {
-        Some(p) => p,
+        Some(mut p) => {
+            if projected_owners {
+                p.container_name = shown
+                    .iter_mut()
+                    .filter(|f| f.anchor == p.anchor && f.name == p.name)
+                    .find_map(|f| f.container_name.take());
+            }
+            p
+        }
         None => {
             let most = (0..shown.len()).rev().max_by_key(|&i| shown[i].ncss)?;
             shown.swap_remove(most)

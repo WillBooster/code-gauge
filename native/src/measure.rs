@@ -26,35 +26,27 @@ pub fn measure(
     duplication_settings: &DuplicationSettings,
 ) -> Result<NativeMetrics, String> {
     let normalized = normalize_line_endings(code, language.name);
-    let (tree, mut physical) = parse_source(&normalized, language)?;
+    let (tree, physical) = parse_source(&normalized, language)?;
     let directives = crate::preprocessor::read(&physical, language.name)?;
-    let plan = directives
-        .as_ref()
-        .map(|directives| {
-            let plan = crate::conditional::Plan::new(directives, &physical, language)?;
-            if language.name == "cpp" && physical.cpp_text().contains("namespace") {
-                physical.set_inactive_regions(directives.inactive_regions(&plan.selections));
-            }
-            Ok::<_, String>(plan)
-        })
-        .transpose()?;
+    let projected_owners =
+        language.name == "cpp" && directives.is_some() && physical.cpp_text().contains("namespace");
     let mut metrics = measure_source(
-        &tree,
-        &physical,
+        (tree, &physical),
         language,
         include_syntax_tree,
         include_cross_file_data,
         duplication_settings,
+        projected_owners,
     )?;
-    let deferred = physical.inactive_cpp.is_some().then_some(tree);
-    if let Some(plan) = plan {
+    if let Some(directives) = directives {
+        let plan = crate::conditional::Plan::new(&directives, &physical, language)?;
         let file = apply_configurations(
             &mut metrics.functions,
             &physical,
             language,
             false,
             &plan,
-            deferred.as_ref(),
+            projected_owners,
         )?;
         metrics.cyclomatic_complexity = file.cyclomatic;
         metrics.cognitive_complexity = file.cognitive;
@@ -83,14 +75,14 @@ fn normalize_line_endings<'a>(code: &'a str, language: &str) -> std::borrow::Cow
 }
 
 fn measure_source(
-    tree: &tree_sitter::Tree,
-    code: &Source<'_>,
+    (tree, code): (tree_sitter::Tree, &Source<'_>),
     language: &LanguageDefinition,
     include_syntax_tree: bool,
     include_cross_file_data: bool,
     duplication_settings: &DuplicationSettings,
+    projected_owners: bool,
 ) -> Result<NativeMetrics, String> {
-    let _index = TreeIndex::new(tree, language)?;
+    let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
     let sets = LanguageSets::of(language);
 
@@ -100,8 +92,19 @@ fn measure_source(
             candidates.push(node);
         }
     });
-    let (configured, halstead_counts) =
-        measure_functions(root, code, language, candidates, None, false, None);
+    let (configured, halstead_counts) = measure_functions(
+        root,
+        code,
+        language,
+        candidates,
+        None,
+        if projected_owners {
+            FunctionDetails::DeferredOwners
+        } else {
+            FunctionDetails::Metrics
+        },
+        None,
+    );
     let function_metrics = configured.functions;
     let tokenized = tokenize(root, code);
 
@@ -159,7 +162,7 @@ fn apply_configurations(
     language: &LanguageDefinition,
     include_tokens: bool,
     plan: &crate::conditional::Plan<'_>,
-    deferred: Option<&tree_sitter::Tree>,
+    projected_owners: bool,
 ) -> Result<crate::conditional::FileComplexity, String> {
     let originals: PhysicalFunctions = functions
         .iter()
@@ -199,43 +202,11 @@ fn apply_configurations(
         );
     }
     drop(originals);
-    if let Some(tree) = deferred {
-        let disputed = merged.assign_owners(functions);
-        if !disputed.is_empty() {
-            resolve_disputed_owners(tree, language, physical, functions, disputed)?;
-        }
-    }
-    let file = merged.finish(functions);
+    let file = merged.finish(functions, projected_owners);
     if let Some(counts) = counts {
         counts.apply(functions);
     }
     Ok(file)
-}
-
-fn resolve_disputed_owners(
-    tree: &tree_sitter::Tree,
-    language: &LanguageDefinition,
-    source: &Source<'_>,
-    functions: &mut [FunctionMetrics],
-    disputed: FxHashMap<usize, usize>,
-) -> Result<(), String> {
-    let _index = TreeIndex::new(tree, language)?;
-    let sets = LanguageSets::of(language);
-    let namespaces = crate::container::find_namespaces(source);
-    visit_named_nodes(tree.root_node(), |node| {
-        if measured_function(node, sets) {
-            let anchor = crate::functions::function_anchor(node);
-            if let Some(&index) = disputed.get(&anchor) {
-                functions[index].container_name = crate::container::find_container_name(
-                    node,
-                    &sets.function_nodes,
-                    source,
-                    &namespaces,
-                );
-            }
-        }
-    });
-    Ok(())
 }
 
 fn measure_projection<'a>(
@@ -271,7 +242,11 @@ fn measure_projection<'a>(
             language,
             candidates,
             original,
-            include_tokens,
+            if include_tokens {
+                FunctionDetails::Tokens
+            } else {
+                FunctionDetails::Metrics
+            },
             scan,
         )
         .0
@@ -292,6 +267,12 @@ fn measured_function(node: Node<'_>, sets: &LanguageSets) -> bool {
         && is_implemented_function(node)
 }
 
+enum FunctionDetails {
+    Metrics,
+    DeferredOwners,
+    Tokens,
+}
+
 // code-gauge-allow functionParameterCount -- a configuration passes its scan beside the physical functions that the other options already describe
 fn measure_functions<'t>(
     root: Node<'t>,
@@ -299,7 +280,7 @@ fn measure_functions<'t>(
     language: &LanguageDefinition,
     candidates: Vec<Node<'t>>,
     original: Option<&PhysicalFunctions<'_>>,
-    include_tokens: bool,
+    details: FunctionDetails,
     scan: Option<&crate::complexity::Scan<'_>>,
 ) -> (Configuration, Option<HalsteadCounts>) {
     let sets = LanguageSets::of(language);
@@ -320,7 +301,7 @@ fn measure_functions<'t>(
     } else {
         (None, FxHashMap::default(), FxHashMap::default())
     };
-    let namespaces = (!include_tokens && code.inactive_cpp.is_none())
+    let namespaces = matches!(details, FunctionDetails::Metrics)
         .then(|| crate::container::find_namespaces(code));
     let function_metrics: Vec<FunctionMetrics> = functions
         .iter()
@@ -357,7 +338,7 @@ fn measure_functions<'t>(
                     measure_dep_degrees(root, &[*node], code, &sets.function_nodes)[&node.id()]
                 });
             FunctionMetrics {
-                tokens: if include_tokens {
+                tokens: if matches!(details, FunctionDetails::Tokens) {
                     function_tokens(*node, code)
                 } else {
                     Vec::new()
@@ -571,7 +552,7 @@ pub fn collect_function_token_sequences(
                 language,
                 true,
                 &plan,
-                None,
+                false,
             )?;
         }
         return Ok(configured.functions.into_iter().map(|f| f.tokens).collect());

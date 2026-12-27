@@ -62,12 +62,18 @@ describe('Cloudflare Workers', () => {
       const definitions = Array.from({ length: 7000 }, (_, i) => 'int f' + i + '() {}\\n').join('');
       const guard = '#ifdef FEATURE\\n';
       const scopes = ('namespace n' + 'a'.repeat(365) + ' {\\n').repeat(40);
-      for (const code of [
-        '#if 0\\n' + openings + '#endif\\n' + definitions,
-        guard + scopes + '#endif\\n#ifndef FEATURE\\n' + definitions + '#endif\\n' + guard + '}\\n'.repeat(40) + '#endif\\n',
+      const outside = (body) => guard + scopes + '#endif\\n#ifndef FEATURE\\n' + body + '#endif\\n' +
+        guard + '}\\n'.repeat(40) + '#endif\\n';
+      const wrapped = '#ifdef WRAP\\nnamespace small {\\n#endif\\n' + definitions + '#ifdef WRAP\\n}\\n#endif\\n';
+      for (const [code, owner] of [
+        ['#if 0\\n' + openings + '#endif\\n' + definitions, undefined],
+        [outside(definitions), undefined],
+        [outside(wrapped), 'small'],
       ]) {
         const { functions } = measureCode(code, { language: 'cpp' });
-        if (functions.length !== 7000 || functions.some((fn) => fn.containerName)) throw new Error('Expected global functions');
+        if (functions.length !== 7000 || functions.some((fn) => fn.containerName !== owner)) {
+          throw new Error('Unexpected function scope');
+        }
       }
     `;
     run(

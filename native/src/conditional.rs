@@ -229,7 +229,7 @@ fn opens_namespace(code: &str) -> bool {
         return false;
     }
     let mut braces = Vec::new();
-    crate::cpp::visit_scope_events(code, &[], |_, event| match event {
+    crate::cpp::visit_scope_events(code, |_, event| match event {
         crate::cpp::ScopeEvent::Open(parts) => braces.push(!parts.is_empty()),
         crate::cpp::ScopeEvent::Close => {
             braces.pop();
