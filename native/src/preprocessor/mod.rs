@@ -184,15 +184,7 @@ impl Directives<'_> {
     pub fn text(&self, selection: &Selection) -> String {
         let code = self.code;
         let mut hidden: Vec<Range<usize>> = self.lines.clone();
-        for (i, header) in self.headers.iter().enumerate() {
-            if !selection.regions[i] {
-                let next = self
-                    .headers
-                    .get(i + 1)
-                    .map_or(code.len(), |h| h.range.start);
-                hidden.push(header.range.end..next);
-            }
-        }
+        hidden.extend(self.inactive_regions(std::slice::from_ref(selection)));
         hidden.sort_unstable_by_key(|range| range.start);
         let mut text = String::with_capacity(code.len());
         let mut end = 0;
@@ -213,6 +205,25 @@ impl Directives<'_> {
         }
         text.push_str(&code[end..]);
         text
+    }
+
+    pub fn inactive_regions<'a>(
+        &'a self,
+        selections: &'a [Selection],
+    ) -> impl Iterator<Item = Range<usize>> + 'a {
+        self.headers
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, header)| {
+                if selections.iter().any(|selection| selection.active(i)) {
+                    return None;
+                }
+                let end = self
+                    .headers
+                    .get(i + 1)
+                    .map_or(self.code.len(), |next| next.range.start);
+                Some(header.range.end..end)
+            })
     }
 }
 

@@ -59,7 +59,9 @@ describe('Cloudflare Workers', () => {
 
       setNativeBinding(createWasmBinding(new WebAssembly.Module(readFileSync('native/code-gauge.wasm'))));
       const openings = 'namespace a {\\n'.repeat(5000) + 'inline namespace b {\\n'.repeat(1000);
-      measureCode('#if 0\\n' + openings + '#endif\\nint f() {}', { language: 'cpp' });
+      const definitions = Array.from({ length: 7000 }, (_, i) => 'int f' + i + '() {}\\n').join('');
+      const { functions } = measureCode('#if 0\\n' + openings + '#endif\\n' + definitions, { language: 'cpp' });
+      if (functions.length !== 7000 || functions.some((fn) => fn.containerName)) throw new Error('Expected global functions');
     `;
     run(
       path.join(import.meta.dirname, '..', '..'),

@@ -83,6 +83,7 @@ pub struct Source<'a> {
     pub csharp_arms: Option<std::cell::OnceCell<crate::csharp_arms::PhysicalArms>>,
     pub header_comments: Vec<std::ops::Range<usize>>,
     pub code: &'a str,
+    pub inactive_cpp: Vec<std::ops::Range<usize>>,
     spliced: Option<SplicedCText>,
     /// UTF-16 unit -> UTF-8 byte offset. None for pure-ASCII sources, where the two coincide, so
     /// the table's 4-bytes-per-unit cost is only paid for sources that actually need mapping.
@@ -98,6 +99,7 @@ impl<'a> Source<'a> {
             csharp_arms: None,
             header_comments: Vec::new(),
             utf8_offset_by_unit: (!code.is_ascii()).then(|| utf8_offsets(code)),
+            inactive_cpp: Vec::new(),
             spliced: None,
         }
     }
@@ -110,6 +112,15 @@ impl<'a> Source<'a> {
 
     pub fn cpp_text(&self) -> &str {
         self.spliced.as_ref().map_or(self.code, |s| &s.joined)
+    }
+
+    pub fn set_inactive_regions(&mut self, regions: impl Iterator<Item = std::ops::Range<usize>>) {
+        self.inactive_cpp = regions
+            .map(|range| match &self.spliced {
+                Some(text) => text.offset(range.start)..text.offset(range.end),
+                None => range,
+            })
+            .collect();
     }
 
     pub fn cpp_offset(&self, node_byte: usize) -> usize {

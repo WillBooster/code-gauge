@@ -26,15 +26,28 @@ pub fn measure(
     duplication_settings: &DuplicationSettings,
 ) -> Result<NativeMetrics, String> {
     let normalized = normalize_line_endings(code, language.name);
-    let code = normalized.as_ref();
-    let (mut metrics, physical) = measure_source(
-        code,
+    let (tree, mut physical) = parse_source(&normalized, language)?;
+    let directives = crate::preprocessor::read(&physical, language.name)?;
+    let plan = directives
+        .as_ref()
+        .map(|directives| {
+            let plan = crate::conditional::Plan::new(directives, &physical, language)?;
+            if language.name == "cpp" && physical.cpp_text().contains("namespace") {
+                physical.set_inactive_regions(directives.inactive_regions(&plan.selections));
+            }
+            Ok::<_, String>(plan)
+        })
+        .transpose()?;
+    let mut metrics = measure_source(
+        tree,
+        &physical,
         language,
         include_syntax_tree,
         include_cross_file_data,
         duplication_settings,
     )?;
-    if let Some(file) = apply_configurations(&mut metrics.functions, &physical, language, false)? {
+    if let Some(plan) = plan {
+        let file = apply_configurations(&mut metrics.functions, &physical, language, false, &plan)?;
         metrics.cyclomatic_complexity = file.cyclomatic;
         metrics.cognitive_complexity = file.cognitive;
         metrics.nesting_depth = file.nesting;
@@ -61,17 +74,16 @@ fn normalize_line_endings<'a>(code: &'a str, language: &str) -> std::borrow::Cow
     normalized
 }
 
-fn measure_source<'a>(
-    code: &'a str,
+fn measure_source(
+    tree: tree_sitter::Tree,
+    code: &Source<'_>,
     language: &LanguageDefinition,
     include_syntax_tree: bool,
     include_cross_file_data: bool,
     duplication_settings: &DuplicationSettings,
-) -> Result<(NativeMetrics, Source<'a>), String> {
-    let (tree, source) = parse_source(code, language)?;
+) -> Result<NativeMetrics, String> {
     let _index = TreeIndex::new(&tree, language)?;
     let root = tree.root_node();
-    let code = &source;
     let sets = LanguageSets::of(language);
 
     let mut candidates = Vec::new();
@@ -118,8 +130,7 @@ fn measure_source<'a>(
         functions: function_metrics,
         syntax_tree: include_syntax_tree.then(|| root.to_sexp()),
     };
-    drop(tokenized);
-    Ok((metrics, source))
+    Ok(metrics)
 }
 
 pub(crate) type PhysicalFunctions<'a> = FxHashMap<(usize, Option<String>), &'a FunctionMetrics>;
@@ -134,19 +145,13 @@ pub(crate) struct Configuration {
     recording: Option<crate::recording::Recording>,
 }
 
-/// Measures a C, C++, or C# file with conditional directives as written: every configuration of
-/// a covering set, merged by original position. Replaces `functions`, measured from the physical
-/// file, and returns the file's complexity, or `None` for a file without conditional directives.
 fn apply_configurations(
     functions: &mut Vec<FunctionMetrics>,
     physical: &Source<'_>,
     language: &LanguageDefinition,
     include_tokens: bool,
-) -> Result<Option<crate::conditional::FileComplexity>, String> {
-    let Some(directives) = crate::preprocessor::read(physical, language.name)? else {
-        return Ok(None);
-    };
-    let plan = crate::conditional::Plan::new(&directives, physical, language)?;
+    plan: &crate::conditional::Plan<'_>,
+) -> Result<crate::conditional::FileComplexity, String> {
     let originals: PhysicalFunctions = functions
         .iter()
         .map(|f| ((f.anchor, f.name.clone()), f))
@@ -160,7 +165,7 @@ fn apply_configurations(
             language,
             Some(&originals),
             include_tokens,
-            Some((&plan, selection)),
+            Some((plan, selection)),
             |node, function, code| {
                 if let Some(counts) = &mut counts {
                     counts.observe(
@@ -189,7 +194,7 @@ fn apply_configurations(
     if let Some(counts) = counts {
         counts.apply(functions);
     }
-    Ok(Some(file))
+    Ok(file)
 }
 
 fn measure_projection<'a>(
@@ -274,7 +279,7 @@ fn measure_functions<'t>(
     } else {
         (None, FxHashMap::default(), FxHashMap::default())
     };
-    let namespaces = crate::container::find_namespaces(code);
+    let namespaces = (!include_tokens).then(|| crate::container::find_namespaces(code));
     let function_metrics: Vec<FunctionMetrics> = functions
         .iter()
         .map(|node| {
@@ -283,13 +288,12 @@ fn measure_functions<'t>(
                 .get(&node.id())
                 .expect("every collected function node opens a frame in the body-metrics pass");
             let name = find_function_name(*node, code);
-            // Without a name of its own, a function has nothing an owner would qualify.
             let container_name = name.as_ref().and_then(|_| {
                 crate::container::find_container_name(
                     *node,
                     &sets.function_nodes,
                     code,
-                    &namespaces,
+                    namespaces.as_ref()?,
                 )
             });
             let anchor = crate::functions::function_anchor(*node);
@@ -517,7 +521,10 @@ pub fn collect_function_token_sequences(
     if crate::preprocessor::has_directive_marker(&code, language.name) {
         let (mut configured, source) =
             measure_projection(&code, language, None, true, None, |_, _, _| {})?;
-        apply_configurations(&mut configured.functions, &source, language, true)?;
+        if let Some(directives) = crate::preprocessor::read(&source, language.name)? {
+            let plan = crate::conditional::Plan::new(&directives, &source, language)?;
+            apply_configurations(&mut configured.functions, &source, language, true, &plan)?;
+        }
         return Ok(configured.functions.into_iter().map(|f| f.tokens).collect());
     }
     let (tree, source) = parse_source(&code, language)?;

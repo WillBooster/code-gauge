@@ -374,7 +374,7 @@ pub fn find_namespaces<'s>(code: &'s Source<'_>) -> Namespaces<'s> {
     let mut paths = vec![Namespace::default()];
     let mut current = Scope::default();
     let mut branches = Branches::default();
-    crate::cpp::visit_scope_events(code.cpp_text(), |at, event| {
+    crate::cpp::visit_scope_events(code.cpp_text(), &code.inactive_cpp, |at, event| {
         let before = current.path;
         match event {
             ScopeEvent::Open(parts) => {

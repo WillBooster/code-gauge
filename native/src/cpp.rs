@@ -256,7 +256,11 @@ pub enum ScopeEvent<'s> {
     Endif,
 }
 
-pub fn visit_scope_events<'s>(code: &'s str, mut visit: impl FnMut(usize, ScopeEvent<'s>)) {
+pub fn visit_scope_events<'s>(
+    code: &'s str,
+    mut inactive: &[Range<usize>],
+    mut visit: impl FnMut(usize, ScopeEvent<'s>),
+) {
     let mut header = NamespaceHeader::default();
     let mut tokens = Tokens::file(code);
     let mut line_start = true;
@@ -275,6 +279,12 @@ pub fn visit_scope_events<'s>(code: &'s str, mut visit: impl FnMut(usize, ScopeE
             continue;
         }
         line_start = false;
+        while inactive.first().is_some_and(|region| region.end <= at) {
+            inactive = &inactive[1..];
+        }
+        if inactive.first().is_some_and(|region| region.contains(&at)) {
+            continue;
+        }
         if let Some(event) = header.observe(token) {
             visit(at, event);
         }
