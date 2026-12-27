@@ -502,5 +502,11 @@
     "repository": "https://github.com/wjakob/tbb",
     "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
     "path": "src/tbb/tbb_assert_impl.h"
+  },
+  {
+    "file": "dearxan-dearxan.h",
+    "repository": "https://github.com/tremwil/dearxan",
+    "commit": "53297a372caf4e27d6e0ee8db8589e03a051fa89",
+    "path": "include/dearxan.h"
   }
 ]

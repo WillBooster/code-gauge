@@ -1426,6 +1426,14 @@ return 0;
     expect(functions.map((fn) => fn.containerName)).toEqual(['tbb', 'tbb', 'tbb::internal']);
   });
 
+  it('applies guarded C++ namespace changes across branches without braces', () => {
+    const { functions } = measureCode(readFixture('oss/dearxan-dearxan.h'), { language: 'cpp' });
+    expect(functions.filter((fn) => fn.name).map((fn) => fn.containerName)).toEqual([
+      ...Array.from({ length: 5 }, () => 'dearxan::DearxanResult'),
+      'dearxan',
+    ]);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

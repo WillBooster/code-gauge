@@ -343,16 +343,17 @@ pub struct Namespaces<'t, 's> {
 }
 
 impl<'tree> Namespaces<'tree, '_> {
-    // A namespace whose opening brace ends a conditional arm is a sibling
-    // of its members. Keep real parent edges inside ordinary nested bodies.
+    // Directives can contain a scope change between two of their children.
+    // Attach the individual declarations, never a whole conditional group.
     fn record_guarded_parent(&mut self, item: Node<'tree>, owner: Option<Node<'tree>>) {
-        if let Some(owner) = owner {
-            if item
-                .parent_node()
-                .is_some_and(|parent| parent.start_byte() < owner.start_byte())
-            {
-                self.guarded.insert(item.id(), owner);
-            }
+        let Some(owner) = owner else { return };
+        if item.kind_name().starts_with("preproc_") {
+            return;
+        }
+        let parent = std::iter::successors(item.parent_node(), |node| node.parent_node())
+            .find(|node| !node.kind_name().starts_with("preproc_"));
+        if parent.is_some_and(|node| node.start_byte() < owner.start_byte()) {
+            self.guarded.insert(item.id(), owner);
         }
     }
 
@@ -364,22 +365,32 @@ impl<'tree> Namespaces<'tree, '_> {
     }
 }
 
+#[derive(Default)]
+struct GuardedScopes<'t> {
+    open: Vec<Node<'t>>,
+    alternatives: Vec<Alternative<'t>>,
+}
+
+struct Alternative<'t> {
+    end: usize,
+    initial: Vec<Node<'t>>,
+    prior: Vec<Node<'t>>,
+}
+
 pub fn find_namespaces<'t, 's>(root: Node<'t>, code: &'s Source<'_>) -> Namespaces<'t, 's> {
     let mut found = Namespaces::default();
     if crate::tree_index::language_name() != "cpp" {
         return found;
     }
-    let mut open: Vec<Node<'t>> = Vec::new();
+    let mut guards = GuardedScopes::default();
     let mut pending = vec![(root, Vec::new(), None)];
     while let Some((item, path, branch_start)) = pending.pop() {
-        if let Some(saved) = branch_start {
-            open = saved;
-        }
+        guards.enter(item, branch_start);
         if item.kind_name() == "conditional_body_close" {
-            open.pop();
+            guards.open.pop();
             continue;
         }
-        found.record_guarded_parent(item, open.last().copied());
+        found.record_guarded_parent(item, guards.open.last().copied());
         let (scope, path) = match item.kind_name() {
             "namespace_definition" => {
                 let Some(body) = item.child_by_field_name("body") else {
@@ -392,18 +403,52 @@ pub fn find_namespaces<'t, 's>(root: Node<'t>, code: &'s Source<'_>) -> Namespac
             _ => continue,
         };
         if scope.kind_name() == "conditional_body_open" {
-            open.push(item);
+            guards.open.push(item);
         } else {
             pending.extend(named_children(scope).into_iter().rev().map(|child| {
                 (
                     child,
                     path.clone(),
-                    is_alternative_arm(child).then(|| open.clone()),
+                    is_alternative_arm(child).then(|| guards.open.clone()),
                 )
             }));
         }
     }
     found
+}
+
+impl<'t> GuardedScopes<'t> {
+    fn enter(&mut self, item: Node<'t>, branch_start: Option<Vec<Node<'t>>>) {
+        // A branch containing only includes or declarations contributes no braces.
+        // Keep the last branch that changed the stack for code after the group.
+        while self
+            .alternatives
+            .last()
+            .is_some_and(|arm| arm.end <= item.start_byte())
+        {
+            let arm = self.alternatives.pop().unwrap();
+            if self.open == arm.initial {
+                self.open = arm.prior;
+            }
+        }
+        if let Some(initial) = branch_start {
+            // A branch without its own closing brace must not resurrect a scope
+            // closed in the preceding arm of the same conditional.
+            if self.open.len() < initial.len()
+                && !named_children(item)
+                    .iter()
+                    .any(|child| child.kind_name() == "conditional_body_close")
+            {
+                return;
+            }
+            let prior = std::mem::replace(&mut self.open, initial.clone());
+            self.alternatives.push(Alternative {
+                end: item.end_byte(),
+                initial,
+                prior,
+            });
+        }
+    }
 }
 
 /// The enclosing scopes followed by the spelled ones, which take over from the innermost
