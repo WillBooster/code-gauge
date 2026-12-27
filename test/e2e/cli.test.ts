@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 // These tests exercise the built CLI (dist/cli.js) as a real subprocess so the whole pipeline is
 // covered: file/directory scanning, ignore rules, ranking, exit codes, and JSON output. Every
@@ -324,6 +325,62 @@ describe('cli: cross-file duplication', () => {
     );
   });
 
+  it('ranks a group once and discounts one copy, comments and blank lines', () => {
+    const { stdout } = runCli([cloneDir, '--duplicates', '--json']);
+    expect(JSON.parse(stdout)).toMatchObject({
+      summary: { duplicatedLineCount: 24 },
+      totalRankedGroups: 1,
+      truncated: false,
+      groups: [
+        {
+          redundantLines: 12,
+          occurrences: [
+            { file: 'src/orders.ts', startLine: 1, endLine: 14, matchedLines: 12, functionName: 'summarizeOrders' },
+            { file: 'src/refunds.ts', startLine: 1, endLine: 14, matchedLines: 12, functionName: 'summarizeRefunds' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('shows local copies already covered by one cross-file group only once', () => {
+    const dir = makeProject('curl', {});
+    try {
+      for (const file of ['curl-http.c', 'curl-ldap.c']) {
+        copyFileSync(path.join(repoRoot, 'test/fixtures/oss', file), path.join(dir, file));
+      }
+      const { stdout } = runCli([dir, '--duplicates', '--duplication-min-tokens', '10', '--top', '500', '--json']);
+      const location = z.object({ file: z.string(), startLine: z.number(), endLine: z.number() });
+      const report = z.object({ groups: z.array(z.object({ occurrences: z.array(location) })) });
+      const { groups } = report.parse(JSON.parse(stdout));
+      const matches = groups.filter(({ occurrences }) =>
+        occurrences.some((copy) => copy.file === 'curl-ldap.c' && copy.startLine === 586 && copy.endLine === 586)
+      );
+      expect(matches).toHaveLength(1);
+      expect(matches[0]?.occurrences).toContainEqual(expect.objectContaining({ file: 'curl-http.c', startLine: 4029 }));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ranks within-file and cross-file groups together before applying --top', () => {
+    const dir = makeProject('groups', {
+      'a.ts': riskyFile,
+      'b.ts': riskyFile,
+      'c.ts': cloneFile('first', 'x') + cloneFile('second', 'y') + cloneFile('third', 'z'),
+    });
+    try {
+      const { stdout } = runCli(['rank', dir, '--duplicates', '--top', '1']);
+      expect(stdout).toContain('Duplicate groups (top 1 of 2)');
+      expect(stdout).toContain(
+        '24 redundant lines in 3 copies: c.ts:1-14 (first), c.ts:15-28 (second), c.ts:29-42 (third)'
+      );
+      expect(stdout).not.toContain('a.ts');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('exposes per-file duplication details in the JSON report', () => {
     const { stdout } = runCli([cloneDir, '--json']);
     const report = JSON.parse(stdout);
@@ -606,6 +663,8 @@ describe('cli: file discovery', () => {
       'fixtures/m.ts': trivialSource.ts as string,
       'test-fixtures/n.ts': trivialSource.ts as string,
       '.git/o.ts': trivialSource.ts as string,
+      'app/.cloudflare/state/vite-cache/deps/runtime.js': trivialSource.js as string,
+      'app/.wrangler/tmp/worker.js': trivialSource.js as string,
       'src/obj/p.cs': trivialSource.cs as string,
       'src/deep/vendor/q.rb': trivialSource.rb as string,
     };

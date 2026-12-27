@@ -53,6 +53,7 @@ export interface ScanResult {
 const ignoredDirectoryNames = new Set([
   '.agents',
   '.claude',
+  '.cloudflare',
   '.cursor',
   '.git',
   '.next',
@@ -61,6 +62,7 @@ const ignoredDirectoryNames = new Set([
   '.tmp',
   '.turbo',
   '.venv',
+  '.wrangler',
   '.yarn',
   '__fixtures__',
   '__generated__',
