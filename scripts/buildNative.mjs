@@ -3,7 +3,7 @@
 // loader picks it up. Requires a Rust toolchain.
 
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,5 +21,14 @@ if (!builtLibrary) {
 }
 
 const output = path.join(nativeDir, 'code-gauge.node');
-copyFileSync(builtLibrary, output);
+// macOS caches code signatures by inode and can kill the next process that
+// loads a signed library overwritten in place.
+const staging = mkdtempSync(path.join(nativeDir, 'target', 'addon-'));
+try {
+  const staged = path.join(staging, 'code-gauge.node');
+  copyFileSync(builtLibrary, staged);
+  renameSync(staged, output);
+} finally {
+  rmSync(staging, { recursive: true, force: true });
+}
 console.log(`Built ${output}`);
