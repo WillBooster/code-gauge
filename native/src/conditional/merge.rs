@@ -76,6 +76,33 @@ impl Merged {
         self.global_statements |= global_statements > 0;
     }
 
+    pub fn assign_owners(&self, physical: &mut [FunctionMetrics]) -> FxHashMap<usize, usize> {
+        let mut owners = FxHashMap::default();
+        for function in self
+            .occurrences
+            .iter()
+            .filter_map(|occurrence| occurrence.metrics.as_ref())
+        {
+            let owner = Some(&function.container_name);
+            let agreed = owners.entry(function.anchor).or_insert(owner);
+            if *agreed != owner {
+                *agreed = None;
+            }
+        }
+
+        let mut disputed = FxHashMap::default();
+        for (index, function) in physical.iter_mut().enumerate() {
+            if let Some(owner) = owners.get(&function.anchor) {
+                if let Some(name) = owner {
+                    function.container_name = (*name).clone();
+                } else if function.name.is_some() {
+                    disputed.insert(function.anchor, index);
+                }
+            }
+        }
+        disputed
+    }
+
     /// The functions of every configuration, each written function once, replacing `functions`,
     /// whose entries describe the physical file and are kept where a configuration shows the same
     /// function.

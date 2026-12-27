@@ -374,35 +374,39 @@ pub fn find_namespaces<'s>(code: &'s Source<'_>) -> Namespaces<'s> {
     let mut paths = vec![Namespace::default()];
     let mut current = Scope::default();
     let mut branches = Branches::default();
-    crate::cpp::visit_scope_events(code.cpp_text(), &code.inactive_cpp, |at, event| {
-        let before = current.path;
-        match event {
-            ScopeEvent::Open(parts) => {
-                if !parts.is_empty() {
-                    let prefix = enter_namespace(parts, paths[current.path].prefix, &mut found);
-                    paths.push(Namespace {
-                        parent: current,
-                        prefix,
-                    });
-                    current.path = paths.len() - 1;
+    crate::cpp::visit_scope_events(
+        code.cpp_text(),
+        code.inactive_cpp.as_deref().unwrap_or_default(),
+        |at, event| {
+            let before = current.path;
+            match event {
+                ScopeEvent::Open(parts) => {
+                    if !parts.is_empty() {
+                        let prefix = enter_namespace(parts, paths[current.path].prefix, &mut found);
+                        paths.push(Namespace {
+                            parent: current,
+                            prefix,
+                        });
+                        current.path = paths.len() - 1;
+                    }
+                    current.depth += 1;
                 }
-                current.depth += 1;
-            }
-            ScopeEvent::Close => {
-                current.depth = current.depth.saturating_sub(1);
-                let parent = paths[current.path].parent;
-                if current.depth == parent.depth {
-                    current = parent;
+                ScopeEvent::Close => {
+                    current.depth = current.depth.saturating_sub(1);
+                    let parent = paths[current.path].parent;
+                    if current.depth == parent.depth {
+                        current = parent;
+                    }
                 }
+                ScopeEvent::If => branches.start(current),
+                ScopeEvent::Else => branches.next(&mut current),
+                ScopeEvent::Endif => branches.finish(&mut current),
             }
-            ScopeEvent::If => branches.start(current),
-            ScopeEvent::Else => branches.next(&mut current),
-            ScopeEvent::Endif => branches.finish(&mut current),
-        }
-        if current.path != before {
-            found.changes.push((at, paths[current.path].prefix));
-        }
-    });
+            if current.path != before {
+                found.changes.push((at, paths[current.path].prefix));
+            }
+        },
+    );
     found
 }
 

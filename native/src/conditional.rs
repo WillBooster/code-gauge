@@ -77,6 +77,9 @@ impl<'d> Plan<'d> {
             mut selections,
             mut space,
         } = directives.coverage_of(&searched)?;
+        if language.name == "cpp" && physical.cpp_text().contains("namespace") {
+            cover_guarded_namespaces(directives, physical, &mut selections, &mut space)?;
+        }
         let groups = groups_in_function_bodies(
             directives,
             &searched,
@@ -185,6 +188,55 @@ pub(crate) struct Measured {
     pub recording: Recording,
     pub functions: Vec<FunctionMetrics>,
     pub global_statements: usize,
+}
+
+fn cover_guarded_namespaces(
+    directives: &Directives<'_>,
+    source: &Source<'_>,
+    selections: &mut Vec<Selection>,
+    space: &mut Space<'_>,
+) -> Result<(), String> {
+    let arms: Vec<_> = directives
+        .conditionals()
+        .into_iter()
+        .flat_map(|group| group.arms.into_iter().map(move |arm| (arm, group.end)))
+        .filter(|(arm, _)| selections.iter().any(|view| view.active(arm.header)))
+        .collect();
+    for (scope, end) in &arms {
+        if selections.iter().all(|view| view.active(scope.header))
+            || !opens_namespace(&source.code[scope.code.clone()])
+        {
+            continue;
+        }
+        for (arm, _) in &arms {
+            if arm.header <= *end
+                || selections
+                    .iter()
+                    .any(|view| view.active(scope.header) && view.active(arm.header))
+            {
+                continue;
+            }
+            if let Some(view) = space.activate_together(scope.header, arm.header)? {
+                selections.push(view);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn opens_namespace(code: &str) -> bool {
+    if !code.contains("namespace") {
+        return false;
+    }
+    let mut braces = Vec::new();
+    crate::cpp::visit_scope_events(code, &[], |_, event| match event {
+        crate::cpp::ScopeEvent::Open(parts) => braces.push(!parts.is_empty()),
+        crate::cpp::ScopeEvent::Close => {
+            braces.pop();
+        }
+        _ => {}
+    });
+    braces.contains(&true)
 }
 
 /// The first token at or after `offset` that is not an extra such as a comment, or the whole
