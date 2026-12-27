@@ -1331,6 +1331,11 @@ return 0;
     expect(strings.halstead.totalOperands).toBe(47);
   });
 
+  it('keeps C++ namespace owners across separately guarded braces', () => {
+    const { functions } = measureCode(readFixture('oss/roaring-bitset.h'), { language: 'cpp' });
+    expect(functions.map((fn) => fn.containerName)).toEqual(Array.from({ length: 10 }, () => 'roaring::api'));
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

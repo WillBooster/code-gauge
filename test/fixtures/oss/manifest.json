@@ -394,5 +394,11 @@
     "repository": "https://github.com/dotnet/runtime",
     "commit": "60629d14374c56f1cb51819049ad1fa529307f8d",
     "path": "src/libraries/Microsoft.Extensions.Options/gen/Emitter.cs"
+  },
+  {
+    "file": "roaring-bitset.h",
+    "repository": "https://github.com/RoaringBitmap/CRoaring",
+    "commit": "2c11e65facb5841e1e879e8f561076ba0eda238c",
+    "path": "include/roaring/bitset/bitset.h"
   }
 ]
