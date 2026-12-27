@@ -1267,6 +1267,11 @@ return 0;
     expect(crossFileData.tokens.find((token) => token.text === 'get')?.kind).toBe('text');
   });
 
+  it('excludes Java interface declarations from duplicate statement runs', () => {
+    const metrics = measureCode(readFixture('oss/guava-ReferenceEntry.java'), { language: 'java' });
+    expect(metrics.duplication.duplicateLineCount).toBe(0);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

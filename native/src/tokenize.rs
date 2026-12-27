@@ -541,6 +541,17 @@ fn is_statement_container(node: Node<'_>) -> bool {
             CSHARP_DECLARATION_LIST_PARENT_TYPES.contains(&parent.kind_name())
         });
     }
+    if node.kind_name() == "class_body"
+        && crate::tree_index::language_name() == "java"
+        && node.parent_node().is_some_and(|owner| {
+            matches!(
+                owner.kind_name(),
+                "interface_declaration" | "annotation_type_declaration"
+            )
+        })
+    {
+        return false;
+    }
     STATEMENT_CONTAINER_TYPES.contains(&node.kind_name())
 }
 

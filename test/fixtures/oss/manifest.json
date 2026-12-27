@@ -340,5 +340,11 @@
     "repository": "https://github.com/golang/go",
     "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
     "path": "src/flag/flag.go"
+  },
+  {
+    "file": "guava-ReferenceEntry.java",
+    "repository": "https://github.com/google/guava",
+    "commit": "8828ed0cfa6f7c2b396982d87648854f5e8fc7a1",
+    "path": "guava/src/com/google/common/cache/ReferenceEntry.java"
   }
 ]
