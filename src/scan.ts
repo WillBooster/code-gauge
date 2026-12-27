@@ -519,7 +519,7 @@ async function readAndMeasureFile(
  * cross the addon boundary), the metrics are still returned with the failure message, which
  * callers report as a warning rather than an error.
  */
-async function measureWithCrossFileData(
+export async function measureWithCrossFileData(
   code: string,
   measureOptions: MeasureOptions
 ): Promise<{ metrics: CodeMetrics; crossFileData?: CrossFileDuplicationFileData; crossFileError?: string }> {
@@ -598,7 +598,7 @@ export function isTestFileBelow(relativePath: string, targetDirectory: string, o
   return isScannedPath(scopedPath, { ...options, includeTests: true }) && isTestName(relativePath);
 }
 
-function isTestName(relativePath: string): boolean {
+export function isTestName(relativePath: string): boolean {
   const segments = relativePath.split('/');
   const name = segments.at(-1) ?? '';
   return (
@@ -613,7 +613,7 @@ function isTestName(relativePath: string): boolean {
  * segment and a supported, non-test file name. An explicitly targeted file only needs a supported
  * language, as in the ranking command.
  */
-function isScannedPath(relativePath: string, options: ScanOptions, explicitTarget = false): boolean {
+export function isScannedPath(relativePath: string, options: ScanOptions, explicitTarget = false): boolean {
   if (explicitTarget) {
     return getLanguage(relativePath, options, true) !== undefined;
   }
@@ -661,4 +661,26 @@ export function writeStdout(message: string): void {
 
 export function writeStderr(message: string): void {
   process.stderr.write(message);
+}
+
+export function summarize(files: FileMetrics[]): {
+  fileCount: number;
+  functionCount: number;
+  linesOfCode: number;
+  maxCognitiveComplexity: number;
+  ncssCount: number;
+} {
+  let functionCount = 0;
+  let linesOfCode = 0;
+  let maxCognitiveComplexity = 0;
+  let ncssCount = 0;
+
+  for (const file of files) {
+    functionCount += file.metrics.functions.length;
+    linesOfCode += file.metrics.lines.code;
+    maxCognitiveComplexity = Math.max(maxCognitiveComplexity, file.metrics.maxCognitiveComplexity);
+    ncssCount += file.metrics.ncssCount;
+  }
+
+  return { fileCount: files.length, functionCount, linesOfCode, maxCognitiveComplexity, ncssCount };
 }

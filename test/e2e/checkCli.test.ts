@@ -27,7 +27,11 @@ interface CliResult {
 }
 
 function runCheck(args: string[], cwd = repoDir): CliResult {
-  const result = spawnSync(process.execPath, [cliPath, 'check', ...args], {
+  return runCli(['check', ...args], cwd);
+}
+
+function runCli(args: string[], cwd = repoDir): CliResult {
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
     cwd,
     encoding: 'utf8',
     timeout: 60_000,
@@ -330,6 +334,37 @@ afterEach(() => {
 
 afterAll(() => {
   rmSync(repoDir, { recursive: true, force: true });
+});
+
+describe('code-gauge diff', () => {
+  it('counts a lost clone in its unchanged partner, separates untracked tests and pairs a renamed function', () => {
+    runGit(['mv', 'src/calc.ts', 'src/moved.ts']);
+    runGit(['rm', '-q', 'src/summary.ts']);
+    writeSource('src/added.ts', 'export function added() { return 1; }');
+    writeSource('src/extra.test.ts', reportFunction('testReport'));
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      production: {
+        before: { fileCount: 4, duplicatedLineCount: 24 },
+        after: { fileCount: 4, duplicatedLineCount: 0 },
+        delta: { decisionPoints: -1, duplicatedLineCount: -24, functionCount: 0 },
+        totalChangedFunctions: 2,
+        changes: [{ before: { name: 'summarize' } }, { after: { name: 'added' } }],
+      },
+      tests: { delta: { fileCount: 1, functionCount: 1, duplicatedLineCount: 0 } },
+    });
+  });
+
+  it('compares a deleted target and includes unstaged edits without charging extra decisions for helper functions', () => {
+    rmSync(path.join(repoDir, 'src/legacy.ts'));
+    writeSource('src/calc.ts', calc + 'export function helper(){return 0;}');
+    const deleted = runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']);
+    expect(deleted.stdout).toContain('removed src/legacy.ts:1 decide');
+    const edited = runCli(['diff', '--base', 'HEAD', 'src/calc.ts', '--json']);
+    expect(JSON.parse(edited.stdout)).toMatchObject({ production: { delta: { decisionPoints: 0, functionCount: 1 } } });
+    expect(runCli(['diff', '--base', 'missing-ref']).status).not.toBe(0);
+  });
 });
 
 describe('code-gauge check', () => {

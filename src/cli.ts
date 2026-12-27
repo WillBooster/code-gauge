@@ -1,38 +1,31 @@
 #!/usr/bin/env node
 
 import { getErrorMessage, parsePositiveInteger } from '@willbooster/shared-lib';
-import { Command, InvalidArgumentError } from 'commander';
+import { Command, InvalidArgumentError, Option } from 'commander';
 
 import { type CheckCliOptions, runCheckCommand } from './checkCommand.js';
 import { type CliOptions, configFileName, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
 import type { CrossFileDuplicationMetrics } from './crossFileDuplication.js';
+import { runDiffCommand } from './diffCommand.js';
 import { loadExclusion } from './exclusion.js';
 import { formatDuplicateGroup, rankDuplicates } from './rankDuplicates.js';
+import { formatRankedFunction, functionSummary, rankFunctions } from './rankFunctions.js';
 import {
   addCrossFileDuplication,
   collectDuplicatedLineNumbers,
   configSearchDirectory,
-  type FileMetrics,
   formatPath,
   resolveTarget,
   type ScanResult,
   scanTarget,
+  summarize,
   writeStderr,
   writeStdout,
 } from './scan.js';
-import { qualifyFunctionName } from './thresholdCheck.js';
 import { type Level, thresholds } from './thresholds.js';
 import type { FunctionMetrics } from './types.js';
 
-/** The worst (highest-cognitive-complexity) function of a file, reported as the ranking evidence. */
-interface WorstFunction {
-  name: string;
-  startLine: number;
-  endLine: number;
-  cognitiveComplexity: number;
-  ncss: number;
-  nestingDepth: number;
-}
+type WorstFunction = ReturnType<typeof functionSummary>;
 
 /**
  * One ranked refactoring candidate. The score is the sum of the file's repo-relative percentile
@@ -66,22 +59,34 @@ void main().catch((error: unknown) => {
 async function main(): Promise<void> {
   const program = new Command()
     .name('code-gauge')
-    .description('Measure code metrics: rank refactoring candidates (the default command) or check thresholds.');
+    .description('Rank refactoring candidates, compare revisions or check thresholds.');
 
   addSharedOptions(
     program
       .command('rank', { isDefault: true })
-      .description('Rank the files of a project by refactoring priority')
+      .description('Rank files, functions or duplicate groups by refactoring priority')
       .argument('[target]', 'file or directory to measure', '.')
   )
+    .option('--include-tests', 'include test files and test directories')
     .option('--duplicates', 'rank duplicate groups by redundant lines')
-    .option(
-      '--top <number>',
-      'number of top-ranked files or groups to report (default: 10)',
-      parsePositiveIntegerOption
+    .addOption(
+      new Option('--functions', 'alternate functions by cognitive complexity and decision points').conflicts(
+        'duplicates'
+      )
     )
+    .option('--top <number>', 'maximum candidates to report (default: 10)', parsePositiveIntegerOption)
     .option('--fail-on-error', 'exit with code 1 when files or directories cannot be scanned')
     .action(runRankCommand);
+
+  addSharedOptions(
+    program
+      .command('diff')
+      .description('Compare production and test metrics at the merge base and in the working tree')
+      .argument('[target]', 'repository file or directory', '.')
+  )
+    .requiredOption('--base <ref>', 'compare with the merge base of this ref and HEAD')
+    .option('--top <number>', 'maximum function changes per section (default: 10)', parsePositiveIntegerOption)
+    .action(runDiffCommand);
 
   const check = addSharedOptions(
     program
@@ -90,10 +95,12 @@ async function main(): Promise<void> {
         'Report every exceeded threshold as a warning or an error (exit 1 on errors, 2 when files cannot be measured); with --base, only in what the change touches'
       )
       .argument('[target]', 'file or directory to check', '.')
-  ).option(
-    '--base <ref>',
-    'report code violations only in what the working tree changed since the merge-base of this git ref and HEAD; the share of test code still covers every file'
-  );
+  )
+    .option('--include-tests', 'include test files and test directories')
+    .option(
+      '--base <ref>',
+      'report code violations only in what the working tree changed since the merge-base of this git ref and HEAD; the share of test code still covers every file'
+    );
   const metrics = thresholds.map(({ metric }) => metric).join(', ');
   for (const [flag, level] of [
     ['warn', 'warning'],
@@ -102,7 +109,10 @@ async function main(): Promise<void> {
     check.option(
       `--${flag} <metric=limit>`,
       `the ${level} limit of a metric (repeatable): a non-negative number, or "off" to disable it; metrics: ${metrics}`,
-      (value: string, previous: readonly RuleSetting[] = []) => [...previous, parseRuleSetting(value, level)]
+      (value: string, previous: readonly RuleSetting[] | undefined) => [
+        ...(previous ?? []),
+        parseRuleSetting(value, level),
+      ]
     );
   }
   // Exit code 1 means error-level violations, so a rejected command line must not use it.
@@ -128,7 +138,6 @@ async function main(): Promise<void> {
   await program.parseAsync();
 }
 
-/** Registers the options shared by the ranking and check commands. */
 function addSharedOptions(command: Command): Command {
   return command
     .option('--config <path>', `config file to use instead of the auto-detected ${configFileName}`)
@@ -147,29 +156,40 @@ function addSharedOptions(command: Command): Command {
       'minimum similarity percent (1-100) for near-miss (Type-3) clone blocks; 100 reports exact matches only (default 70)',
       parsePercentInteger
     )
-    .option('--include-tests', 'include test files and test directories')
     .option('--json', 'print JSON output');
 }
 
-async function runRankCommand(target: string, cliOptions: CliOptions & { duplicates?: boolean }): Promise<void> {
+async function runRankCommand(
+  target: string,
+  cliOptions: CliOptions & { duplicates?: boolean; functions?: boolean }
+): Promise<void> {
   const resolvedTarget = resolveTarget(target);
   const searchDirectory = await configSearchDirectory(resolvedTarget);
   const config = await loadConfig(cliOptions.config, searchDirectory);
   const options = resolveOptions(cliOptions, config);
   const result = await scanTarget(resolvedTarget, {
     ...options,
+    metricsOnly: cliOptions.functions,
     loadExclusion: (absolutePaths) => loadExclusion(searchDirectory, options.exclude, absolutePaths),
   });
-  addCrossFileDuplication(result, options);
-  if (cliOptions.duplicates) {
+  if (!cliOptions.functions) addCrossFileDuplication(result, options);
+  if (cliOptions.functions) {
+    printRanking(resolvedTarget, result, options, {
+      ...(await rankFunctions(result, options.top)),
+      format: formatRankedFunction,
+      kind: 'Functions',
+    });
+  } else if (cliOptions.duplicates) {
     printRanking(resolvedTarget, result, options, {
       ...rankDuplicates(result, options.top),
       format: formatDuplicateGroup,
+      kind: 'Duplicate groups',
     });
   } else {
     printRanking(resolvedTarget, result, options, {
       ranked: rankFiles(result, options.top),
       format: formatRankedFile,
+      kind: 'Refactoring candidates',
     });
   }
 
@@ -277,33 +297,37 @@ function findWorstFunction(functions: FunctionMetrics[]): WorstFunction | undefi
       worst = fn;
     }
   }
-  if (!worst) {
-    return undefined;
-  }
-  return {
-    name: qualifyFunctionName(worst),
-    startLine: worst.startLine,
-    endLine: worst.endLine,
-    cognitiveComplexity: worst.cognitiveComplexity,
-    ncss: worst.ncss,
-    nestingDepth: worst.nestingDepth,
-  };
+  return worst && functionSummary(worst);
 }
 
 function printRanking<T>(
   target: string,
   result: ScanResult,
   options: ResolvedOptions,
-  { duplicatedLineCount, ranked, format }: { duplicatedLineCount?: number; ranked: T[]; format: (item: T) => string }
+  {
+    duplicatedLineCount,
+    ranked,
+    format,
+    kind,
+    total = ranked.length,
+  }: {
+    duplicatedLineCount?: number;
+    ranked: T[];
+    format: (item: T) => string;
+    kind: 'Functions' | 'Duplicate groups' | 'Refactoring candidates';
+    total?: number;
+  }
 ): void {
   const reported = ranked.slice(0, options.top);
-  const duplicates = duplicatedLineCount !== undefined;
   const summary = { ...summarize(result.files), duplicatedLineCount };
-  const truncated = reported.length < ranked.length;
+  const truncated = reported.length < total;
   if (options.json) {
-    const ranking = duplicates
-      ? { totalRankedGroups: ranked.length, truncated, groups: reported }
-      : { totalRankedFiles: ranked.length, truncated, files: reported };
+    const ranking =
+      kind === 'Functions'
+        ? { totalRankedFunctions: total, truncated, functions: reported }
+        : kind === 'Duplicate groups'
+          ? { totalRankedGroups: total, truncated, groups: reported }
+          : { totalRankedFiles: total, truncated, files: reported };
     const report = { summary, ...ranking, errors: result.errors, warnings: result.warnings };
     writeStdout(JSON.stringify(report, undefined, 2) + '\n');
     return;
@@ -318,15 +342,14 @@ function printRanking<T>(
     `Measured ${summary.fileCount} files under ${target} (code LOC ${summary.linesOfCode}, NCSS ${summary.ncssCount}, functions ${summary.functionCount})\n`
   );
 
-  if (duplicates) writeStdout(`Duplicated lines (all copies): ${duplicatedLineCount}\n`);
+  if (duplicatedLineCount !== undefined) writeStdout(`Duplicated lines (all copies): ${duplicatedLineCount}\n`);
   if (result.files.length === 0) {
     writeStdout('No measurable files found.\n');
   } else if (ranked.length === 0) {
-    writeStdout('No duplicate groups found.\n');
+    writeStdout(`No ${kind.toLowerCase()} found.\n`);
   } else {
-    const title = duplicates ? 'Duplicate groups' : 'Refactoring candidates';
-    const totalSuffix = truncated ? ` of ${ranked.length}` : '';
-    writeStdout(`\n${title} (top ${reported.length}${totalSuffix}):\n`);
+    const totalSuffix = truncated ? ` of ${total}` : '';
+    writeStdout(`\n${kind} (top ${reported.length}${totalSuffix}):\n`);
     for (const [index, item] of reported.entries()) {
       writeStdout(`${index + 1}. ${format(item)}\n`);
     }
@@ -365,28 +388,6 @@ function formatRankedFile(ranked: RankedFile): string {
   }
   reasons.push(`file NCSS ${ranked.ncss}`);
   return `${ranked.file} (score ${ranked.score.toFixed(2)}): ${reasons.join('; ')}`;
-}
-
-function summarize(files: FileMetrics[]): {
-  fileCount: number;
-  functionCount: number;
-  linesOfCode: number;
-  maxCognitiveComplexity: number;
-  ncssCount: number;
-} {
-  let functionCount = 0;
-  let linesOfCode = 0;
-  let maxCognitiveComplexity = 0;
-  let ncssCount = 0;
-
-  for (const file of files) {
-    functionCount += file.metrics.functions.length;
-    linesOfCode += file.metrics.lines.code;
-    maxCognitiveComplexity = Math.max(maxCognitiveComplexity, file.metrics.maxCognitiveComplexity);
-    ncssCount += file.metrics.ncssCount;
-  }
-
-  return { fileCount: files.length, functionCount, linesOfCode, maxCognitiveComplexity, ncssCount };
 }
 
 interface RuleSetting {

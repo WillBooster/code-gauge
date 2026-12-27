@@ -363,6 +363,33 @@ describe('cli: cross-file duplication', () => {
     }
   });
 
+  it('alternates nesting and flat decisions, showing the rationale for allowed complexity', () => {
+    const dir = makeProject('functions', {
+      'a.ts':
+        '// code-gauge-allow functionCognitiveComplexity -- one shared deadline\nfunction nested(a,b,c){if(a){if(b){if(c)return 1;}}}',
+      'b.ts': 'function flat(a,b,c,d,e){return a && b && c && d && e;}\nfunction small(){return 1;}',
+    });
+    try {
+      const result = runCli(['rank', dir, '--functions', '--top', '2', '--json']);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        totalRankedFunctions: 3,
+        truncated: true,
+        functions: [
+          {
+            name: 'nested',
+            cognitiveComplexity: 6,
+            decisionPoints: 3,
+            allowances: [{ reason: 'one shared deadline' }],
+          },
+          { name: 'flat', decisionPoints: 4 },
+        ],
+      });
+      expect(runCli([dir, '--functions', '--duplicates']).status).not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('ranks within-file and cross-file groups together before applying --top', () => {
     const dir = makeProject('groups', {
       'a.ts': riskyFile,

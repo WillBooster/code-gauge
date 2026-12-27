@@ -49,6 +49,14 @@ export async function resolveMergeBase(repoRoot: string, baseRef: string): Promi
   return output.trim();
 }
 
+export async function listRegularFilesAt(root: string, commit: string): Promise<string[]> {
+  const tree = await runGit(root, ['ls-tree', '-rz', commit]);
+  return tree
+    .split('\0')
+    .filter((entry) => entry.startsWith('100'))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1));
+}
+
 /**
  * Files whose working-tree content differs from the merge-base commit (staged or not), with
  * rename detection, plus untracked (non-ignored) files as additions.

@@ -85,6 +85,44 @@ It reports `summary.duplicatedLineCount`, `totalRankedGroups`, `truncated`, and 
 has `redundantLines` and `occurrences` with `file`, `startLine`, `endLine`, `matchedLines`, and
 `functionName` when a named function spans those lines. The narrowest such function supplies the name.
 
+### Finding complex decisions
+
+```sh
+code-gauge rank --functions --top 20 src
+```
+
+This view alternates between two lists of functions, highest cognitive complexity first and most
+decision points first. It breaks ties by NCSS, skips repeats and stops at `--top`. This surfaces
+flat conditions alongside nested control flow. Each entry shows the largest cognitive blocks
+and the reasons in applicable allowance comments. JSON calls these fields `largestBlocks` and
+`allowances` in `functions`. Use either `--functions` or `--duplicates` for one ranking.
+
+## Comparing changes
+
+```sh
+code-gauge diff --base main
+code-gauge diff --base HEAD --json --top 20 src
+```
+
+`diff` compares the merge base of the given ref and HEAD with the working tree, including staged,
+unstaged and untracked Git-visible files. It reads Git objects without checking out another revision.
+Both sides use the working tree's configuration, Git attributes and exclusion rules. The target
+can be a file or directory. Production and tests are always measured separately, including their
+within-group duplication with unchanged files in the target. An incomplete scan fails the command.
+
+The JSON sections `production` and `tests` give `before`, `after` and `delta` (after minus before).
+Decision points sum each function's cyclomatic complexity minus one. They include short-circuit
+operators and exclude top-level code outside functions. Extracting a helper adds no decision
+point by itself. Compare these totals with NCSS and the largest cognitive complexity to spot
+changes that only spread branching over more functions.
+
+`changes` lists additions, removals and changes in NCSS, decision points or cognitive complexity,
+ordered by absolute NCSS change. `--top` limits each section's list, leaving `totalChangedFunctions`
+and the totals intact. The list matches unique qualified names within a path, following Git's
+detected file renames. A renamed function appears as a removal and an addition. Anonymous and
+ambiguous names contribute to totals only. Nested bodies can contribute to their parent's NCSS,
+so summing individual changes can double-count statements.
+
 ## Options
 
 The ranking command (`code-gauge [target]`, or spelled out, `code-gauge rank [target]`) accepts:
@@ -92,7 +130,8 @@ The ranking command (`code-gauge [target]`, or spelled out, `code-gauge rank [ta
 | Option                                     | Description                                                                     |
 | ------------------------------------------ | ------------------------------------------------------------------------------- |
 | `--config <path>`                          | Use this config file instead of the auto-detected `code-gauge.config.json`.     |
-| `--top <n>`                                | Number of top-ranked files or groups to report (default: 10).                   |
+| `--top <n>`                                | Number of candidates to report (default: 10).                                   |
+| `--functions`                              | Rank functions by cognitive complexity and decision points.                     |
 | `--duplicates`                             | Rank duplicate groups by redundant lines.                                       |
 | `--include-tests`                          | Include test files and test directories.                                        |
 | `--json`                                   | Print machine-readable JSON.                                                    |
