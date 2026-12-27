@@ -108,11 +108,20 @@ impl<'a> Source<'a> {
         source
     }
 
+    pub fn cpp_text(&self) -> &str {
+        self.spliced.as_ref().map_or(self.code, |s| &s.joined)
+    }
+
+    pub fn cpp_offset(&self, node_byte: usize) -> usize {
+        let at = self.utf8_offset(node_byte);
+        self.spliced.as_ref().map_or(at, |s| s.offset(at))
+    }
+
     pub fn directives(&self, csharp: bool) -> Vec<(std::ops::Range<usize>, String, String)> {
         if csharp {
             return self.csharp_headers().to_vec();
         }
-        let text = self.spliced.as_ref().map_or(self.code, |s| &s.joined);
+        let text = self.cpp_text();
         let mut headers = crate::cpp::Tokens::directives(text);
         if let Some(s) = &self.spliced {
             for (range, _, _) in &mut headers {
@@ -231,7 +240,7 @@ impl<'a> Source<'a> {
             gaps.extend(text.offsets.iter().map(|s| s.start..s.end));
         }
         if language == "cpp" && root.has_error() {
-            let text = self.spliced.as_ref().map_or(self.code, |text| &text.joined);
+            let text = self.cpp_text();
             let adjustments = crate::cpp::adjustments(text);
             let physical = |range: std::ops::Range<usize>| match &self.spliced {
                 Some(text) => text.physical_offset(range.start)..text.physical_offset(range.end),

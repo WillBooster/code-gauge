@@ -248,29 +248,37 @@ pub(crate) fn raw_string_literals(text: &str) -> impl Iterator<Item = std::ops::
         .map(|(at, token)| at..at + token.len())
 }
 
-pub fn visit_brace_pairs(code: &str, mut visit: impl FnMut(usize, usize)) {
+pub enum ScopeEvent {
+    Open,
+    Close,
+    If,
+    Else,
+    Endif,
+}
+
+pub fn visit_scope_events(code: &str, mut visit: impl FnMut(usize, ScopeEvent)) {
     let mut tokens = Tokens::file(code);
-    let mut opens = Vec::new();
     let mut line_start = true;
     while let Some((at, token)) = tokens.next() {
-        match token {
-            "#" | "%:" if line_start => {
-                tokens.header(at);
-                continue;
+        if is_trivia(token) {
+            line_start |= token.contains('\n');
+            continue;
+        }
+        if line_start && matches!(token, "#" | "%:") {
+            match tokens.header(at).1.as_str() {
+                "if" | "ifdef" | "ifndef" => visit(at, ScopeEvent::If),
+                "else" | "elif" | "elifdef" | "elifndef" => visit(at, ScopeEvent::Else),
+                "endif" => visit(at, ScopeEvent::Endif),
+                _ => {}
             }
-            "{" | "<%" => opens.push(at),
-            "}" | "%>" => {
-                if let Some(open) = opens.pop() {
-                    visit(open, at);
-                }
-            }
-            _ if is_trivia(token) => {
-                line_start |= token.contains('\n');
-                continue;
-            }
-            _ => {}
+            continue;
         }
         line_start = false;
+        match token {
+            "{" | "<%" => visit(at, ScopeEvent::Open),
+            "}" | "%>" => visit(at, ScopeEvent::Close),
+            _ => {}
+        }
     }
 }
 

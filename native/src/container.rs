@@ -1,5 +1,6 @@
 use tree_sitter::Node;
 
+use crate::cpp::ScopeEvent;
 use crate::functions::{
     find_pair_key_name, find_parallel_assignment_target, find_single_assignment_target,
     find_string_literal_content, find_value_binding, is_value_group, next_declarator,
@@ -20,7 +21,6 @@ const CONTAINER_NODE_TYPES: &[&str] = &[
     "internal_module",
     "mod_item",
     "module",
-    "namespace_definition",
     "object_declaration",
     "record_declaration",
     "union_declaration",
@@ -47,44 +47,34 @@ fn is_function_declaration(node: Node<'_>) -> bool {
         )
 }
 
-const CPP_SCOPE_NODE_TYPES: &[&str] = &[
-    "class_specifier",
-    "namespace_definition",
-    "struct_specifier",
-    "union_specifier",
-];
+const CPP_SCOPE_NODE_TYPES: &[&str] = &["class_specifier", "struct_specifier", "union_specifier"];
 
-/// The names of the C++ namespaces and classes around `node`, outermost first, up to the function
-/// enclosing it.
 fn enclosing_cpp_scopes<'s>(
     node: Node<'_>,
     function_nodes: &KindSet,
     code: &'s Source<'_>,
     namespaces_only: bool,
-    namespaces: &Namespaces<'_, '_>,
+    namespaces: &Namespaces<'s>,
 ) -> Vec<&'s str> {
-    let mut scopes = Vec::new();
-    let mut current = namespaces.parent(node);
-    while let Some(ancestor) = current {
+    let mut path = namespaces.at(node, code);
+    let mut classes = Vec::new();
+    for ancestor in std::iter::successors(node.parent_node(), |node| node.parent_node()) {
         if crate::complexity::is_function_boundary(ancestor, function_nodes) {
+            path = &[];
             break;
         }
-        let is_namespace = ancestor.kind_name() == "namespace_definition";
-        if CPP_SCOPE_NODE_TYPES.contains(&ancestor.kind_name())
-            && (is_namespace || !namespaces_only)
-            && !is_transparent_namespace(ancestor)
-        {
-            match ancestor.child_by_field_name("name") {
-                // `namespace a::b` names two scopes at once.
-                Some(name) => scopes.extend(scope_names(name, code).into_iter().rev()),
-                // An unnamed class ends the owner, as its members are reached through no name.
-                None => break,
-            }
+        if !namespaces_only && CPP_SCOPE_NODE_TYPES.contains(&ancestor.kind_name()) {
+            let Some(name) = ancestor.child_by_field_name("name") else {
+                path = &[];
+                break;
+            };
+            classes.extend(scope_names(name, code).into_iter().rev());
         }
-        current = namespaces.parent(ancestor);
     }
-    scopes.reverse();
-    scopes
+    path.iter()
+        .copied()
+        .chain(classes.into_iter().rev())
+        .collect()
 }
 
 /// The object a Ruby singleton method or singleton class names, unless it is `self`.
@@ -101,7 +91,7 @@ pub fn find_container_name(
     node: Node<'_>,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    namespaces: &Namespaces<'_, '_>,
+    namespaces: &Namespaces<'_>,
 ) -> Option<String> {
     let is_declared = is_function_declaration(node);
     // A function expression with a name of its own (`pick = function impl() {}`) is reported
@@ -204,7 +194,7 @@ fn object_owner(
     object: Node<'_>,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    namespaces: &Namespaces<'_, '_>,
+    namespaces: &Namespaces<'_>,
 ) -> Option<String> {
     let bound = unwrap_transparent_value_wrappers(object);
     let holder = bound.parent_node()?;
@@ -292,7 +282,7 @@ fn cpp_spelled_owner(
     qualified: Node<'_>,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    namespaces: &Namespaces<'_, '_>,
+    namespaces: &Namespaces<'_>,
 ) -> Option<String> {
     // A nested name (`ns::Rules::decide`) nests in its `name` field; the scopes on the way to the
     // innermost name are the owner. The name itself may hold `::` too (`operator std::string`), so
@@ -322,7 +312,7 @@ fn cpp_spelled_owner(
 /// The scopes as an owner, without the inline namespaces the file declares: one adds nothing when
 /// spelled (`mylib::v2::Thing` is `mylib::Thing`), as it adds nothing around a definition, while a
 /// plain namespace of the same name elsewhere stays.
-fn spell_cpp_scopes(scopes: Vec<&str>, namespaces: &Namespaces<'_, '_>) -> Option<String> {
+fn spell_cpp_scopes(scopes: Vec<&str>, namespaces: &Namespaces<'_>) -> Option<String> {
     let mut resolved: Vec<&str> = Vec::new();
     for scope in scopes {
         let is_inline = namespaces
@@ -337,146 +327,127 @@ fn spell_cpp_scopes(scopes: Vec<&str>, namespaces: &Namespaces<'_, '_>) -> Optio
 }
 
 #[derive(Default)]
-pub struct Namespaces<'t, 's> {
+pub struct Namespaces<'s> {
     inline: Vec<(Vec<&'s str>, &'s str)>,
-    guarded: rustc_hash::FxHashMap<usize, (Node<'t>, usize)>,
-}
-
-impl<'tree> Namespaces<'tree, '_> {
-    // Directives can contain a scope change between two of their children.
-    // Attach the individual declarations, never a whole conditional group.
-    fn record_guarded_parent(&mut self, item: Node<'tree>, owner: Option<Node<'tree>>) {
-        let Some(owner) = owner else { return };
-        if item.kind_name().starts_with("preproc_") {
-            return;
-        }
-        let parent = std::iter::successors(item.parent_node(), |node| node.parent_node())
-            .find(|node| !node.kind_name().starts_with("preproc_"));
-        if parent.is_some_and(|node| node.start_byte() < owner.start_byte()) {
-            self.guarded.insert(item.id(), (owner, item.start_byte()));
-        }
-    }
-
-    fn parent<'t>(&'t self, node: Node<'t>) -> Option<Node<'t>> {
-        self.guarded
-            .get(&node.id())
-            .map(|&(owner, _)| owner)
-            .or_else(|| node.parent_node())
-    }
+    paths: Vec<Namespace<'s>>,
+    changes: Vec<(usize, usize)>,
 }
 
 #[derive(Default)]
-struct GuardedScopes<'t> {
-    open: Vec<Node<'t>>,
-    alternatives: Vec<Alternative<'t>>,
+struct Namespace<'s> {
+    parent: Scope,
+    names: Vec<&'s str>,
 }
 
-struct Alternative<'t> {
-    end: usize,
-    initial: Vec<Node<'t>>,
-    prior: Vec<Node<'t>>,
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Scope {
+    depth: usize,
+    path: usize,
 }
 
-pub fn find_namespaces<'t, 's>(root: Node<'t>, code: &'s Source<'_>) -> Namespaces<'t, 's> {
-    let mut found = Namespaces::default();
-    if crate::tree_index::language_name() != "cpp" {
-        return found;
-    }
-    let mut guards = GuardedScopes::default();
-    let mut pending = vec![(root, Vec::new(), None)];
-    while let Some((item, path, branch_start)) = pending.pop() {
-        guards.enter(item, branch_start);
-        if item.kind_name() == "conditional_body_close" {
-            guards.open.pop();
-            continue;
+impl<'s> Namespaces<'s> {
+    fn at(&self, node: Node<'_>, code: &Source<'_>) -> &[&'s str] {
+        if self.changes.is_empty() {
+            return &[];
         }
-        found.record_guarded_parent(item, guards.open.last().copied());
-        let (scope, path) = match item.kind_name() {
-            "namespace_definition" => {
-                let Some(body) = item.child_by_field_name("body") else {
-                    continue;
-                };
-                (body, enter_namespace(item, &path, &mut found.inline, code))
+        let at = code.cpp_offset(node.start_byte());
+        let end = self.changes.partition_point(|&(offset, _)| offset <= at);
+        self.changes[..end]
+            .last()
+            .map_or(&[], |&(_, path)| &self.paths[path].names)
+    }
+}
+
+pub fn find_namespaces<'s>(root: Node<'_>, code: &'s Source<'_>) -> Namespaces<'s> {
+    let openings = namespace_openings(root, code);
+    if openings.is_empty() {
+        return Namespaces::default();
+    }
+    let mut found = Namespaces {
+        paths: vec![Namespace::default()],
+        ..Namespaces::default()
+    };
+    let mut current = Scope::default();
+    let mut branches = Branches::default();
+    crate::cpp::visit_scope_events(code.cpp_text(), |at, event| {
+        let before = current.path;
+        match event {
+            ScopeEvent::Open => {
+                if let Some(&node) = openings.get(&at) {
+                    let names = enter_namespace(
+                        node,
+                        &found.paths[current.path].names,
+                        &mut found.inline,
+                        code,
+                    );
+                    found.paths.push(Namespace {
+                        parent: current,
+                        names,
+                    });
+                    current.path = found.paths.len() - 1;
+                }
+                current.depth += 1;
             }
-            "linkage_specification" => (item.child_by_field_name("body").unwrap_or(item), path),
-            _ if holds_namespaces_without_scope(item) => (item, path),
-            _ => continue,
-        };
-        if scope.kind_name() == "conditional_body_open" {
-            guards.open.push(item);
-        } else {
-            pending.extend(named_children(scope).into_iter().rev().map(|child| {
-                (
-                    child,
-                    path.clone(),
-                    is_alternative_arm(child).then(|| guards.open.clone()),
-                )
-            }));
+            ScopeEvent::Close => {
+                current.depth = current.depth.saturating_sub(1);
+                let parent = found.paths[current.path].parent;
+                if current.depth == parent.depth {
+                    current = parent;
+                }
+            }
+            ScopeEvent::If => branches.start(current),
+            ScopeEvent::Else => branches.next(&mut current),
+            ScopeEvent::Endif => branches.finish(&mut current),
         }
-    }
-    guards.recover_closing_braces(&mut found, code);
+        if current.path != before {
+            found.changes.push((at, current.path));
+        }
+    });
     found
 }
 
-impl<'t> GuardedScopes<'t> {
-    // Recovery can leave a namespace opener in the tree but consume its closing
-    // brace as an error. Limit only those links by the lexical brace pairs.
-    fn recover_closing_braces(&mut self, found: &mut Namespaces<'t, '_>, code: &Source<'_>) {
-        self.finish_arms(usize::MAX);
-        if self.open.is_empty() {
-            return;
-        }
-        let mut ends = rustc_hash::FxHashMap::default();
-        let mut starts = rustc_hash::FxHashMap::default();
-        for owner in &self.open {
-            if let Some(body) = owner.child_by_field_name("body") {
-                starts.insert(code.utf8_offset(body.start_byte()), owner.id());
+fn namespace_openings<'t>(
+    root: Node<'t>,
+    code: &Source<'_>,
+) -> rustc_hash::FxHashMap<usize, Node<'t>> {
+    let mut openings = rustc_hash::FxHashMap::default();
+    if crate::tree_index::language_name() != "cpp" {
+        return openings;
+    }
+    crate::tree_index::visit_named_nodes(root, |node| {
+        if node.kind_name() == "namespace_definition" {
+            if let Some(body) = node.child_by_field_name("body") {
+                openings.insert(code.cpp_offset(body.start_byte()), node);
             }
         }
-        crate::cpp::visit_brace_pairs(code.code, |start, end| {
-            if let Some(&id) = starts.get(&start) {
-                ends.insert(id, end);
-            }
-        });
-        found.guarded.retain(|_, (owner, start)| {
-            ends.get(&owner.id())
-                .is_none_or(|&end| code.utf8_offset(*start) < end)
-        });
+    });
+    openings
+}
+
+#[derive(Default)]
+struct Branches(Vec<(Scope, Scope)>);
+
+impl Branches {
+    fn start(&mut self, initial: Scope) {
+        self.0.push((initial, initial));
     }
 
-    fn finish_arms(&mut self, position: usize) {
-        // A branch containing only includes or declarations contributes no braces.
-        // Keep the last branch that changed the stack for code after the group.
-        while self
-            .alternatives
-            .last()
-            .is_some_and(|arm| arm.end <= position)
-        {
-            let arm = self.alternatives.pop().unwrap();
-            if self.open == arm.initial {
-                self.open = arm.prior;
+    fn next(&mut self, current: &mut Scope) {
+        if let Some((initial, previous)) = self.0.last_mut() {
+            if current != initial {
+                *previous = *current;
             }
+            *current = *initial;
         }
     }
 
-    fn enter(&mut self, item: Node<'t>, branch_start: Option<Vec<Node<'t>>>) {
-        self.finish_arms(item.start_byte());
-        if let Some(initial) = branch_start {
-            // A branch without its own closing brace must not resurrect a scope
-            // closed in the preceding arm of the same conditional.
-            if self.open.len() < initial.len()
-                && !named_children(item)
-                    .iter()
-                    .any(|child| child.kind_name() == "conditional_body_close")
-            {
-                return;
+    // When the last arm has no net brace change, the last arm that changed
+    // scope determines the path after #endif.
+    fn finish(&mut self, current: &mut Scope) {
+        if let Some((initial, previous)) = self.0.pop() {
+            if *current == initial {
+                *current = previous;
             }
-            let prior = std::mem::replace(&mut self.open, initial.clone());
-            self.alternatives.push(Alternative {
-                end: item.end_byte(),
-                initial,
-                prior,
-            });
         }
     }
 }
@@ -504,7 +475,13 @@ fn enter_namespace<'s>(
     let Some(name) = namespace.child_by_field_name("name") else {
         return inner_path;
     };
-    for (part, is_inline) in namespace_parts(name, is_transparent_namespace(namespace), code) {
+    for (part, is_inline) in namespace_parts(
+        name,
+        namespace
+            .child(0)
+            .is_some_and(|first| first.kind_name() == "inline"),
+        code,
+    ) {
         if is_inline {
             found.push((inner_path.clone(), part));
         } else {
@@ -539,30 +516,15 @@ fn namespace_parts<'s>(
     parts
 }
 
-fn is_alternative_arm(node: Node<'_>) -> bool {
-    matches!(
-        node.kind_name(),
-        "preproc_else" | "preproc_elif" | "preproc_elifdef"
-    )
-}
-
-fn holds_namespaces_without_scope(node: Node<'_>) -> bool {
-    node.kind_name().starts_with("preproc_")
-        || matches!(
-            node.kind_name(),
-            "translation_unit" | "declaration_list" | "export_declaration" | "ERROR"
-        )
-}
-
 /// The nearest class-like declaration around the function, unless something between them makes
 /// the function no member of it.
 fn enclosing_owner(
     node: Node<'_>,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    namespaces: &Namespaces<'_, '_>,
+    namespaces: &Namespaces<'_>,
 ) -> Option<String> {
-    let mut current = namespaces.parent(node);
+    let mut current = node.parent_node();
     // A C++ friend defined in a class belongs to the scopes around that class.
     let mut is_friend = false;
     while let Some(ancestor) = current {
@@ -579,12 +541,12 @@ fn enclosing_owner(
         {
             return None;
         }
-        if is_named_container(ancestor) {
+        if ancestor.is_named() && CONTAINER_NODE_TYPES.contains(&ancestor.kind_name()) {
             return spell_owner(ancestor, is_friend, function_nodes, code, namespaces);
         }
-        current = namespaces.parent(ancestor);
+        current = ancestor.parent_node();
     }
-    None
+    spell_cpp_scopes(namespaces.at(node, code).to_vec(), namespaces)
 }
 
 fn spell_owner(
@@ -592,7 +554,7 @@ fn spell_owner(
     is_friend: bool,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    namespaces: &Namespaces<'_, '_>,
+    namespaces: &Namespaces<'_>,
 ) -> Option<String> {
     let name = scope_names(container_name_node(container)?, code);
     if name.iter().any(|part| part.is_empty()) {
@@ -606,10 +568,8 @@ fn spell_owner(
     // nested in.
     let mut owner = enclosing_cpp_scopes(container, function_nodes, code, is_friend, namespaces);
     // Only a class spelled with a qualifier (`class ns::Box<int>`) refers to scopes that exist; a
-    // plain name, or the parts of `namespace a::b`, declare new ones even when they repeat an
-    // enclosing name.
-    let is_qualified_class = name.len() > 1 && container.kind_name() != "namespace_definition";
-    if is_qualified_class && !is_friend {
+    // plain name declares a new one even when it repeats an enclosing name.
+    if name.len() > 1 && !is_friend {
         owner = merge_cpp_scopes(owner, name);
     } else if !is_friend {
         owner.extend(name);
@@ -633,22 +593,6 @@ fn ends_membership(ancestor: Node<'_>) -> bool {
                 }))
 }
 
-fn is_named_container(ancestor: Node<'_>) -> bool {
-    ancestor.is_named()
-        && !is_transparent_namespace(ancestor)
-        && CONTAINER_NODE_TYPES.contains(&ancestor.kind_name())
-}
-
-/// The members of an unnamed or inline C++ namespace are reached through the namespace around it,
-/// which is how a definition outside it spells them.
-fn is_transparent_namespace(node: Node<'_>) -> bool {
-    node.kind_name() == "namespace_definition"
-        && (node.child_by_field_name("name").is_none()
-            || node
-                .child(0)
-                .is_some_and(|first| first.kind_name() == "inline"))
-}
-
 /// The identifiers a name consists of: one, or those of a C++ `a::b`, whose separators, spacing,
 /// and comments are no part of it.
 fn scope_names<'s>(name: Node<'_>, code: &'s Source<'_>) -> Vec<&'s str> {
@@ -666,17 +610,7 @@ fn scope_names<'s>(name: Node<'_>, code: &'s Source<'_>) -> Vec<&'s str> {
             .flat_map(|part| scope_names(part, code))
             .collect();
     }
-    let parts: Vec<Node<'_>> = named_children(name)
-        .into_iter()
-        .filter(|part| !part.is_extra())
-        .collect();
-    if name.kind_name() != "nested_namespace_specifier" || parts.is_empty() {
-        return vec![node_text(name, code)];
-    }
-    parts
-        .into_iter()
-        .flat_map(|part| scope_names(part, code))
-        .collect()
+    vec![node_text(name, code)]
 }
 
 fn container_name_node(container: Node<'_>) -> Option<Node<'_>> {
