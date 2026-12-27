@@ -82,20 +82,17 @@
     "@tsconfig/bun": "1.0.10",
     "@tsconfig/node-lts": "24.0.0",
     "@tsconfig/node-ts": "23.6.4",
-    "@types/bun": "1.4.5",
-    "@types/node": "25.9.4",
+    "@types/bun": "1.5.0",
+    "@types/node": "26.6.12",
     "@willbooster/oxlint-config": "1.4.9",
     "@willbooster/wb": "24.6.0",
     "build-ts": "21.0.47",
     "lefthook": "2.3.2",
-    "oxlint": "1.97.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "semantic-release": "25.0.5",
-    "vitest": "4.1.9",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "semantic-release": "25.0.9",
+    "vitest": "5.1.2",
     "wrangler": "4.135.0"
-  },
-  "overrides": {
-    "cross-spawn": "7.1.0"
   },
   "engines": {
     "node": ">=24"

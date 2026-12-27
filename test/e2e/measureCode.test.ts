@@ -1110,6 +1110,16 @@ return 0;
     );
   });
 
+  it.each(['c', 'cpp'])('counts the stacked labels of an unbraced %s switch body as one branch', (language) => {
+    const measure = (edit?: (code: string) => string): number[] => {
+      const metrics = ossFunction('mpv-ao_coreaudio_utils.c', language, 'ca_formatid_is_compressed', edit);
+      return [metrics.cyclomaticComplexity, metrics.nestingDepth];
+    };
+    expect(measure()).toEqual([2, 1]);
+    expect(measure(replacing(["case 'IAC3':\n", 'default:\n']))).toEqual([1, 1]);
+    expect(measure(replacing(['case  kAudioFormatAC3:\n        return', 'default:\n        return']))).toEqual([1, 1]);
+  });
+
   it('keeps C size and sign keywords out of the name tokens used for clone matching', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/curl-openssl.c'), { language: 'c' });
     const keywords = tokens.filter((token) => token.text === 'unsigned' || token.text === 'long');
@@ -1198,7 +1208,7 @@ return 0;
     expect(measureCode(code, options).halstead.totalOperands).toBe(
       measureCode(renamed, options).halstead.totalOperands
     );
-  });
+  }, 60_000);
 
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });

@@ -234,6 +234,12 @@
     "path": "glib/gversionmacros.h.in"
   },
   {
+    "file": "mpv-ao_coreaudio_utils.c",
+    "repository": "https://github.com/mpv-player/mpv",
+    "commit": "e48ac7ce08462f5e33af6ef9deeac6fa87eef01e",
+    "path": "audio/out/ao_coreaudio_utils.c"
+  },
+  {
     "file": "curl-nonblock.c",
     "repository": "https://github.com/curl/curl",
     "commit": "400fffa90f30c7a2dc762fa33009d24851bd2016",
