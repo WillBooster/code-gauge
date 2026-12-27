@@ -1505,6 +1505,14 @@ return 0;
     ]);
   });
 
+  it('counts conditions inside a C macro argument', () => {
+    expect(ossFunction('curl-lib1912.c', 'c', 'test')).toMatchObject({
+      cyclomaticComplexity: 16,
+      cognitiveComplexity: 32,
+      ncss: 31,
+    });
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

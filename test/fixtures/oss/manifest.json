@@ -604,5 +604,11 @@
     "repository": "https://github.com/gcc-mirror/gcc",
     "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
     "path": "libstdc++-v3/include/debug/map.h"
+  },
+  {
+    "file": "curl-lib1912.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "tests/libtest/lib1912.c"
   }
 ]
