@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   collectCrossFileDuplicationFileData,
   collectFunctionTokenSequences,
+  defaultMeasurer,
   measureCode,
   supportedLanguages,
 } from '../../src/index.js';
@@ -1199,16 +1200,481 @@ return 0;
     expect(tokens.filter((token) => token.text === 'extrawait').map((token) => token.kind)).toEqual(['id', 'id', 'id']);
   });
 
-  it('counts and anonymizes a C++ directive name inside a template argument', () => {
+  it('counts and anonymizes a C++ directive name inside a template argument', async () => {
     const code = readFixture('oss/fmt-base.h');
     const options = { language: 'cpp' } as const;
-    const { tokens } = collectCrossFileDuplicationFileData(code, options);
-    expect(tokens.find((token) => token.text === '__cpp_char8_t')?.kind).toBe('id');
     const renamed = replacing(['#ifdef __cpp_char8_t', '#ifdef other'])(code);
-    expect(measureCode(code, options).halstead.totalOperands).toBe(
-      measureCode(renamed, options).halstead.totalOperands
-    );
+    const [{ metrics, crossFileData }, control] = await Promise.all([
+      defaultMeasurer.measureWithCrossFileDataAsync(code, options),
+      defaultMeasurer.measureAsync(renamed, options),
+    ]);
+    expect(metrics.lines.total).toBeGreaterThan(0);
+    expect(crossFileData.tokens.find((token) => token.text === '__cpp_char8_t')?.kind).toBe('id');
+    expect(metrics.halstead.totalOperands).toBe(control.halstead.totalOperands);
   }, 60_000);
+
+  it('counts Java module directives as individual statements', () => {
+    expect(measureCode(readFixture('oss/gson-module-info.java'), { language: 'java' }).ncssCount).toBe(8);
+  });
+
+  it('counts a Go select receive once with its case', () => {
+    expect(ossFunction('sync-semaphore.go', 'go', 'Acquire').ncss).toBe(43);
+  });
+
+  it('leaves a Go function under a computed map key unnamed', () => {
+    expect(ossFunction('yaegi-typecheck.go', 'go', 217).name).toBeUndefined();
+  });
+
+  it('preserves Go package and type names in composite literals and allocations', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/gin-1.9.1-gin.go'), { language: 'go' });
+    for (const [line, name] of [
+      [35, 'net'],
+      [233, 'Params'],
+      [331, 'node'],
+    ] as const) {
+      expect(tokens.find((token) => token.startRow === line - 1 && token.text === name)?.kind).toBe('text');
+    }
+  });
+
+  it.each([
+    ['go-expvar.go', 375, 'runtime', 9],
+    ['go-flag.go', 946, 'time', 20],
+  ] as const)('keeps the package qualifier in the allocation type in %s', (file, line, qualifier, operands) => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(readFixture(`oss/${file}`), {
+      language: 'go',
+    });
+    expect(metrics.functions.find((fn) => fn.startLine === line - 1)?.halstead.totalOperands).toBe(operands);
+    expect(crossFileData.tokens.find((t) => t.startRow === line - 1 && t.text === qualifier)?.kind).toBe('text');
+  });
+
+  it('keeps a parenthesized Python wildcard irrefutable under as', () => {
+    expect(ossFunction('koreo-prepare.py', 'python', 'prepare_resource_function').cyclomaticComplexity).toBe(27);
+  });
+
+  it('anonymizes a Kotlin bound callable receiver', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/elmslie-OperationsBuilder.kt'), {
+      language: 'kotlin',
+    });
+    expect(tokens.find((token) => token.startRow === 10 && token.text === 'list')?.kind).toBe('id');
+  });
+
+  it('treats C# accessor names as keywords', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(
+      readFixture('oss/foxtunes-RateLimiter.cs'),
+      { language: 'csharp' }
+    );
+    expect(metrics.halstead.totalOperands).toBe(115);
+    expect(crossFileData.tokens.find((token) => token.text === 'get')?.kind).toBe('text');
+  });
+
+  it('excludes Java interface declarations from duplicate statement runs', () => {
+    const metrics = measureCode(readFixture('oss/guava-ReferenceEntry.java'), { language: 'java' });
+    expect(metrics.duplication.duplicateLineCount).toBe(0);
+  });
+
+  it('keeps C# attribute targets out of the operands and variable names', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(
+      readFixture('oss/efcore-ValueComparer.cs'),
+      { language: 'csharp' }
+    );
+    expect(metrics.halstead.totalOperands).toBe(586);
+    expect(crossFileData.tokens.find((t) => t.startRow === 265 && t.text === 'field')?.kind).toBe('text');
+  });
+
+  it('expands TypeScript shorthand properties spelled like contextual keywords', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/vue-collectionHandlers.ts'), {
+      language: 'typescript',
+    });
+    const start = tokens.findIndex((t) => t.startRow === 193 && t.text === 'get');
+    expect(tokens.slice(start, start + 3).map((t) => [t.text, t.kind])).toEqual([
+      ['get', 'text'],
+      [':', 'text'],
+      ['get', 'id'],
+    ]);
+  });
+
+  it('keeps Java array dimensions together in class literals', () => {
+    const { duplication } = measureCode(readFixture('oss/spring-ObjectUtils.java'), { language: 'java' });
+    expect(duplication.duplicateLineCount).toBe(125);
+  });
+
+  it('preserves the return type in a C# delegate declaration', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/newtonsoft-DynamicProxyMetaObject.cs'), {
+      language: 'csharp',
+    });
+    expect(tokens.find((t) => t.startRow === 169 && t.text === 'DynamicMetaObject')?.kind).toBe('text');
+  });
+
+  it.each([
+    ['json-JsonTextReader.Async.cs', 'csharp', 'async'],
+    ['json-JsonTextReader.Async.cs', 'csharp', 'partial'],
+    ['ruby-retryable.rb', 'ruby', 'retry'],
+  ] as const)('excludes keywords from clone content names in %s (%s %s)', (file, language, keyword) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language });
+    const token = tokens.find((t) => t.text === keyword);
+    expect(token?.kind).toBe('text');
+    expect(token?.isName).toBeUndefined();
+  });
+
+  it('preserves a Java interface name in a qualified super call', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(
+      readFixture('oss/websocket-SubProtocolWebSocketHandler.java'),
+      { language: 'java' }
+    );
+    expect(tokens.find((t) => t.startRow === 252 && t.text === 'SmartLifecycle')?.kind).toBe('text');
+  });
+
+  it('counts each C# raw string as one operand', () => {
+    const file = 'runtime-Emitter.cs';
+    const name = 'EmitRangeAttribute';
+    const strings = ossFunction(file, 'csharp', name);
+    expect(strings.halstead.totalOperands).toBe(47);
+  });
+
+  it.each([
+    ['roaring-bitset.h', 'roaring::api', 10],
+    ['config-configreport.h', 'roaring::misc', 6],
+    ['containers-bitset.h', 'roaring::internal', 17],
+  ] as const)('keeps C++ namespace owners across separately guarded braces in %s', (file, owner, count) => {
+    const { functions } = measureCode(readFixture(`oss/${file}`), { language: 'cpp' });
+    expect(functions.map((fn) => fn.containerName)).toEqual(Array.from({ length: count }, () => owner));
+  });
+
+  it('keeps Go generic literal and call names distinct from variables', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(readFixture('oss/ssa-sparsemap.go'), {
+      language: 'go',
+    });
+    expect(metrics.duplication.duplicateLineCount).toBe(0);
+    expect(crossFileData.tokens.find((t) => t.startRow === 85 && t.text === 'newGenericSparseMap')?.kind).toBe('text');
+  });
+
+  it('excludes Go type arguments from variable reads', () => {
+    expect(ossFunction('tools-immutable.go', 'go', 'MapOf').depDegree).toBe(1);
+  });
+
+  it('keeps guarded linkage braces out of clone content names', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/leveldb-c.h'), { language: 'c' });
+    expect(tokens.filter((t) => t.text === '{' || t.text === '}').map((t) => t.isName)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('anonymizes Go parameters and loop variables named iota but preserves the constant', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/go-parser.go'), { language: 'go' });
+    expect(tokens.filter((t) => t.text === 'iota').map((t) => t.kind)).toEqual(['text', 'id', 'id', 'id', 'id', 'id']);
+  });
+
+  it('counts reads of Go locals named true or false only after their initializers', () => {
+    expect(ossFunction('aws-golang.go', 'go', 'injectGoSDK').depDegree).toBe(32);
+    expect(ossFunction('backup-pod_webhook.go', 'go', 'Default').depDegree).toBe(129);
+  });
+
+  it('limits Go interface parameter bindings to their method signatures', () => {
+    expect(ossFunction('tracker-tracker.go', 'go', 'NewFileTracker').halstead.totalOperands).toBe(66);
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/mapper-task_handler.go'), {
+      language: 'go',
+    });
+    expect(tokens.find((t) => t.startRow === 29 && t.text === 'job')?.kind).toBe('text');
+  });
+
+  it('counts Go dispatch tables and their keys as variable reads', () => {
+    expect(ossFunction('prometheus-info.go', 'go', 'combineWithInfoSeries').depDegree).toBe(139);
+  });
+
+  it.each([
+    ['template-escape.go', 831, 'c'],
+    ['pprof-proto.go', 271, 'b'],
+  ] as const)('anonymizes Go selectors used as dispatch keys in %s', (file, line, receiver) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language: 'go' });
+    expect(tokens.find((t) => t.startRow === line - 1 && t.text === receiver)?.kind).toBe('id');
+  });
+
+  it('counts Go selector receivers in dispatch keys as operands', () => {
+    expect(ossFunction('template-escape.go', 'go', 'contextAfterText').halstead.totalOperands).toBe(120);
+  });
+
+  it.each([
+    ['caddy-matchers.go', 1661, 1662],
+    ['response-staticresp.go', 420, 425],
+    ['proxy-command.go', 290, 295],
+  ] as const)('anonymizes Go locals named false in %s', (file, declaration, use) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language: 'go' });
+    for (const line of [declaration, use]) {
+      expect(tokens.find((t) => t.startRow === line - 1 && t.text === 'false')?.kind).toBe('id');
+    }
+  });
+
+  it('counts arguments passed to a Go package function declared after the call', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(readFixture('oss/webfront-make.go'), {
+      language: 'go',
+    });
+    expect(metrics.functions.find((fn) => fn.name === 'Make')?.depDegree).toBe(7);
+    expect(crossFileData.tokens.find((t) => t.startRow === 37 && t.text === 'method')?.kind).toBe('id');
+  });
+
+  it('treats arguments of a Go closure named make as values', () => {
+    expect(ossFunction('orbital-open.go', 'go', 'Init').depDegree).toBe(64);
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/rx-subject.go'), { language: 'go' });
+    expect(tokens.find((t) => t.startRow === 86 && t.text === 'age')?.kind).toBe('id');
+  });
+
+  it('matches repeated Go initializers that pass named constants to new', () => {
+    const metrics = measureCode(readFixture('oss/otel-logsdata_to_logservice.go'), { language: 'go' });
+    expect(metrics.duplication.duplicateLineCount).toBe(20);
+  });
+
+  it('counts Go type-switch variables passed to new as values', () => {
+    expect(ossFunction('ory-page_token.go', 'go', 'MarshalJSON').depDegree).toBe(43);
+  });
+
+  it('counts Go pointer initializers as reads of the supplied value', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(
+      readFixture('oss/controller-controller.go'),
+      { language: 'go' }
+    );
+    expect(metrics.functions.find((fn) => fn.name === 'reconcileHandler')?.depDegree).toBe(49);
+    expect(
+      crossFileData.tokens
+        .filter((t) => t.text === 'priority' && [486, 501, 505].includes(t.startRow))
+        .map((t) => t.kind)
+    ).toEqual(['id', 'id', 'id']);
+  });
+
+  it('excludes Go package qualifiers from variable reads when a declaration shadows the package', () => {
+    const { functions } = measureCode(readFixture('oss/crypto-public_key.go'), { language: 'go' });
+    expect(functions.find((fn) => fn.name === 'parseRSA')?.depDegree).toBe(19);
+    expect(functions.find((fn) => fn.name === 'parseDSA')?.depDegree).toBe(26);
+  });
+
+  it('excludes Go pointer type arguments from dependency counts', () => {
+    for (const name of ['scalar', 'nullableScalar']) {
+      expect(ossFunction('clickhouse-builders.go', 'go', name).depDegree).toBe(2);
+    }
+  });
+
+  it.each([
+    ['pulumix-ptr.go', 34, 'typeOf'],
+    ['modernize-maps.go', 283, 'is'],
+  ] as const)('preserves Go generic calls with pointer types in %s', (file, line, callee) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language: 'go' });
+    expect(tokens.find((t) => t.startRow === line - 1 && t.text === callee)?.kind).toBe('text');
+  });
+
+  it('resolves alternative C++ namespace openings independently', () => {
+    const { functions } = measureCode(readFixture('oss/tbb-tbb_assert_impl.h'), { language: 'cpp' });
+    expect(functions.map((fn) => fn.containerName)).toEqual(['tbb', 'tbb', 'tbb::internal']);
+  });
+
+  it('applies guarded C++ namespace changes across branches without braces', () => {
+    const { functions } = measureCode(readFixture('oss/dearxan-dearxan.h'), { language: 'cpp' });
+    expect(functions.filter((fn) => fn.name).map((fn) => fn.containerName)).toEqual([
+      ...Array.from({ length: 5 }, () => 'dearxan::DearxanResult'),
+      'dearxan',
+    ]);
+  });
+
+  it('does not carry unmatched C++ namespace openings past recovery errors', () => {
+    expect(ossFunction('tbb-scheduler.h', 'cpp', 628).containerName).toBe('tbb::internal::generic_scheduler');
+    const file = 'machine-msvc_ia32_common.h';
+    expect(ossFunction(file, 'cpp', 233).containerName).toBe('tbb::internal::cpu_ctl_env');
+    expect(ossFunction(file, 'cpp', 260).containerName).toBeUndefined();
+  });
+
+  it.each([
+    ['absl-casts.h', 101, 'absl'],
+    ['hash-raw_hash_set.h', 265, 'absl::container_internal'],
+    ['crc-crc32_x86_arm_combined_simd.h', 235, 'absl::crc_internal'],
+    ['statusor-statusor.h', 272, 'absl::StatusOr'],
+    ['parallel-parallel_scan.h', 33, 'tbb::pre_scan_tag'],
+    ['flow-_flow_graph_node_impl.h', 36, 'internal::function_input_queue'],
+    ['glm-type_vec3.inl', 842, 'glm::vec'],
+  ] as const)(
+    'keeps the namespace through C++ error recovery in %s',
+    (file, line, owner) => {
+      expect(ossFunction(file, 'cpp', line).containerName).toBe(owner);
+    },
+    30_000
+  );
+
+  it('excludes the name of a local record accessor from Java variable reads', () => {
+    expect(ossFunction('gson-Java17RecordTest.java', 'java', 'testAccessorIsCalled').depDegree).toBe(0);
+  });
+
+  it('counts standalone C++ macro calls without semicolons as statements', () => {
+    expect(ossFunction('gmock-gmock.cc', 'cpp', 'InitGoogleMockImpl').ncss).toBe(17);
+    expect(ossFunction('spdlog-logger-inl.h', 'cpp', 'sink_it_').ncss).toBe(8);
+  });
+
+  it('counts C++ macro statements inside conditional branches', () => {
+    const metrics = measureCode(readFixture('oss/qtkeychain-libsecret.cpp'), { language: 'cpp' });
+    expect(metrics.functions.find((fn) => fn.name === 'writePassword')?.ncss).toBe(21);
+    expect(metrics.ncssCount).toBe(211);
+  });
+
+  it('keeps C++ functions after prefixed macro calls in xxHash', { timeout: 60_000 }, () => {
+    const { functions } = measureCode(readFixture('oss/redis-xxhash.h'), { language: 'cpp' });
+    expect(functions.map((fn) => fn.name)).toEqual(
+      expect.arrayContaining([
+        'XXH3_scrambleAcc_avx512',
+        'XXH3_scrambleAcc_neon',
+        'XXH3_scrambleAcc_vsx',
+        'XXH3_scrambleAcc_lsx',
+        'XXH3_scrambleAcc_lasx',
+        'XXH3_scrambleAcc_rvv',
+        'XXH3_scalarScrambleRound',
+      ])
+    );
+  });
+
+  it('counts calls to a parenthesized C callback that returns a pointer', () => {
+    expect(ossFunction('jemalloc-inlines.h', 'c', 'imalloc_fastpath').depDegree).toBe(33);
+  });
+
+  it.each([
+    ['openexr-ImfOutputPart.h', 17],
+    ['torch-NodeCreationHooks.h', 14],
+    ['torch-SavedTensorHooks.h', 25],
+  ] as const)('counts C++ member declarations in %s without inventing a function', (file, statements) => {
+    const metrics = measureCode(readFixture(`oss/${file}`), { language: 'cpp' });
+    expect(metrics.functions).toEqual([]);
+    expect(metrics.ncssCount).toBe(statements);
+  });
+
+  it('keeps an exported C++ struct with a nested enum out of the function list', () => {
+    expect(measureCode(readFixture('oss/arrow-type_fwd.h'), { language: 'cpp' }).functions).toEqual([]);
+  });
+
+  it('excludes C++ member declarations in an exported class from duplicate blocks', () => {
+    const metrics = measureCode(readFixture('oss/openexr-ImfChannelList.h'), { language: 'cpp' });
+    expect(metrics.duplication.duplicateLineCount).toBe(0);
+  });
+
+  it('preserves C++ namespace names around visibility macros', () => {
+    const { functions } = measureCode(readFixture('oss/gcc-charconv.h'), { language: 'cpp' });
+    expect(functions.map((fn) => fn.containerName)).toEqual(['std::__detail', 'std::__detail']);
+  });
+
+  it.each([
+    ['gcc-stl_pair.h', 323, 'std::pair'],
+    ['gcc-stl_bvector.h', 774, 'std::vector'],
+    ['gcc-debug-map.h', 97, 'std::__debug::map'],
+    ['gcc-unique_ptr.h', 488, 'std::unique_ptr'],
+    ['gcc-allocator.h', 166, 'std::allocator'],
+    ['gcc-shared_ptr_base.h', 755, 'std::_Sp_counted_ptr_inplace'],
+    ['gcc-tr1-shared_ptr.h', 329, 'std::tr1::__shared_count'],
+    ['gcc-safe_iterator.h', 150, '__gnu_debug::_Safe_iterator'],
+  ] as const)('retains the enclosing C++ class in %s', (file, line, owner) => {
+    expect(ossFunction(file, 'cpp', line).containerName).toBe(owner);
+  });
+
+  it('retains the C++ bitwise operators after an annotated enum', () => {
+    const { functions } = measureCode(readFixture('oss/gcc-ios_base.h'), { language: 'cpp' });
+    expect(functions.filter((fn) => fn.startLine >= 84 && fn.startLine <= 99).map((fn) => fn.name)).toEqual([
+      'operator&',
+      'operator|',
+      'operator^',
+      'operator~',
+    ]);
+  });
+
+  it.each([
+    ['gcc-istream.tcc', 100, '_M_extract'],
+    ['gcc-random.tcc', 2174, '__generate_impl'],
+    ['gcc-sso_string_base.h', 439, '_M_construct'],
+  ] as const)('recognizes C++ definitions around block macros in %s', (file, line, name) => {
+    expect(ossFunction(file, 'cpp', line).name).toBe(name);
+  });
+
+  it('keeps doctest functions with qualified macro parameter types', { timeout: 60_000 }, () => {
+    const { functions } = measureCode(readFixture('oss/nlohmann-json-doctest.h'), { language: 'cpp' });
+    const names = new Map(functions.map((fn) => [fn.startLine, fn.name]));
+    expect([1073, 1106, 1142, 1354, 1702].map((line) => names.get(line))).toEqual([
+      'convert',
+      'toString',
+      'toString',
+      'stringifyBinaryExpr',
+      'unary_assert',
+    ]);
+  });
+
+  it('counts conditions inside a C macro argument', () => {
+    expect(ossFunction('curl-lib1912.c', 'c', 'test')).toMatchObject({
+      cyclomaticComplexity: 16,
+      cognitiveComplexity: 32,
+      ncss: 31,
+    });
+  });
+
+  it('keeps built-in Rust type names verbatim among macro tokens', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
+    const kinds = (text: string): Set<string> =>
+      new Set(tokens.filter((token) => token.text === text).map((token) => token.kind));
+    expect(kinds('u16')).toEqual(new Set(['text']));
+    expect(kinds('ReadU16')).toEqual(new Set(['id']));
+  });
+
+  it('anonymizes the built-in type at the start of the Rust path i64::MAX', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/serde_json-number.rs'), {
+      language: 'rust',
+    });
+    expect(tokens.find((token) => token.startRow === 83 && token.text === 'i64')?.kind).toBe('id');
+  });
+
+  it('takes the kinds of Rust macro fragments for keywords, not names', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
+    const specifiers = tokens.filter((token) => token.startRow === 12 && token.text === 'ident');
+    expect(specifiers.map((token) => [token.kind, token.isName])).toEqual([
+      ['text', undefined],
+      ['text', undefined],
+    ]);
+  });
+
+  it('counts no dependencies on the built-in types among Rust macro tokens', () => {
+    const file = 'zerovec-derive-varule.rs';
+    expect(ossFunction(file, 'rust', 'derive_impl').depDegree).toBe(
+      ossFunction(file, 'rust', 'derive_impl', (code) => code.replaceAll('usize', '_')).depDegree
+    );
+  });
+
+  it('does not count the sign that makes a mapped TypeScript type required as an operator', () => {
+    const code = readFixture('oss/type-fest-has-optional-keys.d.ts');
+    const options = { language: 'typescript' } as const;
+    expect(measureCode(code, options).halstead.totalOperators).toBe(
+      measureCode(replacing([']-?: ', ']: '])(code), options).halstead.totalOperators
+    );
+  });
+
+  it('does not count the module name of a Python future import as an operand', () => {
+    const code = readFixture('oss/poetry-layout.py');
+    const plain = replacing(['from __future__ import annotations\n', 'import annotations\n'])(code);
+    expect(measureCode(code, { language: 'python' }).halstead.totalOperands).toBe(
+      measureCode(plain, { language: 'python' }).halstead.totalOperands
+    );
+  });
+
+  it('counts reads of a parenthesized Python loop variable', () => {
+    expect(ossFunction('pywallet-WalletServer.py', 'python', 'flatten_tuple').depDegree).toBe(4);
+  });
+
+  it('counts no dependencies on the type names in the annotations of Python parameters', () => {
+    const plain = replacing(
+      ['project: str,', 'project,'],
+      ['version: str = "0.1.0"', 'version="0.1.0"'],
+      ['description: str = ""', 'description=""'],
+      ['readme_format: str = "md"', 'readme_format="md"'],
+      ['author: str | None = None', 'author=None'],
+      ['license: str | None = None', 'license=None'],
+      ['python: str | None = None', 'python=None'],
+      ['        dependencies: Mapping[str, str | Mapping[str, Any]] | None = None', '        dependencies=None'],
+      ['dev_dependencies: Mapping[str, str | Mapping[str, Any]] | None = None', 'dev_dependencies=None']
+    );
+    expect(ossFunction('poetry-layout.py', 'python', '__init__').depDegree).toBe(
+      ossFunction('poetry-layout.py', 'python', '__init__', plain).depDegree
+    );
+  });
 
   it('keeps C# attribute names verbatim at member and assembly scope', () => {
     const code = '[assembly: Alpha("v")]\n[Beta]\nclass A { [Gamma] void F() { var delta = 1; } }\n';
@@ -1537,6 +2003,17 @@ describe('measureCode: conditional directives as written', () => {
     expect(ossFunction('vim-edit.c', 'c', 'cursor_up_inner').cognitiveComplexity).toBe(control.cognitiveComplexity + 5);
   }, 60_000);
 
+  it('counts the statements of an else-if link that starts and ends in an #if arm as without the directives', () => {
+    const file = 'nginx-ngx_stream_access_module.c';
+    const plain = replacing(
+      ['#if (NGX_HAVE_UNIX_DOMAIN)\n    } else if (value[1].len == 5', '    } else if (value[1].len == 5'],
+      ['        cidr.family = AF_UNIX;\n#endif\n', '        cidr.family = AF_UNIX;\n']
+    );
+    expect(ossFunction(file, 'c', 'ngx_stream_access_rule').ncss).toBe(
+      ossFunction(file, 'c', 'ngx_stream_access_rule', plain).ncss
+    );
+  });
+
   it('scores one path for a case whose first statement is in #if arms', () => {
     // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
     const comment =
@@ -1611,7 +2088,6 @@ describe('measureCode: conditional directives as written', () => {
     ['nlohmann-json-json.hpp', 'cpp'],
     ['nlohmann-json-json_v3_10_5.hpp', 'cpp'],
     ['nlohmann-json-doctest.h', 'cpp'],
-    ['fmt-base.h', 'cpp'],
     ['fmt-gtest.h', 'cpp'],
     ['sdl-SDL_endian.h', 'c'],
     ['llama-cpp-xxhash.h', 'c'],

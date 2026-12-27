@@ -138,7 +138,7 @@ pub(crate) static OPERAND_KINDS: KindSet = KindSet::new(&[
     "super",
     "super_expression",
     "base",
-    // C/C++/Rust/C# built-in types are leaves of their own node type, unlike Go's `type_identifier`.
+    // C/C++/C# built-in types are leaves of their own node type, unlike the `type_identifier` of Go and Rust.
     "primitive_type",
     "predefined_type",
     "boolean_type",
@@ -311,7 +311,9 @@ pub(crate) fn visit_halstead_token<'a>(
     if matches!(
         node.kind_name(),
         "comment" | "line_comment" | "block_comment"
-    ) {
+    ) || is_python_future_module(node, code)
+        || crate::util::is_non_operand_identifier(node, code)
+    {
         return false;
     }
 
@@ -344,20 +346,26 @@ pub(crate) fn visit_halstead_token<'a>(
         count(true, text);
     } else if OPERAND_KINDS.contains(node) {
         count(false, text);
-    } else if (operator_texts().contains(text) || OPERATOR_KINDS.contains(node))
-        && is_countable_contextual_token(node, text)
-    {
-        let key = if text.is_empty() {
-            operator_texts()
-                .get(node.kind_name())
-                .copied()
-                .unwrap_or(text)
-        } else {
-            text
-        };
+    } else if let Some(key) = operator_key(node, text) {
         count(true, key);
     }
     false
+}
+
+fn operator_key<'a>(node: Node<'_>, text: &'a str) -> Option<&'a str> {
+    if !(operator_texts().contains(text) || OPERATOR_KINDS.contains(node))
+        || !is_countable_contextual_token(node, text)
+    {
+        return None;
+    }
+    Some(if text.is_empty() {
+        operator_texts()
+            .get(node.kind_name())
+            .copied()
+            .unwrap_or(text)
+    } else {
+        text
+    })
 }
 
 fn is_builtin_type(node: Node<'_>) -> bool {
@@ -407,7 +415,8 @@ pub(crate) fn is_atomic_operand(node: Node<'_>) -> bool {
     ATOMIC_OPERAND_KINDS.contains(node)
         || (matches!(node.kind_name(), "file" | "line" | "encoding")
             && crate::tree_index::language_name() == "ruby")
-        || (node.kind_name() == "raw_string_literal" && crate::tree_index::language_name() == "go")
+        || (node.kind_name() == "raw_string_literal"
+            && matches!(crate::tree_index::language_name(), "go" | "csharp"))
 }
 
 /// tree-sitter-c-sharp parses `nameof(x)` as an invocation of an identifier named `nameof`.
@@ -419,6 +428,20 @@ fn is_csharp_nameof_callee(node: Node<'_>, text: &str) -> bool {
                 && parent
                     .child_by_field_name("function")
                     .is_some_and(|callee| callee.id() == node.id())
+        })
+}
+
+/// `from __future__` spells a compiler directive, not a module the code uses.
+fn is_python_future_module(node: Node<'_>, code: &Source<'_>) -> bool {
+    node.kind_name() == "identifier"
+        && node_text(node, code) == "__future__"
+        && node.parent_node().is_some_and(|name| {
+            name.parent_node().is_some_and(|parent| {
+                parent.kind_name() == "import_from_statement"
+                    && parent
+                        .child_by_field_name("module_name")
+                        .is_some_and(|module| module.id() == name.id())
+            })
         })
 }
 
@@ -445,6 +468,15 @@ fn is_countable_contextual_token(node: Node<'_>, text: &str) -> bool {
         return node
             .parent_node()
             .is_some_and(|parent| parent.kind_name() == "default_expression");
+    }
+    if matches!(text, "-" | "+") {
+        // The sign of a TypeScript mapped type's `-?:`/`+?:` marks optionality.
+        return !node.parent_node().is_some_and(|parent| {
+            matches!(
+                parent.kind_name(),
+                "omitting_type_annotation" | "adding_type_annotation"
+            )
+        });
     }
     if text != "?" {
         return true;

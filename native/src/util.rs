@@ -78,6 +78,7 @@ impl SplicedCText {
 /// node "byte" offsets and columns are UTF-16 code units x 2; this maps them back to UTF-8 slices
 /// of the original string without allocating per node.
 pub struct Source<'a> {
+    pub go_bindings: std::cell::OnceCell<crate::go::Bindings>,
     csharp_headers: std::cell::OnceCell<Vec<(std::ops::Range<usize>, String, String)>>,
     pub csharp_arms: Option<std::cell::OnceCell<crate::csharp_arms::PhysicalArms>>,
     pub header_comments: Vec<std::ops::Range<usize>>,
@@ -92,6 +93,7 @@ impl<'a> Source<'a> {
     pub fn plain(code: &'a str) -> Self {
         Self {
             code,
+            go_bindings: Default::default(),
             csharp_headers: Default::default(),
             csharp_arms: None,
             header_comments: Vec::new(),
@@ -106,11 +108,20 @@ impl<'a> Source<'a> {
         source
     }
 
+    pub fn cpp_text(&self) -> &str {
+        self.spliced.as_ref().map_or(self.code, |s| &s.joined)
+    }
+
+    pub fn cpp_offset(&self, node_byte: usize) -> usize {
+        let at = self.utf8_offset(node_byte);
+        self.spliced.as_ref().map_or(at, |s| s.offset(at))
+    }
+
     pub fn directives(&self, csharp: bool) -> Vec<(std::ops::Range<usize>, String, String)> {
         if csharp {
             return self.csharp_headers().to_vec();
         }
-        let text = self.spliced.as_ref().map_or(self.code, |s| &s.joined);
+        let text = self.cpp_text();
         let mut headers = crate::cpp::Tokens::directives(text);
         if let Some(s) = &self.spliced {
             for (range, _, _) in &mut headers {
@@ -229,7 +240,7 @@ impl<'a> Source<'a> {
             gaps.extend(text.offsets.iter().map(|s| s.start..s.end));
         }
         if language == "cpp" && root.has_error() {
-            let text = self.spliced.as_ref().map_or(self.code, |text| &text.joined);
+            let text = self.cpp_text();
             let adjustments = crate::cpp::adjustments(text);
             let physical = |range: std::ops::Range<usize>| match &self.spliced {
                 Some(text) => text.physical_offset(range.start)..text.physical_offset(range.end),
@@ -373,20 +384,43 @@ pub fn source_text<'a>(start: usize, end: usize, code: &'a Source<'_>) -> &'a st
     text
 }
 
-/// Kotlin spells `true`, `false`, and `null` as plain identifiers, which the other grammars give
-/// literal node kinds of their own (an identifier with that text, e.g. Go's `null`, is a variable).
-pub fn is_kotlin_keyword_literal(node: Node<'_>, code: &Source<'_>) -> bool {
-    crate::tree_index::language_name() == "kotlin"
-        && node.kind_name() == "identifier"
-        && matches!(node_text(node, code), "true" | "false" | "null")
+pub fn is_verbatim_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
+    node.kind_name() == "identifier"
+        && match crate::tree_index::language_name() {
+            "kotlin" => matches!(node_text(node, code), "true" | "false" | "null"),
+            "go" => crate::go::is_constant(node, code) || is_non_operand_identifier(node, code),
+            "csharp" => is_non_operand_identifier(node, code),
+            _ => false,
+        }
+}
+
+pub fn is_non_operand_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
+    node.kind_name() == "identifier"
+        && node
+            .parent_node()
+            .is_some_and(|parent| match parent.kind_name() {
+                "accessor_declaration" | "attribute_target_specifier" => true,
+                "selector_expression" => crate::go::is_type_position(parent, code),
+                _ => false,
+            })
 }
 
 /// A contextual keyword used as a name can wrap the keyword token in C# and JavaScript.
 pub fn is_token(node: Node<'_>) -> bool {
     node.child_count() == 0
+        || (node.kind_name() == "dimensions"
+            && node.named_child_count() == 0
+            && node
+                .parent_node()
+                .and_then(|array| array.parent_node())
+                .is_some_and(|owner| owner.kind_name() == "class_literal"))
         || matches!(
             node.kind_name(),
-            "identifier" | "implicit_parameter" | "property_identifier"
+            "identifier"
+                | "implicit_parameter"
+                | "property_identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
         )
 }
 
@@ -504,4 +538,24 @@ pub fn is_kotlin_try_expression(node: Node<'_>) -> bool {
         && node
             .child(0)
             .is_some_and(|keyword| !keyword.is_named() && keyword.kind_name() == "try")
+}
+
+const RUST_PRIMITIVE_TYPES: &[&str] = &[
+    "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "usize", "isize", "f32",
+    "f64", "bool", "char", "str",
+];
+
+/// The Rust grammar spells built-in types among macro tokens as plain identifiers
+/// (`reader!(ReadU16, u16)`).
+pub(crate) fn is_rust_primitive_type_token(
+    node: Node<'_>,
+    parent: Node<'_>,
+    code: &Source<'_>,
+) -> bool {
+    matches!(
+        parent.kind_name(),
+        "token_tree" | "token_repetition" | "token_tree_pattern" | "token_repetition_pattern"
+    ) && node.kind_name() == "identifier"
+        && crate::tree_index::language_name() == "rust"
+        && RUST_PRIMITIVE_TYPES.contains(&node_text(node, code))
 }

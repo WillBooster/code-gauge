@@ -99,13 +99,6 @@ pub fn count_parameters(node: Node<'_>, code: &Source<'_>) -> usize {
     if parameters_node.kind_name() == "setter" {
         return 1;
     }
-    // A C# `params` array is spelled out as `type`/`name` fields of the parameter list itself.
-    let csharp_params_array_ids: FxHashSet<usize> = ["type", "name"]
-        .iter()
-        .flat_map(|field| find_children_by_field_name(parameters_node, field))
-        .map(|child| child.id())
-        .collect();
-
     // Ruby block-locals after `;` (`{ |x; memo| ... }`) occupy `locals` fields and receive no arguments.
     let block_local_ids: FxHashSet<usize> = find_children_by_field_name(parameters_node, "locals")
         .iter()
@@ -118,7 +111,6 @@ pub fn count_parameters(node: Node<'_>, code: &Source<'_>) -> usize {
     for child in named_children(parameters_node) {
         if crate::ncss::COMMENT_NODE_TYPES.contains(&child.kind_name())
             || child.kind_name() == "attribute_list"
-            || csharp_params_array_ids.contains(&child.id())
             || child.kind_name() == "self_parameter"
             || child.kind_name() == "receiver_parameter"
             || child.kind_name() == "block_parameter"
@@ -137,7 +129,7 @@ pub fn count_parameters(node: Node<'_>, code: &Source<'_>) -> usize {
             1
         };
     }
-    count + usize::from(!csharp_params_array_ids.is_empty())
+    count
 }
 
 /// C/C++ `int f(void)` has a `parameter_declaration` whose type is a bare `void` with no declarator.
@@ -582,7 +574,7 @@ fn value_keyed_type(declared: Node<'_>, code: &Source<'_>, depth: usize) -> bool
     }
     let resolved = resolve_named_type(declared, code);
     match resolved.kind_name() {
-        "map_type" | "slice_type" | "array_type" | "implicit_length_array_type" => true,
+        "map_type" | "slice_type" | "array_type" => true,
         "type_constraint" | "interface_type" | "type_elem" | "negated_type" => {
             // Method requirements restrict what a type does, not what it is, so only the type terms
             // decide. One value-keyed term is enough: a union admitting a map has no stable field
@@ -631,7 +623,7 @@ fn resolve_named_type<'t>(declared: Node<'t>, code: &Source<'t>) -> Node<'t> {
         visited.push(current.id());
         let next = match current.kind_name() {
             "generic_type" => current.child_by_field_name("type"),
-            // Go allows parentheses around a type; they name the type they hold.
+            "index_expression" => current.child_by_field_name("operand"),
             // Parentheses name the type they hold, and a nested literal of a pointer element type
             // elides the `&`, so both stand for the type they wrap.
             "parenthesized_type" | "pointer_type" => named_children(current).into_iter().next(),
@@ -647,7 +639,7 @@ fn resolve_named_type<'t>(declared: Node<'t>, code: &Source<'t>) -> Node<'t> {
 
 /// The type a name stands for, resolved through the scopes enclosing it, innermost first.
 fn lookup_declared_type<'t>(declared: Node<'t>, code: &Source<'t>) -> Option<Node<'t>> {
-    if declared.kind_name() != "type_identifier" {
+    if !matches!(declared.kind_name(), "type_identifier" | "identifier") {
         return None;
     }
     let name = node_text(declared, code);
@@ -777,9 +769,7 @@ fn key_type_of_literal_body<'t>(body: Node<'t>, code: &Source<'t>) -> Option<Nod
     let holder = resolve_named_type(declared, code);
     let element = match holder.kind_name() {
         "map_type" => holder.child_by_field_name("value"),
-        "slice_type" | "array_type" | "implicit_length_array_type" => {
-            holder.child_by_field_name("element")
-        }
+        "slice_type" | "array_type" => holder.child_by_field_name("element"),
         _ => None,
     }?;
     Some(instantiated_type_argument(element, declared, code).unwrap_or(element))
@@ -792,14 +782,23 @@ fn instantiated_type_argument<'t>(
     declared: Node<'t>,
     code: &Source<'t>,
 ) -> Option<Node<'t>> {
-    if element.kind_name() != "type_identifier" || declared.kind_name() != "generic_type" {
+    if element.kind_name() != "type_identifier" {
         return None;
     }
-    let base = declared.child_by_field_name("type")?;
+    let base = match declared.kind_name() {
+        "index_expression" => declared.child_by_field_name("operand")?,
+        "generic_type" => declared.child_by_field_name("type")?,
+        _ => return None,
+    };
     let declaration = find_declared_type_spec(base, node_text(base, code), code)?;
     let position = declared_type_parameters(declaration.child_by_field_name("type_parameters")?)
         .iter()
         .position(|(name, _)| node_text(*name, code) == node_text(element, code))?;
+    if declared.kind_name() == "index_expression" {
+        return find_children_by_field_name(declared, "index")
+            .get(position)
+            .copied();
+    }
     let argument =
         *binding_children(declared.child_by_field_name("type_arguments")?).get(position)?;
     Some(
@@ -1011,10 +1010,10 @@ pub fn is_value_group(node: Node<'_>) -> bool {
 fn is_target_group(node: Node<'_>) -> bool {
     matches!(
         node.kind_name(),
-        "pattern_list"
+        "expression_list"
             | "left_assignment_list"
-            | "tuple_pattern"
-            | "list_pattern"
+            | "tuple"
+            | "list"
             | "destructured_left_assignment"
     )
 }
@@ -1068,6 +1067,8 @@ pub fn find_parallel_assignment_target<'t>(value: Node<'t>) -> Option<(Node<'t>,
 /// nothing, so they are skipped. Values before every splat align from the left, and values after
 /// every splat align from the right against the targets that follow the starred one; a value with a
 /// splat on both sides, or one the star swallows, binds nothing knowable here.
+// code-gauge-allow functionCognitiveComplexity -- each arm is one alignment rule over the same counts and splat positions
+// code-gauge-allow functionNcss -- each arm is one alignment rule over the same counts and splat positions
 fn aligned_target<'t>(values: Node<'_>, value: Node<'_>, targets: Node<'t>) -> Option<Node<'t>> {
     let value_list = binding_children(values);
     let index = value_list
@@ -1076,10 +1077,7 @@ fn aligned_target<'t>(values: Node<'_>, value: Node<'_>, targets: Node<'t>) -> O
     let splat_before = value_list[..index].iter().any(is_splat);
     let splat_after = value_list[index + 1..].iter().any(is_splat);
     let trailing = value_list.len() - 1 - index;
-    let unpacks = matches!(
-        targets.kind_name(),
-        "pattern_list" | "tuple_pattern" | "list_pattern"
-    );
+    let unpacks = matches!(targets.kind_name(), "expression_list" | "tuple" | "list");
     let targets = binding_children(targets);
     let splats: Vec<usize> = targets
         .iter()
@@ -1136,7 +1134,7 @@ fn aligned_target<'t>(values: Node<'_>, value: Node<'_>, targets: Node<'t>) -> O
 fn is_splat(node: &Node<'_>) -> bool {
     matches!(
         node.kind_name(),
-        "splat_argument" | "rest_assignment" | "list_splat" | "list_splat_pattern"
+        "splat_argument" | "rest_assignment" | "list_splat"
     )
 }
 

@@ -262,5 +262,521 @@
     "repository": "https://github.com/freebsd/freebsd-src",
     "commit": "bdb74a7ae0d5a0204505dbd6e4053e22894179f7",
     "path": "sbin/nvmecontrol/nvmecontrol.h"
+  },
+  {
+    "file": "nginx-ngx_stream_access_module.c",
+    "repository": "https://github.com/nginx/nginx",
+    "commit": "e76b6746c92d8b1167f361977032d123f8f92393",
+    "path": "src/stream/ngx_stream_access_module.c"
+  },
+  {
+    "file": "type-fest-has-optional-keys.d.ts",
+    "repository": "https://github.com/sindresorhus/type-fest",
+    "commit": "50dae0b4fd17fadf8ce5fbd5a2cea5d1f09deef6",
+    "path": "source/has-optional-keys.d.ts"
+  },
+  {
+    "file": "tokio-read_int.rs",
+    "repository": "https://github.com/tokio-rs/tokio",
+    "commit": "4d71b417f4ee3494bb60addd280dd9bc212ce47b",
+    "path": "tokio/src/io/util/read_int.rs"
+  },
+  {
+    "file": "poetry-layout.py",
+    "repository": "https://github.com/python-poetry/poetry",
+    "commit": "3cc663a738522c90dc2b50fcadc74e39ada4b73a",
+    "path": "src/poetry/layouts/layout.py"
+  },
+  {
+    "file": "serde_json-number.rs",
+    "repository": "https://github.com/serde-rs/json",
+    "commit": "de8500740cdcabffb9734f503e4889def823cf10",
+    "path": "src/number.rs"
+  },
+  {
+    "file": "zerovec-derive-varule.rs",
+    "repository": "https://github.com/unicode-org/icu4x",
+    "commit": "898d79c69f37da7b45a15a5714663c9b59b3d928",
+    "path": "utils/zerovec/derive/src/varule.rs"
+  },
+  {
+    "file": "gson-module-info.java",
+    "repository": "https://github.com/google/gson",
+    "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd",
+    "path": "gson/src/main/java/module-info.java"
+  },
+  {
+    "file": "koreo-prepare.py",
+    "repository": "https://github.com/koreo-dev/koreo-core",
+    "commit": "2279c357f8132432555fc2c48c17909acb58d881",
+    "path": "src/koreo/resource_function/prepare.py"
+  },
+  {
+    "file": "sync-semaphore.go",
+    "repository": "https://github.com/golang/sync",
+    "commit": "1f920df1e8fcf601d1aaf0f2ea500e1d2ccce105",
+    "path": "semaphore/semaphore.go"
+  },
+  {
+    "file": "elmslie-OperationsBuilder.kt",
+    "repository": "https://github.com/vivid-money/elmslie",
+    "commit": "cd2b6720f09c831a155a2158684a2b818d357f34",
+    "path": "elmslie-core/src/commonMain/kotlin/money/vivid/elmslie/core/store/dsl/OperationsBuilder.kt"
+  },
+  {
+    "file": "yaegi-typecheck.go",
+    "repository": "https://github.com/traefik/yaegi",
+    "commit": "e622b4e3a12c394e0e784e0447a8bbfefb56b782",
+    "path": "interp/typecheck.go"
+  },
+  {
+    "file": "go-expvar.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/expvar/expvar.go"
+  },
+  {
+    "file": "go-flag.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/flag/flag.go"
+  },
+  {
+    "file": "guava-ReferenceEntry.java",
+    "repository": "https://github.com/google/guava",
+    "commit": "8828ed0cfa6f7c2b396982d87648854f5e8fc7a1",
+    "path": "guava/src/com/google/common/cache/ReferenceEntry.java"
+  },
+  {
+    "file": "efcore-ValueComparer.cs",
+    "repository": "https://github.com/dotnet/efcore",
+    "commit": "35e8842891a4c3dbbd5328457031a4e046b4463f",
+    "path": "src/EFCore/ChangeTracking/ValueComparer`.cs"
+  },
+  {
+    "file": "vue-collectionHandlers.ts",
+    "repository": "https://github.com/vuejs/core",
+    "commit": "2f58b13776679d67f1de87f45e148d72ea73ef9e",
+    "path": "packages/reactivity/src/collectionHandlers.ts"
+  },
+  {
+    "file": "spring-ObjectUtils.java",
+    "repository": "https://github.com/spring-projects/spring-framework",
+    "commit": "e10abffd4398bfd17280ced2a992d348c8f0de8a",
+    "path": "spring-core/src/main/java/org/springframework/util/ObjectUtils.java"
+  },
+  {
+    "file": "newtonsoft-DynamicProxyMetaObject.cs",
+    "repository": "https://github.com/JamesNK/Newtonsoft.Json",
+    "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+    "path": "Src/Newtonsoft.Json/Utilities/DynamicProxyMetaObject.cs"
+  },
+  {
+    "file": "json-JsonTextReader.Async.cs",
+    "repository": "https://github.com/JamesNK/Newtonsoft.Json",
+    "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+    "path": "Src/Newtonsoft.Json/JsonTextReader.Async.cs"
+  },
+  {
+    "file": "ruby-retryable.rb",
+    "repository": "https://github.com/lostisland/faraday-retry",
+    "commit": "89e39390f52974698a95d7be0ca04e786a77c770",
+    "path": "lib/faraday/retry/retryable.rb"
+  },
+  {
+    "file": "websocket-SubProtocolWebSocketHandler.java",
+    "repository": "https://github.com/spring-projects/spring-framework",
+    "commit": "e10abffd4398bfd17280ced2a992d348c8f0de8a",
+    "path": "spring-websocket/src/main/java/org/springframework/web/socket/messaging/SubProtocolWebSocketHandler.java"
+  },
+  {
+    "file": "runtime-Emitter.cs",
+    "repository": "https://github.com/dotnet/runtime",
+    "commit": "60629d14374c56f1cb51819049ad1fa529307f8d",
+    "path": "src/libraries/Microsoft.Extensions.Options/gen/Emitter.cs"
+  },
+  {
+    "file": "roaring-bitset.h",
+    "repository": "https://github.com/RoaringBitmap/CRoaring",
+    "commit": "2c11e65facb5841e1e879e8f561076ba0eda238c",
+    "path": "include/roaring/bitset/bitset.h"
+  },
+  {
+    "file": "ssa-sparsemap.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "f5502b774a978526436e7e00b1ddcdd37467d183",
+    "path": "src/cmd/compile/internal/ssa/sparsemap.go"
+  },
+  {
+    "file": "tools-immutable.go",
+    "repository": "https://github.com/golang/tools",
+    "commit": "505531a880e04a94d70ff66774a4ddb40834e8db",
+    "path": "gopls/internal/util/immutable/immutable.go"
+  },
+  {
+    "file": "leveldb-c.h",
+    "repository": "https://github.com/google/leveldb",
+    "commit": "29465588d3dfdc80fba5e198037582b8fdb5dd60",
+    "path": "include/leveldb/c.h"
+  },
+  {
+    "file": "go-parser.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/go/parser/parser.go"
+  },
+  {
+    "file": "prometheus-info.go",
+    "repository": "https://github.com/prometheus/prometheus",
+    "commit": "e35825187246efe0da4728c9b1819c4392affcdc",
+    "path": "promql/info.go"
+  },
+  {
+    "file": "template-escape.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/html/template/escape.go"
+  },
+  {
+    "file": "pprof-proto.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/cmd/vendor/github.com/google/pprof/profile/proto.go"
+  },
+  {
+    "file": "caddy-matchers.go",
+    "repository": "https://github.com/caddyserver/caddy",
+    "commit": "5d7ae8cad6598afddddab8fe68dcae058d67b0d6",
+    "path": "modules/caddyhttp/matchers.go"
+  },
+  {
+    "file": "response-staticresp.go",
+    "repository": "https://github.com/caddyserver/caddy",
+    "commit": "5d7ae8cad6598afddddab8fe68dcae058d67b0d6",
+    "path": "modules/caddyhttp/staticresp.go"
+  },
+  {
+    "file": "proxy-command.go",
+    "repository": "https://github.com/caddyserver/caddy",
+    "commit": "5d7ae8cad6598afddddab8fe68dcae058d67b0d6",
+    "path": "modules/caddyhttp/reverseproxy/command.go"
+  },
+  {
+    "file": "config-configreport.h",
+    "repository": "https://github.com/RoaringBitmap/CRoaring",
+    "commit": "2c11e65facb5841e1e879e8f561076ba0eda238c",
+    "path": "include/roaring/misc/configreport.h"
+  },
+  {
+    "file": "containers-bitset.h",
+    "repository": "https://github.com/RoaringBitmap/CRoaring",
+    "commit": "2c11e65facb5841e1e879e8f561076ba0eda238c",
+    "path": "include/roaring/containers/bitset.h"
+  },
+  {
+    "file": "controller-controller.go",
+    "repository": "https://github.com/kubernetes-sigs/controller-runtime",
+    "commit": "bce0ec74ad733525383567bced4e032b962d817c",
+    "path": "pkg/internal/controller/controller.go"
+  },
+  {
+    "file": "clickhouse-builders.go",
+    "repository": "https://github.com/grafana/clickhouse-datasource",
+    "commit": "d5258e377da9dc90ba7577108d19ea3d2edf8118",
+    "path": "pkg/converters/builders.go"
+  },
+  {
+    "file": "pulumix-ptr.go",
+    "repository": "https://github.com/pulumi/pulumi",
+    "commit": "e3d0a4128163f9d42ebd5671bc873e28b31582b5",
+    "path": "sdk/go/pulumix/ptr.go"
+  },
+  {
+    "file": "modernize-maps.go",
+    "repository": "https://github.com/golang/tools",
+    "commit": "505531a880e04a94d70ff66774a4ddb40834e8db",
+    "path": "go/analysis/passes/modernize/maps.go"
+  },
+  {
+    "file": "tbb-tbb_assert_impl.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "src/tbb/tbb_assert_impl.h"
+  },
+  {
+    "file": "dearxan-dearxan.h",
+    "repository": "https://github.com/tremwil/dearxan",
+    "commit": "53297a372caf4e27d6e0ee8db8589e03a051fa89",
+    "path": "include/dearxan.h"
+  },
+  {
+    "file": "tbb-scheduler.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "src/tbb/scheduler.h"
+  },
+  {
+    "file": "machine-msvc_ia32_common.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "include/tbb/machine/msvc_ia32_common.h"
+  },
+  {
+    "file": "absl-casts.h",
+    "repository": "https://github.com/abseil/abseil-cpp",
+    "commit": "c8713eceb8a95713b52c067c735ef4dd8cdba460",
+    "path": "absl/base/casts.h"
+  },
+  {
+    "file": "crc-crc32_x86_arm_combined_simd.h",
+    "repository": "https://github.com/abseil/abseil-cpp",
+    "commit": "c8713eceb8a95713b52c067c735ef4dd8cdba460",
+    "path": "absl/crc/internal/crc32_x86_arm_combined_simd.h"
+  },
+  {
+    "file": "statusor-statusor.h",
+    "repository": "https://github.com/abseil/abseil-cpp",
+    "commit": "c8713eceb8a95713b52c067c735ef4dd8cdba460",
+    "path": "absl/status/statusor.h"
+  },
+  {
+    "file": "parallel-parallel_scan.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "include/tbb/parallel_scan.h"
+  },
+  {
+    "file": "flow-_flow_graph_node_impl.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "include/tbb/internal/_flow_graph_node_impl.h"
+  },
+  {
+    "file": "glm-type_vec3.inl",
+    "repository": "https://github.com/g-truc/glm",
+    "commit": "6f14f4792a0cde5d0cf2c910506724d61cb95834",
+    "path": "glm/detail/type_vec3.inl"
+  },
+  {
+    "file": "gson-Java17RecordTest.java",
+    "repository": "https://github.com/google/gson",
+    "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd",
+    "path": "gson/src/test/java/com/google/gson/functional/Java17RecordTest.java"
+  },
+  {
+    "file": "redis-xxhash.h",
+    "repository": "https://github.com/redis/redis",
+    "commit": "a69622cf98a9dc4a18629b7603360e4e1cab0ed8",
+    "path": "deps/xxhash/xxhash.h"
+  },
+  {
+    "file": "jemalloc-inlines.h",
+    "repository": "https://github.com/jemalloc/jemalloc",
+    "commit": "54eaed1d8b56b1aa528be3bdd1877e59c56fa90c",
+    "path": "include/jemalloc/internal/jemalloc_internal_inlines_c.h"
+  },
+  {
+    "file": "hash-raw_hash_set.h",
+    "repository": "https://github.com/abseil/abseil-cpp",
+    "commit": "2065f4ded0558c6f89fee67c8e5228feb4eb960e",
+    "path": "absl/container/internal/raw_hash_set.h"
+  },
+  {
+    "file": "gcc-charconv.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/charconv.h"
+  },
+  {
+    "file": "gcc-stl_pair.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/stl_pair.h"
+  },
+  {
+    "file": "gcc-stl_bvector.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/stl_bvector.h"
+  },
+  {
+    "file": "gcc-debug-map.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/debug/map.h"
+  },
+  {
+    "file": "curl-lib1912.c",
+    "repository": "https://github.com/curl/curl",
+    "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
+    "path": "tests/libtest/lib1912.c"
+  },
+  {
+    "file": "crypto-public_key.go",
+    "repository": "https://github.com/golang/crypto",
+    "commit": "e08b06753d6a72f1fe375b6e0fefefb39917c165",
+    "path": "openpgp/packet/public_key.go"
+  },
+  {
+    "file": "openexr-ImfOutputPart.h",
+    "repository": "https://github.com/AcademySoftwareFoundation/openexr",
+    "commit": "486e238dd28ba6fed22528005b05f9f15bef0cc0",
+    "path": "src/lib/OpenEXR/ImfOutputPart.h"
+  },
+  {
+    "file": "pywallet-WalletServer.py",
+    "repository": "https://github.com/Brandon-T/PyWallet",
+    "commit": "6a848238072600b99bee6b15ff61c23d6e65c667",
+    "path": "WalletServer.py"
+  },
+  {
+    "file": "orbital-open.go",
+    "repository": "https://github.com/platform-engineering-labs/orbital-go",
+    "commit": "909db8307e726c5ad2c090268d110cb0292cc8be",
+    "path": "tree/open.go"
+  },
+  {
+    "file": "rx-subject.go",
+    "repository": "https://github.com/reactivego/rx",
+    "commit": "248bc7a97ed5e580eca654ec69f7c4d978dad671",
+    "path": "subject.go"
+  },
+  {
+    "file": "openexr-ImfChannelList.h",
+    "repository": "https://github.com/AcademySoftwareFoundation/openexr",
+    "commit": "486e238dd28ba6fed22528005b05f9f15bef0cc0",
+    "path": "src/lib/OpenEXR/ImfChannelList.h"
+  },
+  {
+    "file": "webfront-make.go",
+    "repository": "https://github.com/coscms/webfront",
+    "commit": "b91a3e2dcaa30b90eed4bb48a1b4e903400fca2d",
+    "path": "library/xhtml/make.go"
+  },
+  {
+    "file": "aws-golang.go",
+    "repository": "https://github.com/aws/amazon-cloudwatch-agent-operator",
+    "commit": "f279f83c96b1c64f3b646c12268b1ecd0903045e",
+    "path": "pkg/instrumentation/golang.go"
+  },
+  {
+    "file": "backup-pod_webhook.go",
+    "repository": "https://github.com/rclsilver-org/backup-controller",
+    "commit": "529ea10c1564982f937dbdf309b6914e75b8d1f9",
+    "path": "internal/webhook/v1/pod_webhook.go"
+  },
+  {
+    "file": "arrow-type_fwd.h",
+    "repository": "https://github.com/apache/arrow",
+    "commit": "ed2c261d9209e6e329f9b40a9ee446839aca5dd1",
+    "path": "cpp/src/arrow/type_fwd.h"
+  },
+  {
+    "file": "torch-NodeCreationHooks.h",
+    "repository": "https://github.com/pytorch/pytorch",
+    "commit": "cbd3bcd8140ae8c594e000e19fbfa8c0de08e590",
+    "path": "aten/src/ATen/NodeCreationHooks.h"
+  },
+  {
+    "file": "torch-SavedTensorHooks.h",
+    "repository": "https://github.com/pytorch/pytorch",
+    "commit": "cbd3bcd8140ae8c594e000e19fbfa8c0de08e590",
+    "path": "aten/src/ATen/SavedTensorHooks.h"
+  },
+  {
+    "file": "otel-logsdata_to_logservice.go",
+    "repository": "https://github.com/open-telemetry/opentelemetry-collector-contrib",
+    "commit": "f74d34fe3057a45a4db66d402f8db6a1d4b50786",
+    "path": "exporter/tencentcloudlogserviceexporter/logsdata_to_logservice.go"
+  },
+  {
+    "file": "ory-page_token.go",
+    "repository": "https://github.com/ory/hydra",
+    "commit": "4174065ffb052799890f7480f5360a877a67ffc1",
+    "path": "oryx/pagination/keysetpagination_v2/page_token.go"
+  },
+  {
+    "file": "tracker-tracker.go",
+    "repository": "https://github.com/open-telemetry/opentelemetry-collector-contrib",
+    "commit": "e976eb46e8efb7517ff02d533bc63daf74196dcf",
+    "path": "pkg/stanza/fileconsumer/internal/tracker/tracker.go"
+  },
+  {
+    "file": "mapper-task_handler.go",
+    "repository": "https://github.com/CaptainCodeman/datastore-mapper",
+    "commit": "cb380a4c4d1346c52668d235ae133b728c3fc2fb",
+    "path": "task_handler.go"
+  },
+  {
+    "file": "gmock-gmock.cc",
+    "repository": "https://github.com/google/googletest",
+    "commit": "9a8dffcca7a5e743dbb482c3487b126a43576d99",
+    "path": "googlemock/src/gmock.cc"
+  },
+  {
+    "file": "spdlog-logger-inl.h",
+    "repository": "https://github.com/gabime/spdlog",
+    "commit": "c8143c8df9ba3c3034be0e8f7b0a48409d1914d1",
+    "path": "include/spdlog/logger-inl.h"
+  },
+  {
+    "file": "qtkeychain-libsecret.cpp",
+    "repository": "https://github.com/frankosterfeld/qtkeychain",
+    "commit": "bf15b9a9ecec13f9edc3792ff49e537c7e15bb89",
+    "path": "qtkeychain/libsecret.cpp"
+  },
+  {
+    "file": "gcc-allocator.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/allocator.h"
+  },
+  {
+    "file": "gcc-ios_base.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/ios_base.h"
+  },
+  {
+    "file": "gcc-istream.tcc",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/istream.tcc"
+  },
+  {
+    "file": "gcc-random.tcc",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/random.tcc"
+  },
+  {
+    "file": "gcc-shared_ptr_base.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/shared_ptr_base.h"
+  },
+  {
+    "file": "gcc-unique_ptr.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/unique_ptr.h"
+  },
+  {
+    "file": "gcc-safe_iterator.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/debug/safe_iterator.h"
+  },
+  {
+    "file": "gcc-sso_string_base.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/ext/sso_string_base.h"
+  },
+  {
+    "file": "gcc-tr1-shared_ptr.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/tr1/shared_ptr.h"
   }
 ]

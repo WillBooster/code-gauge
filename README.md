@@ -27,7 +27,7 @@ npm install -g code-gauge
 code-gauge path/to/project
 ```
 
-The CLI scans JavaScript, JSX, TypeScript, TSX, Python, Go, Rust, Java, Kotlin, C#, Ruby, C, and
+The CLI scans JavaScript, JSX, TypeScript, TSX, Python 3, Go, Rust, Java, Kotlin, C#, Ruby, C, and
 C++ files. By default it skips generated, vendor, test, and tool directories (including
 `.cloudflare` and `.wrangler`) as well as
 [generated and excluded files](#excluded-files), and prints the top 10 refactoring candidates:
@@ -592,9 +592,12 @@ and similar) are intentionally not measured; see
 
 ## Supported languages
 
-Built-in parsers cover JavaScript, JSX, TypeScript, TSX, Python, Go, Rust, Java, Kotlin, C#, Ruby,
+Built-in parsers cover JavaScript, JSX, TypeScript, TSX, Python 3, Go, Rust, Java, Kotlin, C#, Ruby,
 C, and C++. The language set is fixed by design: every metric is calibrated per grammar, and
 supporting arbitrary grammars would mean shipping incomplete metrics for them.
+
+Python 2 syntax is unsupported. Tuple parameters can give a function the wrong name or parameter
+count, and `print` and `exec` statements can change statement counts and Halstead metrics.
 
 ## Native (Rust) engine
 

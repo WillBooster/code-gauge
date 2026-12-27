@@ -218,6 +218,44 @@ impl<'a> Space<'a> {
             .map(|(_, selection)| selection))
     }
 
+    pub fn activate_together(
+        &mut self,
+        first: usize,
+        second: usize,
+    ) -> Result<Option<Selection>, String> {
+        let mut fixed = vec![None; self.owners.len()];
+        fixed[first] = Some(true);
+        fixed[second] = Some(true);
+        if self.owners[first] == self.owners[second] {
+            return Ok(self
+                .configuration(Query::Arm(first), &fixed)?
+                .map(|(_, view)| view));
+        }
+        fixed[second] = None;
+        let Some((a, _)) = self.configuration(Query::Arm(first), &fixed)? else {
+            return Ok(None);
+        };
+        fixed[first] = None;
+        fixed[second] = Some(true);
+        let Some((b, _)) = self.configuration(Query::Arm(second), &fixed)? else {
+            return Ok(None);
+        };
+        let models = self
+            .owners
+            .iter()
+            .map(|&owner| {
+                if owner == self.owners[first] {
+                    &a
+                } else if owner == self.owners[second] {
+                    &b
+                } else {
+                    &self.baselines[owner]
+                }
+            })
+            .collect::<Vec<_>>();
+        self.search.project_with(&models, &self.owners)
+    }
+
     /// A feasible configuration that makes the decisions `fixed` about the regions of the
     /// component of `query`, with the other components at their baseline.
     fn configuration(
@@ -249,7 +287,7 @@ impl<'a> Space<'a> {
             let budget = self.search.budget;
             let mut verify = |model: &Model| pinned.project(&mut self.search, model);
             let result = match query {
-                Query::Arm(arm) => sym.activate(arm, budget, &mut verify)?,
+                Query::Arm(_) => sym.activate(fixed, budget, &mut verify)?,
                 Query::FallThrough(end) => sym.fall_through(end, budget, &mut verify)?,
             };
             match result {

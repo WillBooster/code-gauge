@@ -90,6 +90,9 @@ pub(crate) fn visit_ncss<'t>(
     if !node.is_named()
         || COMMENT_NODE_TYPES.contains(&node.kind_name())
         || is_for_header_node(node, parent)
+        || (node.kind_name() != "send_statement"
+            && parent.is_some_and(|p| p.kind_name() == "communication_case")
+            && is_field_of_parent(node, parent, "communication"))
     {
         return 0;
     }
@@ -122,9 +125,22 @@ pub(crate) fn visit_ncss<'t>(
     if crate::util::is_else_if_clause(node) {
         contribution += 1;
     }
+    contribution += guarded_clause_count(node);
 
     visit_bare_alternatives(node, bare_clause);
     contribution
+}
+
+/// A C `guarded_block` continues a braced statement from inside a conditional group
+/// (`#ifdef A` / `} else if (b) {`) and holds the `else` and the `if` that are nodes elsewhere.
+fn guarded_clause_count(node: Node<'_>) -> u64 {
+    if node.kind_name() != "guarded_block" {
+        return 0;
+    }
+    let has_else = crate::util::all_children(node)
+        .iter()
+        .any(|child| child.kind_name() == "else");
+    u64::from(has_else) + u64::from(node.child_by_field_name("condition").is_some())
 }
 
 fn visit_bare_alternatives<'t>(node: Node<'t>, mut bare_clause: impl FnMut(Node<'t>)) {
@@ -251,6 +267,9 @@ fn counts_contextually(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
         return true;
     }
     match node.kind_name() {
+        "call_expression" => {
+            crate::tree_index::language_name() == "cpp" && is_cpp_macro_statement(node)
+        }
         "friend_declaration" => !crate::util::named_children(node)
             .iter()
             .any(|child| matches!(child.kind_name(), "declaration" | "function_definition")),
@@ -272,6 +291,27 @@ fn counts_contextually(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
         }
         _ => false,
     }
+}
+
+fn is_cpp_macro_statement(mut node: Node<'_>) -> bool {
+    while let Some(parent) = node.parent_node() {
+        match parent.kind_name() {
+            "compound_statement" => return true,
+            "case_statement" => {
+                return parent.child_by_field_name("value") != Some(node)
+                    && parent.child_by_field_name("end_value") != Some(node);
+            }
+            "preproc_if" | "preproc_elif"
+                if parent.child_by_field_name("condition") == Some(node) =>
+            {
+                return false
+            }
+            "preproc_if" | "preproc_ifdef" | "preproc_elif" | "preproc_elifdef"
+            | "preproc_else" => node = parent,
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn is_typescript_member_signature(node: Node<'_>, parent_kind: Option<&str>) -> bool {

@@ -52,17 +52,24 @@ impl SymbolicComponent {
 
     pub(super) fn activate<T>(
         &self,
-        header: usize,
+        fixed: &[Option<bool>],
         budget: &Cell<usize>,
         verify: impl FnMut(&Model) -> Result<Option<T>, String>,
     ) -> Result<QueryResult<T>, String> {
-        let Some(cond) = self.arm_active.get(&header) else {
-            return Ok(QueryResult::Unsat);
-        };
-        if cond.as_const() == Some(0) {
-            return Ok(QueryResult::Unsat);
+        let mut active = Vec::new();
+        for (header, decision) in fixed.iter().enumerate() {
+            if *decision != Some(true) {
+                continue;
+            }
+            let Some(cond) = self.arm_active.get(&header) else {
+                return Ok(QueryResult::Unsat);
+            };
+            if cond.as_const() == Some(0) {
+                return Ok(QueryResult::Unsat);
+            }
+            active.push(cond.clone());
         }
-        self.query_with(std::slice::from_ref(cond), budget, verify)
+        self.query_with(&active, budget, verify)
     }
 
     pub(super) fn fall_through<T>(

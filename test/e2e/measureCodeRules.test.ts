@@ -1360,7 +1360,7 @@ describe('robustness and option normalization', () => {
         includeSyntaxTree: true,
       }
     );
-    expect(metrics.syntaxTree).toContain('(ERROR');
+    expect(metrics.syntaxTree).toContain('value: (object (MISSING "}"))');
     expect(metrics.functions.map((fn) => fn.name)).toEqual(['broken']);
     expect(metrics.lines.total).toBe(7);
   });

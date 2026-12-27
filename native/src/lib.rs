@@ -12,6 +12,7 @@ mod csharp_arms;
 mod dep_degree;
 mod duplication;
 mod functions;
+mod go;
 mod halstead;
 mod languages;
 mod measure;

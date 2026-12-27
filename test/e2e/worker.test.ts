@@ -33,18 +33,56 @@ afterAll(async () => {
 });
 
 describe('Cloudflare Workers', () => {
-  it('measures the fixture corpus identically to the N-API addon', async () => {
-    for (const { name, code, language } of loadFixtureCorpus({ includeOss: true })) {
+  it.each(loadFixtureCorpus({ includeOss: true }))(
+    'measures $name identically to the N-API addon',
+    { timeout: 300_000 },
+    async ({ code, language }) => {
       const options = { language, includeSyntaxTree: true };
-      expect(await worker.measureCode(code, options), name).toEqual(codeGauge.measureCode(code, options));
-      expect(await worker.collectCrossFileDuplicationFileData(code, options), name).toEqual(
-        codeGauge.collectCrossFileDuplicationFileData(code, options)
-      );
-      expect(await worker.collectFunctionTokenSequences(code, options), name).toEqual(
+      const [wasm, native] = await Promise.all([
+        worker.measureCode(code, options),
+        codeGauge.defaultMeasurer.measureWithCrossFileDataAsync(code, options),
+      ]);
+      expect(wasm).toEqual(native.metrics);
+      expect(await worker.collectCrossFileDuplicationFileData(code, options)).toEqual(native.crossFileData);
+      expect(await worker.collectFunctionTokenSequences(code, options)).toEqual(
         codeGauge.collectFunctionTokenSequences(code, options)
       );
     }
-  }, 900_000);
+  );
+
+  it('measures nested C++ namespaces within 128 MiB of WebAssembly memory', () => {
+    const measure = `
+      import { readFileSync } from 'node:fs';
+      import { measureCode } from './dist/index.js';
+      import { setNativeBinding } from './dist/nativeMetrics.js';
+      import { createWasmBinding } from './dist/wasmBinding.js';
+
+      setNativeBinding(createWasmBinding(new WebAssembly.Module(readFileSync('native/code-gauge.wasm'))));
+      const openings = 'namespace a {\\n'.repeat(5000) + 'inline namespace b {\\n'.repeat(1000);
+      const definitions = Array.from({ length: 7000 }, (_, i) => 'int f' + i + '() {}\\n').join('');
+      const guard = '#ifdef FEATURE\\n';
+      const scopes = ('namespace n' + 'a'.repeat(365) + ' {\\n').repeat(40);
+      const outside = (body) => guard + scopes + '#endif\\n#ifndef FEATURE\\n' + body + '#endif\\n' +
+        guard + '}\\n'.repeat(40) + '#endif\\n';
+      const wrapped = '#ifdef WRAP\\nnamespace small {\\n#endif\\n' + definitions + '#ifdef WRAP\\n}\\n#endif\\n';
+      for (const [code, owner] of [
+        ['#if 0\\n' + openings + '#endif\\n' + definitions, undefined],
+        [outside(definitions), undefined],
+        [outside(wrapped), 'small'],
+      ]) {
+        const { functions } = measureCode(code, { language: 'cpp' });
+        if (functions.length !== 7000 || functions.some((fn) => fn.containerName !== owner)) {
+          throw new Error('Unexpected function scope');
+        }
+      }
+    `;
+    run(
+      path.join(import.meta.dirname, '..', '..'),
+      process.execPath,
+      ['--wasm-max-mem-pages=2048', '--input-type=module', '--eval', measure],
+      60_000
+    );
+  }, 60_000);
 
   it('measures deeply nested code', async () => {
     const code = `function f() { return ${'('.repeat(3000)}1${')'.repeat(3000)}; }`;

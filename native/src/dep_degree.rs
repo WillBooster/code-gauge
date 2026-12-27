@@ -76,9 +76,7 @@ const DECLARATOR_WRAPPER_TYPES: &[&str] = &[
     "qualified_identifier",
 ];
 
-/// Multi-target lists (`a, b = ...`, `a, b := ...`) whose holder's `left` field marks definitions.
-const DEFINITION_LIST_NODE_TYPES: &[&str] = &["expression_list", "pattern_list", "tuple_pattern"];
-const DEFINITION_LIST_HOLDER_TYPES: &[&str] = &[
+const GROUPED_TARGET_HOLDERS: &[&str] = &[
     "assignment",
     "assignment_statement",
     "short_var_declaration",
@@ -338,7 +336,7 @@ fn variable_role(
     leaf: &DepDegreeLeaf<'_>,
     code: &Source<'_>,
 ) -> Option<VariableRole> {
-    if !is_variable_leaf(leaf) {
+    if !is_variable_leaf(leaf, code) {
         return None;
     }
     let next_text =
@@ -347,7 +345,7 @@ fn variable_role(
         next_operator: next_text.and_then(|next| {
             if COMPOUND_ASSIGNMENT_OPERATORS.contains(&next) {
                 Some(AssignmentOperator::Compound)
-            } else if PURE_ASSIGNMENT_OPERATORS.contains(&next) {
+            } else if PURE_ASSIGNMENT_OPERATORS.contains(&next) && !ends_python_type(leaf.node) {
                 Some(AssignmentOperator::Pure)
             } else {
                 None
@@ -357,14 +355,35 @@ fn variable_role(
     })
 }
 
+/// Whether the `=` after the identifier assigns to the annotated name, not to the identifier
+/// (`x: str = ""`).
+fn ends_python_type(node: Node<'_>) -> bool {
+    let end = node.end_byte();
+    let mut current = node;
+    while let Some(parent) = current
+        .parent_node()
+        .filter(|parent| parent.end_byte() == end)
+    {
+        if parent.kind_name() == "type" {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
 /// Kotlin spells type names as identifiers: in a `user_type`, or as a type parameter's fieldless
 /// name (C# puts its type parameter in a `name` field).
-fn is_variable_leaf(leaf: &DepDegreeLeaf<'_>) -> bool {
+fn is_variable_leaf(leaf: &DepDegreeLeaf<'_>, code: &Source<'_>) -> bool {
     let node = leaf.node;
     VARIABLE_NODE_TYPES.contains(&node.kind_name())
+        && !crate::go::is_type_position(node, code)
+        && !crate::util::is_verbatim_identifier(node, code)
         && !node.parent_node().is_some_and(|parent| {
-            parent.kind_name() == "user_type"
+            (parent.kind_name() == "method_declaration" && leaf.field_name == Some("name"))
+                || parent.kind_name() == "user_type"
                 || (parent.kind_name() == "type_parameter" && leaf.field_name.is_none())
+                || crate::util::is_rust_primitive_type_token(node, parent, code)
         })
 }
 
@@ -392,9 +411,6 @@ fn is_member_pointer_name(node: Node<'_>) -> bool {
     false
 }
 
-/// Names a C# accessor body can read without declaring them in its own subtree: the owning
-/// indexer's parameters (including a `params` array, which the grammar names directly on the
-/// parameter list) and, in a setter, initializer, or event accessor, the implicit `value`.
 fn implicit_accessor_definitions<'a>(
     function_node: Node<'_>,
     code: &'a Source<'_>,
@@ -420,8 +436,7 @@ fn implicit_accessor_definitions<'a>(
     {
         let declared = crate::util::named_children(parameters)
             .into_iter()
-            .filter_map(|parameter| parameter.child_by_field_name("name"))
-            .chain(parameters.child_by_field_name("name"));
+            .filter_map(|parameter| parameter.child_by_field_name("name"));
         names.extend(declared.map(|name| node_text(name, code)));
     }
     names
@@ -465,14 +480,23 @@ fn is_structural_definition(leaf: &DepDegreeLeaf<'_>) -> bool {
     {
         return true;
     }
-    if !DEFINITION_LIST_NODE_TYPES.contains(&parent.kind_name()) {
-        return false;
+    is_grouped_target(parent)
+}
+
+fn is_grouped_target(mut group: Node<'_>) -> bool {
+    while matches!(
+        group.kind_name(),
+        "expression_list" | "tuple" | "parenthesized_expression"
+    ) {
+        let Some(holder) = group.parent_node() else {
+            return false;
+        };
+        if GROUPED_TARGET_HOLDERS.contains(&holder.kind_name()) {
+            return field_name_in_parent(group, holder) == Some("left");
+        }
+        group = holder;
     }
-    let Some(holder) = parent.parent_node() else {
-        return false;
-    };
-    DEFINITION_LIST_HOLDER_TYPES.contains(&holder.kind_name())
-        && field_name_in_parent(parent, holder) == Some("left")
+    false
 }
 
 fn is_definition_field(holder: Node<'_>, field_name: Option<&str>) -> bool {
