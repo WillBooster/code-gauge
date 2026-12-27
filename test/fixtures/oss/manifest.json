@@ -472,5 +472,11 @@
     "repository": "https://github.com/RoaringBitmap/CRoaring",
     "commit": "2c11e65facb5841e1e879e8f561076ba0eda238c",
     "path": "include/roaring/containers/bitset.h"
+  },
+  {
+    "file": "controller-controller.go",
+    "repository": "https://github.com/kubernetes-sigs/controller-runtime",
+    "commit": "bce0ec74ad733525383567bced4e032b962d817c",
+    "path": "pkg/internal/controller/controller.go"
   }
 ]

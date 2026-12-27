@@ -1394,6 +1394,19 @@ return 0;
     }
   });
 
+  it('counts Go pointer initializers as reads of the supplied value', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(
+      readFixture('oss/controller-controller.go'),
+      { language: 'go' }
+    );
+    expect(metrics.functions.find((fn) => fn.name === 'reconcileHandler')?.depDegree).toBe(49);
+    expect(
+      crossFileData.tokens
+        .filter((t) => t.text === 'priority' && [486, 501, 505].includes(t.startRow))
+        .map((t) => t.kind)
+    ).toEqual(['id', 'id', 'id']);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

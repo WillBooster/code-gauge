@@ -44,7 +44,11 @@ pub fn is_type_position(mut node: Node<'_>, code: &Source<'_>) -> bool {
                 return parent
                     .parent_node()
                     .and_then(|call| call.child_by_field_name("function"))
-                    .is_some_and(|callee| matches!(node_text(callee, code), "make" | "new"))
+                    .is_some_and(|callee| match node_text(callee, code) {
+                        "make" => true,
+                        "new" => !is_bound_value(node, code),
+                        _ => false,
+                    })
                     && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
                         .all(|sibling| sibling.kind_name() == "comment")
             }
