@@ -1413,6 +1413,15 @@ return 0;
     expect(tokens.find((t) => t.startRow === 86 && t.text === 'age')?.kind).toBe('id');
   });
 
+  it('matches repeated Go initializers that pass named constants to new', () => {
+    const metrics = measureCode(readFixture('oss/otel-logsdata_to_logservice.go'), { language: 'go' });
+    expect(metrics.duplication.duplicateLineCount).toBe(20);
+  });
+
+  it('counts Go type-switch variables passed to new as values', () => {
+    expect(ossFunction('ory-page_token.go', 'go', 'MarshalJSON').depDegree).toBe(43);
+  });
+
   it('counts Go pointer initializers as reads of the supplied value', () => {
     const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(
       readFixture('oss/controller-controller.go'),

@@ -132,7 +132,8 @@ fn record_bindings(bindings: &mut Bindings, declaration: Node<'_>, code: &Source
             }
             return;
         }
-        "parameter_declaration" | "variadic_parameter_declaration" | "var_spec" => {
+        "type_switch_statement" => return record_switch_alias(bindings, declaration, code),
+        "parameter_declaration" | "variadic_parameter_declaration" | "var_spec" | "const_spec" => {
             find_children_by_field_name(declaration, "name")
         }
         "short_var_declaration" | "range_clause" => declaration
@@ -175,6 +176,31 @@ fn record_bindings(bindings: &mut Bindings, declaration: Node<'_>, code: &Source
         } else {
             ranges.push(name.byte_range());
             ranges.push(declaration.end_byte()..scope.end_byte());
+        }
+    }
+}
+
+fn record_switch_alias(bindings: &mut Bindings, switch: Node<'_>, code: &Source<'_>) {
+    let Some(alias) = switch.child_by_field_name("alias").and_then(|list| {
+        named_children(list)
+            .into_iter()
+            .find(|node| node.kind_name() == "identifier")
+    }) else {
+        return;
+    };
+    let ranges = bindings
+        .variables
+        .entry(node_text(alias, code).to_owned())
+        .or_default();
+    ranges.push(alias.byte_range());
+    for case in named_children(switch) {
+        if matches!(case.kind_name(), "type_case" | "default_case") {
+            ranges.extend(
+                named_children(case)
+                    .into_iter()
+                    .filter(|node| node.kind_name() == "statement_list")
+                    .map(|body| body.byte_range()),
+            );
         }
     }
 }

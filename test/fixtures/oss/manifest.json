@@ -682,5 +682,17 @@
     "repository": "https://github.com/pytorch/pytorch",
     "commit": "cbd3bcd8140ae8c594e000e19fbfa8c0de08e590",
     "path": "aten/src/ATen/SavedTensorHooks.h"
+  },
+  {
+    "file": "otel-logsdata_to_logservice.go",
+    "repository": "https://github.com/open-telemetry/opentelemetry-collector-contrib",
+    "commit": "f74d34fe3057a45a4db66d402f8db6a1d4b50786",
+    "path": "exporter/tencentcloudlogserviceexporter/logsdata_to_logservice.go"
+  },
+  {
+    "file": "ory-page_token.go",
+    "repository": "https://github.com/ory/hydra",
+    "commit": "4174065ffb052799890f7480f5360a877a67ffc1",
+    "path": "oryx/pagination/keysetpagination_v2/page_token.go"
   }
 ]
