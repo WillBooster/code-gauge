@@ -1348,6 +1348,16 @@ return 0;
     expect(ossFunction('tools-immutable.go', 'go', 'MapOf').depDegree).toBe(1);
   });
 
+  it('keeps guarded linkage braces out of clone content names', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/leveldb-c.h'), { language: 'c' });
+    expect(tokens.filter((t) => t.text === '{' || t.text === '}').map((t) => t.isName)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

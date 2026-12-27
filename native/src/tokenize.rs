@@ -807,6 +807,8 @@ fn is_content_name(node: Node<'_>) -> bool {
             "modifier" => crate::tree_index::language_name() != "csharp",
             "retry" | "redo" => crate::tree_index::language_name() != "ruby",
             "sized_type_specifier"
+            | "conditional_body_open"
+            | "conditional_body_close"
             | "fragment_specifier"
             | "assignment_operator"
             | "interpolation_quote" => false,
