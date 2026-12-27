@@ -1443,13 +1443,14 @@ return 0;
 
   it.each([
     ['absl-casts.h', 101, 'absl'],
+    ['hash-raw_hash_set.h', 265, 'absl::container_internal'],
     ['crc-crc32_x86_arm_combined_simd.h', 235, 'absl::crc_internal'],
     ['statusor-statusor.h', 272, 'absl::StatusOr'],
     ['parallel-parallel_scan.h', 33, 'tbb::pre_scan_tag'],
     ['flow-_flow_graph_node_impl.h', 36, 'internal::function_input_queue'],
     ['glm-type_vec3.inl', 842, 'glm::vec'],
   ] as const)(
-    'keeps the namespace before a recovered closing brace in %s',
+    'keeps the namespace through C++ error recovery in %s',
     (file, line, owner) => {
       expect(ossFunction(file, 'cpp', line).containerName).toBe(owner);
     },

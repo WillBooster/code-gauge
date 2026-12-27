@@ -574,5 +574,11 @@
     "repository": "https://github.com/jemalloc/jemalloc",
     "commit": "54eaed1d8b56b1aa528be3bdd1877e59c56fa90c",
     "path": "include/jemalloc/internal/jemalloc_internal_inlines_c.h"
+  },
+  {
+    "file": "hash-raw_hash_set.h",
+    "repository": "https://github.com/abseil/abseil-cpp",
+    "commit": "2065f4ded0558c6f89fee67c8e5228feb4eb960e",
+    "path": "absl/container/internal/raw_hash_set.h"
   }
 ]

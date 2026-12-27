@@ -550,7 +550,7 @@ fn holds_namespaces_without_scope(node: Node<'_>) -> bool {
     node.kind_name().starts_with("preproc_")
         || matches!(
             node.kind_name(),
-            "translation_unit" | "declaration_list" | "export_declaration"
+            "translation_unit" | "declaration_list" | "export_declaration" | "ERROR"
         )
 }
 
