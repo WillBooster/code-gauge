@@ -556,5 +556,11 @@
     "repository": "https://github.com/g-truc/glm",
     "commit": "6f14f4792a0cde5d0cf2c910506724d61cb95834",
     "path": "glm/detail/type_vec3.inl"
+  },
+  {
+    "file": "gson-Java17RecordTest.java",
+    "repository": "https://github.com/google/gson",
+    "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd",
+    "path": "gson/src/test/java/com/google/gson/functional/Java17RecordTest.java"
   }
 ]

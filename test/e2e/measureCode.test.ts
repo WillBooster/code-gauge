@@ -1456,6 +1456,10 @@ return 0;
     30_000
   );
 
+  it('excludes the name of a local record accessor from Java variable reads', () => {
+    expect(ossFunction('gson-Java17RecordTest.java', 'java', 'testAccessorIsCalled').depDegree).toBe(0);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

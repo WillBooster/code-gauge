@@ -381,7 +381,8 @@ fn is_variable_leaf(leaf: &DepDegreeLeaf<'_>, code: &Source<'_>) -> bool {
     VARIABLE_NODE_TYPES.contains(&node.kind_name())
         && !crate::go::is_type_position(node, code)
         && !node.parent_node().is_some_and(|parent| {
-            parent.kind_name() == "user_type"
+            (parent.kind_name() == "method_declaration" && leaf.field_name == Some("name"))
+                || parent.kind_name() == "user_type"
                 || (parent.kind_name() == "type_parameter" && leaf.field_name.is_none())
                 || crate::util::is_rust_primitive_type_token(node, parent, code)
         })
