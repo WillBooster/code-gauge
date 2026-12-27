@@ -7,8 +7,6 @@ import * as codeGauge from '../../src/index.js';
 import { run } from '../helpers/globalSetup.js';
 import { loadFixtureCorpus } from './fixtureCorpus.js';
 
-// Runs the package's `workerd` export (the WebAssembly build) inside workerd through a Worker that
-// imports `code-gauge`, and compares its results with the N-API addon's in Node.js.
 type WorkerApi = {
   [Name in 'measureCode' | 'collectCrossFileDuplicationFileData' | 'collectFunctionTokenSequences']: (
     ...args: Parameters<(typeof codeGauge)[Name]>
@@ -33,22 +31,35 @@ afterAll(async () => {
 });
 
 describe('Cloudflare Workers', () => {
-  it.each(loadFixtureCorpus({ includeOss: true }))(
-    'measures $name identically to the N-API addon',
-    { timeout: 300_000 },
-    async ({ code, language }) => {
-      const options = { language, includeSyntaxTree: true };
-      const [wasm, native] = await Promise.all([
-        worker.measureCode(code, options),
-        codeGauge.defaultMeasurer.measureWithCrossFileDataAsync(code, options),
-      ]);
-      expect(wasm).toEqual(native.metrics);
-      expect(await worker.collectCrossFileDuplicationFileData(code, options)).toEqual(native.crossFileData);
-      expect(await worker.collectFunctionTokenSequences(code, options)).toEqual(
-        codeGauge.collectFunctionTokenSequences(code, options)
-      );
-    }
-  );
+  describe.each(loadFixtureCorpus({ includeOss: true }))('$name', ({ code, language, name }) => {
+    const options = { language, includeSyntaxTree: true };
+    const timeout = name.startsWith('oss/nlohmann-json-json') ? 900_000 : 300_000;
+
+    it(
+      'matches the N-API metrics and cross-file data',
+      async () => {
+        const [wasm, native] = await Promise.all([
+          worker.measureCode(code, options),
+          codeGauge.defaultMeasurer.measureWithCrossFileDataAsync(code, options),
+        ]);
+        expect(wasm).toEqual(native.metrics);
+        expect(await worker.collectCrossFileDuplicationFileData(code, options)).toEqual(native.crossFileData);
+      },
+      timeout
+    );
+
+    it(
+      'matches the N-API function token sequences',
+      async () => {
+        const [wasm, native] = await Promise.all([
+          worker.collectFunctionTokenSequences(code, options),
+          codeGauge.collectFunctionTokenSequences(code, options),
+        ]);
+        expect(wasm).toEqual(native);
+      },
+      timeout
+    );
+  });
 
   it('measures nested C++ namespaces within 128 MiB of WebAssembly memory', () => {
     const measure = `

@@ -2,9 +2,10 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  type CodeMetrics,
   collectCrossFileDuplicationFileData,
   collectFunctionTokenSequences,
   defaultMeasurer,
@@ -1084,17 +1085,6 @@ return 0;
     );
   });
 
-  it('counts each multiword C typedef type as one Halstead operand', () => {
-    const source = readFixture('oss/curl-openssl.c');
-    const singleWord = replacing(
-      ['typedef unsigned long sslerr_t;', 'typedef long sslerr_t;'],
-      ['typedef unsigned long ctx_option_t;', 'typedef long ctx_option_t;']
-    )(source);
-    expect(measureCode(source, { language: 'c' }).halstead.totalOperands).toBe(
-      measureCode(singleWord, { language: 'c' }).halstead.totalOperands
-    );
-  }, 60_000);
-
   it('counts the same operands when a qualifier moves within a C typedef', () => {
     const source = readFixture('oss/x11-ega_video.h');
     const reordered = replacing(['unsigned volatile char', 'volatile unsigned char'])(source);
@@ -1589,7 +1579,8 @@ return 0;
   });
 
   it('keeps doctest functions with qualified macro parameter types', { timeout: 60_000 }, () => {
-    const { functions } = measureCode(readFixture('oss/nlohmann-json-doctest.h'), { language: 'cpp' });
+    const { functions, lines } = measureCode(readFixture('oss/nlohmann-json-doctest.h'), { language: 'cpp' });
+    expect(lines.total).toBeGreaterThan(0);
     const names = new Map(functions.map((fn) => [fn.startLine, fn.name]));
     expect([1073, 1106, 1142, 1354, 1702].map((line) => names.get(line))).toEqual([
       'convert',
@@ -1758,6 +1749,46 @@ function replacing(...pairs: [string, string][]): (code: string) => string {
   };
 }
 
+describe.concurrent('measureCode: curl-openssl.c', () => {
+  const options = { language: 'c' } as const;
+  let source: string;
+  let original: CodeMetrics;
+
+  beforeAll(async () => {
+    source = readFixture('oss/curl-openssl.c');
+    original = await defaultMeasurer.measureAsync(source, options);
+  }, 60_000);
+
+  it('counts each multiword C typedef type as one Halstead operand', async () => {
+    const singleWord = replacing(
+      ['typedef unsigned long sslerr_t;', 'typedef long sslerr_t;'],
+      ['typedef unsigned long ctx_option_t;', 'typedef long ctx_option_t;']
+    )(source);
+    const edited = await defaultMeasurer.measureAsync(singleWord, options);
+    expect(edited.halstead.totalOperands).toBe(original.halstead.totalOperands);
+  }, 60_000);
+
+  it('scores one sequence for a logical chain whose operators are in separate #ifdef arms', async () => {
+    const split = replacing(['  if(ssl_ver\n#ifdef SSL3_RT_HEADER', '  if(ssl_ver && (1)\n#ifdef SSL3_RT_HEADER'])(
+      source
+    );
+    const edited = await defaultMeasurer.measureAsync(split, options);
+    expect(edited.cyclomaticComplexity).toBe(original.cyclomaticComplexity + 1);
+    expect(edited.cognitiveComplexity).toBe(original.cognitiveComplexity);
+  }, 60_000);
+
+  it('scores one path for a case whose first statement is in #if arms', async () => {
+    const comment =
+      '      /* it will be handled later with the context options */\n  #if (OPENSSL_VERSION_NUMBER >= 0x10100000L)';
+    const edited = await defaultMeasurer.measureAsync(replacing([comment, `      ;\n${comment}`])(source), options);
+    const [before, after] = [original, edited].map(
+      (metrics) => metrics.functions.find((fn) => fn.name === 'Curl_ossl_ctx_init')?.cyclomaticComplexity
+    );
+    expect(before).toBeDefined();
+    expect(after).toBe(before);
+  }, 60_000);
+});
+
 // C, C++, and C# files are measured as written: the code of every arm that some configuration
 // compiles counts, and conditional groups inside function bodies count like the control flow
 // they express.
@@ -1856,18 +1887,6 @@ describe('measureCode: conditional directives as written', () => {
     ).toEqual([cyclomatic - 2, cognitive - 1]);
   }, 60_000);
 
-  it('scores one sequence for a logical chain whose operators are in separate #ifdef arms', () => {
-    // At lines 2624-2631, `ssl_ver` is followed by two `&&` operands, each in its own #ifdef arm.
-    const [cyclomatic, cognitive] = ossComplexities('curl-openssl.c', 'c');
-    expect(
-      ossComplexities(
-        'curl-openssl.c',
-        'c',
-        replacing(['  if(ssl_ver\n#ifdef SSL3_RT_HEADER', '  if(ssl_ver && (1)\n#ifdef SSL3_RT_HEADER'])
-      )
-    ).toEqual([cyclomatic + 1, cognitive]);
-  }, 60_000);
-
   it('scores one sequence for a logical chain with an operand in an #if arm', () => {
     // At lines 425-429, `|| flush == Z_TREES` is written only in an #if arm of the `||` chain.
     const [cyclomatic, cognitive] = ossComplexities('zstd-zstd_zlibwrapper.c', 'c');
@@ -1956,13 +1975,13 @@ describe('measureCode: conditional directives as written', () => {
     ).toBe(cyclomatic - 1);
   }, 60_000);
 
-  it('measures alternative headers and endings as separate functions without double-counting file cyclomatic complexity', () => {
-    // At lines 4904-4953, parse_range_header has a plain and a function-try header and ending under #ifdef.
+  it('measures alternative headers and endings as separate functions without double-counting file cyclomatic complexity', async () => {
     const source = readFixture('oss/cpp-httplib-httplib.h');
-    const metrics = measureCode(source, { language: 'cpp' });
-    const control = measureCode(replacing(['s.size() > 7 && s.compare(0, 6, "bytes=") == 0', 's.size() > 7'])(source), {
-      language: 'cpp',
-    });
+    const edited = replacing(['s.size() > 7 && s.compare(0, 6, "bytes=") == 0', 's.size() > 7'])(source);
+    const [metrics, control] = await Promise.all([
+      defaultMeasurer.measureAsync(source, { language: 'cpp' }),
+      defaultMeasurer.measureAsync(edited, { language: 'cpp' }),
+    ]);
     const parsed = metrics.functions.filter((f) => f.name === 'parse_range_header');
     const controlParsed = control.functions.filter((f) => f.name === 'parse_range_header');
     expect(parsed).toHaveLength(2);
@@ -2013,16 +2032,6 @@ describe('measureCode: conditional directives as written', () => {
       ossFunction(file, 'c', 'ngx_stream_access_rule', plain).ncss
     );
   });
-
-  it('scores one path for a case whose first statement is in #if arms', () => {
-    // At lines 3478-3480, stacked labels are followed by an #if/#else that supplies alternative first statements.
-    const comment =
-      '      /* it will be handled later with the context options */\n  #if (OPENSSL_VERSION_NUMBER >= 0x10100000L)';
-    expect(ossFunction('curl-openssl.c', 'c', 'Curl_ossl_ctx_init').cyclomaticComplexity).toBe(
-      ossFunction('curl-openssl.c', 'c', 'Curl_ossl_ctx_init', replacing([comment, `      ;\n${comment}`]))
-        ?.cyclomaticComplexity
-    );
-  }, 60_000);
 
   it('nests a lambda whose header is in #if arms by its body', () => {
     // At lines 37-41, each arm holds a header of the lambda whose body follows the #endif.
@@ -2083,11 +2092,10 @@ describe('measureCode: conditional directives as written', () => {
     expect(measureCode(readFixture('oss/polly-KeyHelper.cs'), { language: 'csharp' }).functions).toHaveLength(1);
   });
 
-  it.each([
+  it.concurrent.each([
     ['nlohmann-json-hedley.hpp', 'cpp'],
     ['nlohmann-json-json.hpp', 'cpp'],
     ['nlohmann-json-json_v3_10_5.hpp', 'cpp'],
-    ['nlohmann-json-doctest.h', 'cpp'],
     ['fmt-gtest.h', 'cpp'],
     ['sdl-SDL_endian.h', 'c'],
     ['llama-cpp-xxhash.h', 'c'],
@@ -2095,8 +2103,8 @@ describe('measureCode: conditional directives as written', () => {
     ['sqlite-sqliteInt.h', 'c'],
   ] as const)(
     'measures compiler-detection-heavy OSS header %s within the work limit',
-    (fixture, language) => {
-      const metrics = measureCode(readFixture(`oss/${fixture}`), { language });
+    async (fixture, language) => {
+      const metrics = await defaultMeasurer.measureAsync(readFixture(`oss/${fixture}`), { language });
       expect(metrics.lines.total).toBeGreaterThan(0);
     },
     120_000
