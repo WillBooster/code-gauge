@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Builds the native Rust addon and places it at native/code-gauge.node, where the TypeScript
-// loader picks it up. Requires a Rust toolchain.
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
@@ -23,7 +21,7 @@ if (!builtLibrary) {
 const output = path.join(nativeDir, 'code-gauge.node');
 // macOS caches code signatures by inode and can kill the next process that
 // loads a signed library overwritten in place.
-const staging = mkdtempSync(path.join(nativeDir, 'target', 'addon-'));
+const staging = mkdtempSync(path.join(nativeDir, '.tmp-addon-'));
 try {
   const staged = path.join(staging, 'code-gauge.node');
   copyFileSync(builtLibrary, staged);
