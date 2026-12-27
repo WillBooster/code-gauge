@@ -1460,6 +1460,21 @@ return 0;
     expect(ossFunction('gson-Java17RecordTest.java', 'java', 'testAccessorIsCalled').depDegree).toBe(0);
   });
 
+  it('keeps C++ functions after prefixed macro calls in xxHash', { timeout: 60_000 }, () => {
+    const { functions } = measureCode(readFixture('oss/redis-xxhash.h'), { language: 'cpp' });
+    expect(functions.map((fn) => fn.name)).toEqual(
+      expect.arrayContaining([
+        'XXH3_scrambleAcc_avx512',
+        'XXH3_scrambleAcc_neon',
+        'XXH3_scrambleAcc_vsx',
+        'XXH3_scrambleAcc_lsx',
+        'XXH3_scrambleAcc_lasx',
+        'XXH3_scrambleAcc_rvv',
+        'XXH3_scalarScrambleRound',
+      ])
+    );
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

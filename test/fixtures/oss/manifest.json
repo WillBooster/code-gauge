@@ -562,5 +562,11 @@
     "repository": "https://github.com/google/gson",
     "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd",
     "path": "gson/src/test/java/com/google/gson/functional/Java17RecordTest.java"
+  },
+  {
+    "file": "redis-xxhash.h",
+    "repository": "https://github.com/redis/redis",
+    "commit": "a69622cf98a9dc4a18629b7603360e4e1cab0ed8",
+    "path": "deps/xxhash/xxhash.h"
   }
 ]
