@@ -1505,10 +1505,18 @@ return 0;
     expect(ossFunction('jemalloc-inlines.h', 'c', 'imalloc_fastpath').depDegree).toBe(33);
   });
 
-  it('counts a C++ class with an export macro as a class with member declarations', () => {
-    const metrics = measureCode(readFixture('oss/openexr-ImfOutputPart.h'), { language: 'cpp' });
+  it.each([
+    ['openexr-ImfOutputPart.h', 17],
+    ['torch-NodeCreationHooks.h', 14],
+    ['torch-SavedTensorHooks.h', 25],
+  ] as const)('counts C++ member declarations in %s without inventing a function', (file, statements) => {
+    const metrics = measureCode(readFixture(`oss/${file}`), { language: 'cpp' });
     expect(metrics.functions).toEqual([]);
-    expect(metrics.ncssCount).toBe(17);
+    expect(metrics.ncssCount).toBe(statements);
+  });
+
+  it('keeps an exported C++ struct with a nested enum out of the function list', () => {
+    expect(measureCode(readFixture('oss/arrow-type_fwd.h'), { language: 'cpp' }).functions).toEqual([]);
   });
 
   it('excludes C++ member declarations in an exported class from duplicate blocks', () => {

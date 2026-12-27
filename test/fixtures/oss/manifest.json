@@ -664,5 +664,23 @@
     "repository": "https://github.com/rclsilver-org/backup-controller",
     "commit": "529ea10c1564982f937dbdf309b6914e75b8d1f9",
     "path": "internal/webhook/v1/pod_webhook.go"
+  },
+  {
+    "file": "arrow-type_fwd.h",
+    "repository": "https://github.com/apache/arrow",
+    "commit": "ed2c261d9209e6e329f9b40a9ee446839aca5dd1",
+    "path": "cpp/src/arrow/type_fwd.h"
+  },
+  {
+    "file": "torch-NodeCreationHooks.h",
+    "repository": "https://github.com/pytorch/pytorch",
+    "commit": "cbd3bcd8140ae8c594e000e19fbfa8c0de08e590",
+    "path": "aten/src/ATen/NodeCreationHooks.h"
+  },
+  {
+    "file": "torch-SavedTensorHooks.h",
+    "repository": "https://github.com/pytorch/pytorch",
+    "commit": "cbd3bcd8140ae8c594e000e19fbfa8c0de08e590",
+    "path": "aten/src/ATen/SavedTensorHooks.h"
   }
 ]
