@@ -298,5 +298,35 @@
     "repository": "https://github.com/unicode-org/icu4x",
     "commit": "898d79c69f37da7b45a15a5714663c9b59b3d928",
     "path": "utils/zerovec/derive/src/varule.rs"
+  },
+  {
+    "file": "gson-module-info.java",
+    "repository": "https://github.com/google/gson",
+    "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd",
+    "path": "gson/src/main/java/module-info.java"
+  },
+  {
+    "file": "koreo-prepare.py",
+    "repository": "https://github.com/koreo-dev/koreo-core",
+    "commit": "2279c357f8132432555fc2c48c17909acb58d881",
+    "path": "src/koreo/resource_function/prepare.py"
+  },
+  {
+    "file": "sync-semaphore.go",
+    "repository": "https://github.com/golang/sync",
+    "commit": "1f920df1e8fcf601d1aaf0f2ea500e1d2ccce105",
+    "path": "semaphore/semaphore.go"
+  },
+  {
+    "file": "elmslie-OperationsBuilder.kt",
+    "repository": "https://github.com/vivid-money/elmslie",
+    "commit": "cd2b6720f09c831a155a2158684a2b818d357f34",
+    "path": "elmslie-core/src/commonMain/kotlin/money/vivid/elmslie/core/store/dsl/OperationsBuilder.kt"
+  },
+  {
+    "file": "yaegi-typecheck.go",
+    "repository": "https://github.com/traefik/yaegi",
+    "commit": "e622b4e3a12c394e0e784e0447a8bbfefb56b782",
+    "path": "interp/typecheck.go"
   }
 ]

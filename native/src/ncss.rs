@@ -90,6 +90,9 @@ pub(crate) fn visit_ncss<'t>(
     if !node.is_named()
         || COMMENT_NODE_TYPES.contains(&node.kind_name())
         || is_for_header_node(node, parent)
+        || (node.kind_name() != "send_statement"
+            && parent.is_some_and(|p| p.kind_name() == "communication_case")
+            && is_field_of_parent(node, parent, "communication"))
     {
         return 0;
     }

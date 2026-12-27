@@ -582,7 +582,7 @@ fn value_keyed_type(declared: Node<'_>, code: &Source<'_>, depth: usize) -> bool
     }
     let resolved = resolve_named_type(declared, code);
     match resolved.kind_name() {
-        "map_type" | "slice_type" | "array_type" | "implicit_length_array_type" => true,
+        "map_type" | "slice_type" | "array_type" => true,
         "type_constraint" | "interface_type" | "type_elem" | "negated_type" => {
             // Method requirements restrict what a type does, not what it is, so only the type terms
             // decide. One value-keyed term is enough: a union admitting a map has no stable field
@@ -631,7 +631,7 @@ fn resolve_named_type<'t>(declared: Node<'t>, code: &Source<'t>) -> Node<'t> {
         visited.push(current.id());
         let next = match current.kind_name() {
             "generic_type" => current.child_by_field_name("type"),
-            // Go allows parentheses around a type; they name the type they hold.
+            "index_expression" => current.child_by_field_name("operand"),
             // Parentheses name the type they hold, and a nested literal of a pointer element type
             // elides the `&`, so both stand for the type they wrap.
             "parenthesized_type" | "pointer_type" => named_children(current).into_iter().next(),
@@ -647,7 +647,7 @@ fn resolve_named_type<'t>(declared: Node<'t>, code: &Source<'t>) -> Node<'t> {
 
 /// The type a name stands for, resolved through the scopes enclosing it, innermost first.
 fn lookup_declared_type<'t>(declared: Node<'t>, code: &Source<'t>) -> Option<Node<'t>> {
-    if declared.kind_name() != "type_identifier" {
+    if !matches!(declared.kind_name(), "type_identifier" | "identifier") {
         return None;
     }
     let name = node_text(declared, code);
@@ -777,9 +777,7 @@ fn key_type_of_literal_body<'t>(body: Node<'t>, code: &Source<'t>) -> Option<Nod
     let holder = resolve_named_type(declared, code);
     let element = match holder.kind_name() {
         "map_type" => holder.child_by_field_name("value"),
-        "slice_type" | "array_type" | "implicit_length_array_type" => {
-            holder.child_by_field_name("element")
-        }
+        "slice_type" | "array_type" => holder.child_by_field_name("element"),
         _ => None,
     }?;
     Some(instantiated_type_argument(element, declared, code).unwrap_or(element))
@@ -792,14 +790,23 @@ fn instantiated_type_argument<'t>(
     declared: Node<'t>,
     code: &Source<'t>,
 ) -> Option<Node<'t>> {
-    if element.kind_name() != "type_identifier" || declared.kind_name() != "generic_type" {
+    if element.kind_name() != "type_identifier" {
         return None;
     }
-    let base = declared.child_by_field_name("type")?;
+    let base = match declared.kind_name() {
+        "index_expression" => declared.child_by_field_name("operand")?,
+        "generic_type" => declared.child_by_field_name("type")?,
+        _ => return None,
+    };
     let declaration = find_declared_type_spec(base, node_text(base, code), code)?;
     let position = declared_type_parameters(declaration.child_by_field_name("type_parameters")?)
         .iter()
         .position(|(name, _)| node_text(*name, code) == node_text(element, code))?;
+    if declared.kind_name() == "index_expression" {
+        return find_children_by_field_name(declared, "index")
+            .get(position)
+            .copied();
+    }
     let argument =
         *binding_children(declared.child_by_field_name("type_arguments")?).get(position)?;
     Some(
@@ -1078,10 +1085,7 @@ fn aligned_target<'t>(values: Node<'_>, value: Node<'_>, targets: Node<'t>) -> O
     let splat_before = value_list[..index].iter().any(is_splat);
     let splat_after = value_list[index + 1..].iter().any(is_splat);
     let trailing = value_list.len() - 1 - index;
-    let unpacks = matches!(
-        targets.kind_name(),
-        "expression_list" | "tuple" | "list"
-    );
+    let unpacks = matches!(targets.kind_name(), "expression_list" | "tuple" | "list");
     let targets = binding_children(targets);
     let splats: Vec<usize> = targets
         .iter()

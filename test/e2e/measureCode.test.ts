@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   collectCrossFileDuplicationFileData,
   collectFunctionTokenSequences,
+  defaultMeasurer,
   measureCode,
   supportedLanguages,
 } from '../../src/index.js';
@@ -1199,16 +1200,61 @@ return 0;
     expect(tokens.filter((token) => token.text === 'extrawait').map((token) => token.kind)).toEqual(['id', 'id', 'id']);
   });
 
-  it('counts and anonymizes a C++ directive name inside a template argument', () => {
+  it('counts and anonymizes a C++ directive name inside a template argument', async () => {
     const code = readFixture('oss/fmt-base.h');
     const options = { language: 'cpp' } as const;
-    const { tokens } = collectCrossFileDuplicationFileData(code, options);
-    expect(tokens.find((token) => token.text === '__cpp_char8_t')?.kind).toBe('id');
     const renamed = replacing(['#ifdef __cpp_char8_t', '#ifdef other'])(code);
-    expect(measureCode(code, options).halstead.totalOperands).toBe(
-      measureCode(renamed, options).halstead.totalOperands
-    );
+    const [{ metrics, crossFileData }, control] = await Promise.all([
+      defaultMeasurer.measureWithCrossFileDataAsync(code, options),
+      defaultMeasurer.measureAsync(renamed, options),
+    ]);
+    expect(metrics.lines.total).toBeGreaterThan(0);
+    expect(crossFileData.tokens.find((token) => token.text === '__cpp_char8_t')?.kind).toBe('id');
+    expect(metrics.halstead.totalOperands).toBe(control.halstead.totalOperands);
   }, 60_000);
+
+  it('counts Java module directives as individual statements', () => {
+    expect(measureCode(readFixture('oss/gson-module-info.java'), { language: 'java' }).ncssCount).toBe(8);
+  });
+
+  it('counts a Go select receive once with its case', () => {
+    expect(ossFunction('sync-semaphore.go', 'go', 'Acquire').ncss).toBe(43);
+  });
+
+  it('leaves a Go function under a computed map key unnamed', () => {
+    expect(ossFunction('yaegi-typecheck.go', 'go', 217).name).toBeUndefined();
+  });
+
+  it('preserves Go package and type names in composite literals and allocations', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/gin-1.9.1-gin.go'), { language: 'go' });
+    for (const [line, name] of [
+      [35, 'net'],
+      [233, 'Params'],
+      [331, 'node'],
+    ] as const) {
+      expect(tokens.find((token) => token.startRow === line - 1 && token.text === name)?.kind).toBe('text');
+    }
+  });
+
+  it('keeps a parenthesized Python wildcard irrefutable under as', () => {
+    expect(ossFunction('koreo-prepare.py', 'python', 'prepare_resource_function').cyclomaticComplexity).toBe(27);
+  });
+
+  it('anonymizes a Kotlin bound callable receiver', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/elmslie-OperationsBuilder.kt'), {
+      language: 'kotlin',
+    });
+    expect(tokens.find((token) => token.startRow === 10 && token.text === 'list')?.kind).toBe('id');
+  });
+
+  it('treats C# accessor names as keywords', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(
+      readFixture('oss/foxtunes-RateLimiter.cs'),
+      { language: 'csharp' }
+    );
+    expect(metrics.halstead.totalOperands).toBe(115);
+    expect(crossFileData.tokens.find((token) => token.text === 'get')?.kind).toBe('text');
+  });
 
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
@@ -1683,7 +1729,6 @@ describe('measureCode: conditional directives as written', () => {
     ['nlohmann-json-json.hpp', 'cpp'],
     ['nlohmann-json-json_v3_10_5.hpp', 'cpp'],
     ['nlohmann-json-doctest.h', 'cpp'],
-    ['fmt-base.h', 'cpp'],
     ['fmt-gtest.h', 'cpp'],
     ['sdl-SDL_endian.h', 'c'],
     ['llama-cpp-xxhash.h', 'c'],

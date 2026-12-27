@@ -312,6 +312,7 @@ pub(crate) fn visit_halstead_token<'a>(
         node.kind_name(),
         "comment" | "line_comment" | "block_comment"
     ) || is_python_future_module(node, code)
+        || crate::util::is_non_operand_identifier(node)
     {
         return false;
     }
@@ -345,20 +346,26 @@ pub(crate) fn visit_halstead_token<'a>(
         count(true, text);
     } else if OPERAND_KINDS.contains(node) {
         count(false, text);
-    } else if (operator_texts().contains(text) || OPERATOR_KINDS.contains(node))
-        && is_countable_contextual_token(node, text)
-    {
-        let key = if text.is_empty() {
-            operator_texts()
-                .get(node.kind_name())
-                .copied()
-                .unwrap_or(text)
-        } else {
-            text
-        };
+    } else if let Some(key) = operator_key(node, text) {
         count(true, key);
     }
     false
+}
+
+fn operator_key<'a>(node: Node<'_>, text: &'a str) -> Option<&'a str> {
+    if !(operator_texts().contains(text) || OPERATOR_KINDS.contains(node))
+        || !is_countable_contextual_token(node, text)
+    {
+        return None;
+    }
+    Some(if text.is_empty() {
+        operator_texts()
+            .get(node.kind_name())
+            .copied()
+            .unwrap_or(text)
+    } else {
+        text
+    })
 }
 
 fn is_builtin_type(node: Node<'_>) -> bool {

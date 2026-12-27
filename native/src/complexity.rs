@@ -1068,13 +1068,10 @@ fn is_default_switch_branch(node: Node<'_>) -> bool {
     false
 }
 
-/// PEP 634's irrefutable patterns: the wildcard `_`, a capture `y`, a group `(p)`, `p as y`, and
-/// `p | q` when `p` (or, for `|`, any alternative) is irrefutable. A group parses as a one-element
-/// tuple pattern that differs from the real tuple `(p,)` only by the comma token.
 fn is_python_irrefutable_pattern(node: Node<'_>) -> bool {
     match node.kind_name() {
         "_" => true,
-        "case_pattern" => match non_comment_children(node)[..] {
+        "case_pattern" | "parenthesized_pattern" => match non_comment_children(node)[..] {
             [] => all_children(node)
                 .iter()
                 .any(|child| child.kind_name() == "_"),
@@ -1085,15 +1082,6 @@ fn is_python_irrefutable_pattern(node: Node<'_>) -> bool {
             non_comment_children(node)[..],
             [name] if name.kind_name() == "identifier"
         ),
-        "tuple_pattern" => {
-            !all_children(node)
-                .iter()
-                .any(|child| child.kind_name() == ",")
-                && matches!(
-                    non_comment_children(node)[..],
-                    [inner] if is_python_irrefutable_pattern(inner)
-                )
-        }
         "as_pattern" => non_comment_children(node)
             .first()
             .is_some_and(|pattern| is_python_irrefutable_pattern(*pattern)),

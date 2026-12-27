@@ -562,7 +562,7 @@ fn collect_token_symbols(
         return;
     }
     if crate::tokenize::is_aliased_undefined(node)
-        || crate::util::is_kotlin_keyword_literal(node, code)
+        || crate::util::is_verbatim_identifier(node, code)
     {
         symbols.push(hash_text(node_text(node, code)));
         return;

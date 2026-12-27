@@ -36,7 +36,11 @@ describe('Cloudflare Workers', () => {
   it('measures the fixture corpus identically to the N-API addon', async () => {
     for (const { name, code, language } of loadFixtureCorpus({ includeOss: true })) {
       const options = { language, includeSyntaxTree: true };
-      expect(await worker.measureCode(code, options), name).toEqual(codeGauge.measureCode(code, options));
+      const [wasm, native] = await Promise.all([
+        worker.measureCode(code, options),
+        codeGauge.defaultMeasurer.measureAsync(code, options),
+      ]);
+      expect(wasm, name).toEqual(native);
       expect(await worker.collectCrossFileDuplicationFileData(code, options), name).toEqual(
         codeGauge.collectCrossFileDuplicationFileData(code, options)
       );

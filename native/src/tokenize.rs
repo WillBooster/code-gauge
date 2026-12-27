@@ -13,7 +13,6 @@ const DUPLICATE_BLOCK_TYPES: &[&str] = &[
     "block",
     "compound_statement",
     "body_statement",
-    "constructor_body",
     "do_block",
     "if_statement",
     "for_statement",
@@ -23,7 +22,6 @@ const DUPLICATE_BLOCK_TYPES: &[&str] = &[
     "while_statement",
     "do_statement",
     "try_statement",
-    "try_with_resources_statement",
     "with_statement",
     "switch_statement",
     "switch_expression",
@@ -82,7 +80,6 @@ const STATEMENT_CONTAINER_TYPES: &[&str] = &[
     "compound_statement",
     "guarded_block",
     "body_statement",
-    "constructor_body",
     "class_body",
     "block_body",
     "do_block",
@@ -207,13 +204,10 @@ const STRING_FRAGMENT_TYPES: &[&str] = &[
     "interpreted_string_literal_content",
     "raw_string_literal_content",
     "format_specifier",
-    "raw_string_start",
-    "raw_string_end",
     "escape_sequence",
     "heredoc_content",
     "string_start",
     "string_end",
-    "string_literal_encoding",
     "interpolation_start",
     "interpolation_quote",
 ];
@@ -237,15 +231,7 @@ const SEMANTIC_NAME_FIELD_BY_PARENT_TYPE: &[(&str, &str)] = &[
     ("argument", "name"),
 ];
 
-/// Rust's `Some(x)` variant patterns and Java's `uses Foo;` also put a plain identifier in a `type`
-/// field; they stay anonymized as before C# support. Rust's `generic_type` head is normally a
-/// `type_identifier` (kept verbatim like every type name); the entry covers the reserved-word
-/// heads the grammar spells as a plain identifier.
-const NON_CSHARP_TYPE_FIELD_PARENT_TYPES: &[&str] = &[
-    "tuple_struct_pattern",
-    "generic_type",
-    "uses_module_directive",
-];
+const NON_CSHARP_TYPE_FIELD_PARENT_TYPES: &[&str] = &["tuple_struct_pattern", "generic_type"];
 
 /// C# spells type names as plain `identifier`s (Java has `type_identifier`); an identifier under
 /// one of these parents, or in any other parent's `type` field, names a type and stays verbatim.
@@ -760,11 +746,11 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
         return;
     }
 
-    if crate::util::is_kotlin_keyword_literal(node, code) {
+    if crate::util::is_verbatim_identifier(node, code) {
         tokens.push(make_text_token(
             node_text(node, code),
             None,
-            false,
+            crate::tree_index::language_name() == "go",
             start_row,
             end_row,
         ));
@@ -799,7 +785,10 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
             node.is_named()
                 && !matches!(
                     node.kind_name(),
-                    "sized_type_specifier" | "fragment_specifier"
+                    "sized_type_specifier"
+                        | "fragment_specifier"
+                        | "assignment_operator"
+                        | "interpolation_quote"
                 ),
             start_row,
             end_row,
@@ -904,12 +893,7 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
         return false;
     };
 
-    // Java method references (`Foo::bar`) and Kotlin callable references (`::bar`) name their
-    // identifiers without grammar fields, and Kotlin spells type names as identifiers.
-    if matches!(
-        parent.kind_name(),
-        "method_reference" | "callable_reference" | "user_type"
-    ) {
+    if matches!(parent.kind_name(), "method_reference" | "user_type") {
         return true;
     }
     // A Kotlin type parameter's name has no field (C# puts its own in `name`).
@@ -918,6 +902,7 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
     }
     if node.kind_name() == "identifier"
         && (is_csharp_semantic_name(node, parent)
+            || is_go_allocation_type(node, parent, code)
             || is_kotlin_semantic_name(node, parent)
             || crate::util::is_rust_primitive_type_token(node, parent, code))
     {
@@ -987,10 +972,23 @@ fn is_csharp_semantic_name(node: Node<'_>, parent: Node<'_>) -> bool {
         || (is_csharp_attribute && occupies("name"))
 }
 
+fn is_go_allocation_type(node: Node<'_>, parent: Node<'_>, code: &Source<'_>) -> bool {
+    parent.kind_name() == "argument_list"
+        && crate::tree_index::language_name() == "go"
+        && parent.named_child(0) == Some(node)
+        && parent
+            .parent_node()
+            .and_then(|call| call.child_by_field_name("function"))
+            .is_some_and(|callee| matches!(node_text(callee, code), "make" | "new"))
+}
+
 /// Kotlin (no callee or member fields): a callee (`foo(...)`, whose call ends in Kotlin's own
 /// argument nodes), a member name (`a.foo`), an infix function (`a shl b`), and a named
 /// argument (`foo(name = x)`) are API names.
 fn is_kotlin_semantic_name(node: Node<'_>, parent: Node<'_>) -> bool {
+    if parent.kind_name() == "callable_reference" {
+        return parent.child(0) != Some(node);
+    }
     let is_first_named = parent
         .named_child(0)
         .is_some_and(|first| first.id() == node.id());
@@ -1028,10 +1026,7 @@ fn is_static_receiver_name(node: Node<'_>, parent: Node<'_>, code: &Source<'_>) 
         "member_access_expression" => parent
             .child_by_field_name("expression")
             .is_some_and(|receiver| receiver.id() == node.id()),
-        // Kotlin has no fields: the receiver is the first child of `navigation_expression`.
-        "navigation_expression" => parent
-            .named_child(0)
-            .is_some_and(|first| first.id() == node.id()),
+        "navigation_expression" | "callable_reference" => parent.child(0) == Some(node),
         _ => false,
     };
     is_receiver && pascal_case_regex().is_match(node_text(node, code))
