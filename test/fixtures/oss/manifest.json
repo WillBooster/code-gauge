@@ -610,5 +610,11 @@
     "repository": "https://github.com/curl/curl",
     "commit": "83bedbd730d62b83744cc26fa0433d3f6e2e4cd6",
     "path": "tests/libtest/lib1912.c"
+  },
+  {
+    "file": "crypto-public_key.go",
+    "repository": "https://github.com/golang/crypto",
+    "commit": "e08b06753d6a72f1fe375b6e0fefefb39917c165",
+    "path": "openpgp/packet/public_key.go"
   }
 ]

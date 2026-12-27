@@ -1407,6 +1407,12 @@ return 0;
     ).toEqual(['id', 'id', 'id']);
   });
 
+  it('excludes Go package qualifiers from variable reads when a declaration shadows the package', () => {
+    const { functions } = measureCode(readFixture('oss/crypto-public_key.go'), { language: 'go' });
+    expect(functions.find((fn) => fn.name === 'parseRSA')?.depDegree).toBe(19);
+    expect(functions.find((fn) => fn.name === 'parseDSA')?.depDegree).toBe(26);
+  });
+
   it('excludes Go pointer type arguments from dependency counts', () => {
     for (const name of ['scalar', 'nullableScalar']) {
       expect(ossFunction('clickhouse-builders.go', 'go', name).depDegree).toBe(2);
