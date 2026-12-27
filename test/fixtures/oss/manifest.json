@@ -640,5 +640,11 @@
     "repository": "https://github.com/reactivego/rx",
     "commit": "248bc7a97ed5e580eca654ec69f7c4d978dad671",
     "path": "subject.go"
+  },
+  {
+    "file": "openexr-ImfChannelList.h",
+    "repository": "https://github.com/AcademySoftwareFoundation/openexr",
+    "commit": "486e238dd28ba6fed22528005b05f9f15bef0cc0",
+    "path": "src/lib/OpenEXR/ImfChannelList.h"
   }
 ]

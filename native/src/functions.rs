@@ -36,8 +36,7 @@ pub fn is_implemented_function(node: Node<'_>) -> bool {
     }
     if let Some(body) = node.child_by_field_name("body") {
         return crate::tree_index::language_name() != "cpp"
-            || (matches!(body.kind_name(), "compound_statement" | "try_statement")
-                && crate::container::exported_cpp_class_name(node).is_none());
+            || matches!(body.kind_name(), "compound_statement" | "try_statement");
     }
 
     if node.kind_name() == "property_declaration" || node.kind_name() == "indexer_declaration" {

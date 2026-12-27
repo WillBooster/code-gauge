@@ -1492,8 +1492,15 @@ return 0;
     expect(ossFunction('jemalloc-inlines.h', 'c', 'imalloc_fastpath').depDegree).toBe(33);
   });
 
-  it('excludes a C++ class with an export macro from the function list', () => {
-    expect(measureCode(readFixture('oss/openexr-ImfOutputPart.h'), { language: 'cpp' }).functions).toEqual([]);
+  it('counts a C++ class with an export macro as a class with member declarations', () => {
+    const metrics = measureCode(readFixture('oss/openexr-ImfOutputPart.h'), { language: 'cpp' });
+    expect(metrics.functions).toEqual([]);
+    expect(metrics.ncssCount).toBe(17);
+  });
+
+  it('excludes C++ member declarations in an exported class from duplicate blocks', () => {
+    const metrics = measureCode(readFixture('oss/openexr-ImfChannelList.h'), { language: 'cpp' });
+    expect(metrics.duplication.duplicateLineCount).toBe(0);
   });
 
   it('preserves C++ namespace names around visibility macros', () => {

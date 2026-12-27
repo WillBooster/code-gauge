@@ -63,8 +63,8 @@ fn enclosing_cpp_scopes<'s>(
             path = &[];
             break;
         }
-        if !namespaces_only && is_cpp_scope(ancestor) {
-            let Some(name) = container_name_node(ancestor) else {
+        if !namespaces_only && CPP_SCOPE_NODE_TYPES.contains(&ancestor.kind_name()) {
+            let Some(name) = ancestor.child_by_field_name("name") else {
                 path = &[];
                 break;
             };
@@ -483,10 +483,7 @@ fn enclosing_owner(
         {
             return None;
         }
-        if ancestor.is_named()
-            && (CONTAINER_NODE_TYPES.contains(&ancestor.kind_name())
-                || exported_cpp_class_name(ancestor).is_some())
-        {
+        if ancestor.is_named() && CONTAINER_NODE_TYPES.contains(&ancestor.kind_name()) {
             return spell_owner(ancestor, is_friend, function_nodes, code, namespaces);
         }
         current = ancestor.parent_node();
@@ -505,7 +502,7 @@ fn spell_owner(
     if name.iter().any(|part| part.is_empty()) {
         return None;
     }
-    if !is_cpp_scope(container) {
+    if !CPP_SCOPE_NODE_TYPES.contains(&container.kind_name()) {
         return Some(name.join("::"));
     }
     // C++ spells an owner with the namespaces and classes around it (`ns::Rules`), as a definition
@@ -558,34 +555,13 @@ fn scope_names<'s>(name: Node<'_>, code: &'s Source<'_>) -> Vec<&'s str> {
     vec![node_text(name, code)]
 }
 
-fn is_cpp_scope(node: Node<'_>) -> bool {
-    CPP_SCOPE_NODE_TYPES.contains(&node.kind_name()) || exported_cpp_class_name(node).is_some()
-}
-
 fn container_name_node(container: Node<'_>) -> Option<Node<'_>> {
     // A Rust `impl` names its type in the `type` field, where `Pass<'a>` in turn wraps the name in
     // a `generic_type`.
-    container
-        .child_by_field_name("name")
-        .or_else(|| exported_cpp_class_name(container))
-        .or_else(|| {
-            let implemented = container.child_by_field_name("type")?;
-            implemented
-                .child_by_field_name("type")
-                .or(Some(implemented))
-        })
-}
-
-pub fn exported_cpp_class_name(node: Node<'_>) -> Option<Node<'_>> {
-    if node.kind_name() != "function_definition" || crate::tree_index::language_name() != "cpp" {
-        return None;
-    }
-    let specifier = node.child_by_field_name("type")?;
-    if !CPP_SCOPE_NODE_TYPES.contains(&specifier.kind_name())
-        || specifier.child_by_field_name("body").is_some()
-    {
-        return None;
-    }
-    node.child_by_field_name("declarator")
-        .filter(|declarator| declarator.kind_name() == "identifier")
+    container.child_by_field_name("name").or_else(|| {
+        let implemented = container.child_by_field_name("type")?;
+        implemented
+            .child_by_field_name("type")
+            .or(Some(implemented))
+    })
 }
