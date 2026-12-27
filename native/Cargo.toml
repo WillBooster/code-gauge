@@ -22,9 +22,9 @@ tree-sitter-c-sharp = { package = "willbooster-tree-sitter-c-sharp", version = "
 tree-sitter-cpp = { package = "willbooster-tree-sitter-cpp", version = "=80.0.0" }
 tree-sitter-go = { package = "willbooster-tree-sitter-go", version = "=26.0.1" }
 tree-sitter-java = { package = "willbooster-tree-sitter-java", version = "=55.0.0" }
-tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=45.0.0" }
+tree-sitter-javascript = { package = "willbooster-tree-sitter-javascript", version = "=45.0.1" }
 tree-sitter-kotlin = { package = "willbooster-tree-sitter-kotlin", version = "=36.0.0" }
-tree-sitter-python = { package = "willbooster-tree-sitter-python", version = "=44.0.0" }
+tree-sitter-python = { package = "willbooster-tree-sitter-python", version = "=44.0.1" }
 tree-sitter-ruby = { package = "willbooster-tree-sitter-ruby", version = "=44.0.0" }
 tree-sitter-rust = { package = "willbooster-tree-sitter-rust", version = "=42.0.0" }
 tree-sitter-typescript = { package = "willbooster-tree-sitter-typescript", version = "=61.0.1" }
