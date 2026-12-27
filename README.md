@@ -28,7 +28,8 @@ code-gauge path/to/project
 ```
 
 The CLI scans JavaScript, JSX, TypeScript, TSX, Python, Go, Rust, Java, Kotlin, C#, Ruby, C, and
-C++ files. By default it skips generated, vendor, test, and tool directories as well as
+C++ files. By default it skips generated, vendor, test, and tool directories (including
+`.cloudflare` and `.wrangler`) as well as
 [generated and excluded files](#excluded-files), and prints the top 10 refactoring candidates:
 
 ```
@@ -58,6 +59,27 @@ the concrete evidence (worst function with location, duplication with partner fi
 an agent can act on it directly. A method is named with the type or module it belongs to
 (`TreeMeasurer.measure`), as in the threshold check.
 
+### Finding code to consolidate
+
+```sh
+code-gauge rank --duplicates src
+code-gauge rank --duplicates --duplication-min-tokens 80 --top 5 --json src
+```
+
+`--duplicates` ranks groups of matching blocks within and across files together. A group with
+three 12-line copies scores 24 redundant lines. The score counts each matched line once per file
+in the group, then subtracts the largest copy's matched line count. Groups scoring zero are omitted.
+Raising the minimum token count focuses the search on larger blocks.
+
+Use the score to decide which copies to compare. Groups can overlap, and similar code can serve
+different purposes. To track duplication across edits, compare the reported total of distinct
+duplicated lines across the entire scan, including all copies, with the same detection settings.
+
+Text lists up to five locations per group. JSON includes every location in each reported group.
+It reports `summary.duplicatedLineCount`, `totalRankedGroups`, `truncated`, and `groups`. Each group
+has `redundantLines` and `occurrences` with `file`, `startLine`, `endLine`, `matchedLines`, and
+`functionName` when a named function spans those lines. The narrowest such function supplies the name.
+
 ## Options
 
 The ranking command (`code-gauge [target]`, or spelled out, `code-gauge rank [target]`) accepts:
@@ -65,7 +87,8 @@ The ranking command (`code-gauge [target]`, or spelled out, `code-gauge rank [ta
 | Option                                     | Description                                                                     |
 | ------------------------------------------ | ------------------------------------------------------------------------------- |
 | `--config <path>`                          | Use this config file instead of the auto-detected `code-gauge.config.json`.     |
-| `--top <n>`                                | Number of top-ranked files to report (default: 10).                             |
+| `--top <n>`                                | Number of top-ranked files or groups to report (default: 10).                   |
+| `--duplicates`                             | Rank duplicate groups by redundant lines.                                       |
 | `--include-tests`                          | Include test files and test directories.                                        |
 | `--json`                                   | Print machine-readable JSON.                                                    |
 | `--fail-on-error`                          | Exit with code 1 when any file or directory cannot be scanned.                  |

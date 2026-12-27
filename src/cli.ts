@@ -7,6 +7,7 @@ import { type CheckCliOptions, runCheckCommand } from './checkCommand.js';
 import { type CliOptions, configFileName, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
 import type { CrossFileDuplicationMetrics } from './crossFileDuplication.js';
 import { loadExclusion } from './exclusion.js';
+import { formatDuplicateGroup, rankDuplicates } from './rankDuplicates.js';
 import {
   addCrossFileDuplication,
   collectDuplicatedLineNumbers,
@@ -73,7 +74,12 @@ async function main(): Promise<void> {
       .description('Rank the files of a project by refactoring priority')
       .argument('[target]', 'file or directory to measure', '.')
   )
-    .option('--top <number>', 'number of top-ranked files to report (default: 10)', parsePositiveIntegerOption)
+    .option('--duplicates', 'rank duplicate groups by redundant lines')
+    .option(
+      '--top <number>',
+      'number of top-ranked files or groups to report (default: 10)',
+      parsePositiveIntegerOption
+    )
     .option('--fail-on-error', 'exit with code 1 when files or directories cannot be scanned')
     .action(runRankCommand);
 
@@ -145,7 +151,7 @@ function addSharedOptions(command: Command): Command {
     .option('--json', 'print JSON output');
 }
 
-async function runRankCommand(target: string, cliOptions: CliOptions): Promise<void> {
+async function runRankCommand(target: string, cliOptions: CliOptions & { duplicates?: boolean }): Promise<void> {
   const resolvedTarget = resolveTarget(target);
   const searchDirectory = await configSearchDirectory(resolvedTarget);
   const config = await loadConfig(cliOptions.config, searchDirectory);
@@ -155,12 +161,16 @@ async function runRankCommand(target: string, cliOptions: CliOptions): Promise<v
     loadExclusion: (absolutePaths) => loadExclusion(searchDirectory, options.exclude, absolutePaths),
   });
   addCrossFileDuplication(result, options);
-  const rankedFiles = rankFiles(result, options.top);
-
-  if (options.json) {
-    printJson(result, rankedFiles, options);
+  if (cliOptions.duplicates) {
+    printRanking(resolvedTarget, result, options, {
+      ...rankDuplicates(result, options.top),
+      format: formatDuplicateGroup,
+    });
   } else {
-    printTextReport(resolvedTarget, result, rankedFiles, options);
+    printRanking(resolvedTarget, result, options, {
+      ranked: rankFiles(result, options.top),
+      format: formatRankedFile,
+    });
   }
 
   if (result.fatalError || (options.failOnError && result.errors.length > 0)) {
@@ -280,73 +290,62 @@ function findWorstFunction(functions: FunctionMetrics[]): WorstFunction | undefi
   };
 }
 
-function printJson(result: ScanResult, rankedFiles: RankedFile[], options: ResolvedOptions): void {
-  const reportedFiles = rankedFiles.slice(0, options.top);
-  writeStdout(
-    JSON.stringify(
-      {
-        summary: summarize(result.files),
-        totalRankedFiles: rankedFiles.length,
-        truncated: reportedFiles.length < rankedFiles.length,
-        files: reportedFiles,
-        errors: result.errors,
-        warnings: result.warnings,
-      },
-      undefined,
-      2
-    ) + '\n'
-  );
-}
-
-function printTextReport(
+function printRanking<T>(
   target: string,
   result: ScanResult,
-  rankedFiles: RankedFile[],
-  options: ResolvedOptions
+  options: ResolvedOptions,
+  { duplicatedLineCount, ranked, format }: { duplicatedLineCount?: number; ranked: T[]; format: (item: T) => string }
 ): void {
+  const reported = ranked.slice(0, options.top);
+  const duplicates = duplicatedLineCount !== undefined;
+  const summary = { ...summarize(result.files), duplicatedLineCount };
+  const truncated = reported.length < ranked.length;
+  if (options.json) {
+    const ranking = duplicates
+      ? { totalRankedGroups: ranked.length, truncated, groups: reported }
+      : { totalRankedFiles: ranked.length, truncated, files: reported };
+    const report = { summary, ...ranking, errors: result.errors, warnings: result.warnings };
+    writeStdout(JSON.stringify(report, undefined, 2) + '\n');
+    return;
+  }
+
   if (result.fatalError) {
     writeStderr(`Error: ${result.fatalError}\n`);
     return;
   }
 
-  const summary = summarize(result.files);
   writeStdout(
     `Measured ${summary.fileCount} files under ${target} (code LOC ${summary.linesOfCode}, NCSS ${summary.ncssCount}, functions ${summary.functionCount})\n`
   );
 
-  if (rankedFiles.length === 0) {
+  if (duplicates) writeStdout(`Duplicated lines (all copies): ${duplicatedLineCount}\n`);
+  if (result.files.length === 0) {
     writeStdout('No measurable files found.\n');
+  } else if (ranked.length === 0) {
+    writeStdout('No duplicate groups found.\n');
   } else {
-    const reportedFiles = rankedFiles.slice(0, options.top);
-    const totalSuffix = rankedFiles.length > reportedFiles.length ? ` of ${rankedFiles.length}` : '';
-    writeStdout(`\nRefactoring candidates (top ${reportedFiles.length}${totalSuffix}):\n`);
-    for (const [index, ranked] of reportedFiles.entries()) {
-      writeStdout(`${index + 1}. ${formatRankedFile(ranked)}\n`);
+    const title = duplicates ? 'Duplicate groups' : 'Refactoring candidates';
+    const totalSuffix = truncated ? ` of ${ranked.length}` : '';
+    writeStdout(`\n${title} (top ${reported.length}${totalSuffix}):\n`);
+    for (const [index, item] of reported.entries()) {
+      writeStdout(`${index + 1}. ${format(item)}\n`);
     }
   }
 
-  if (result.warnings.length > 0) {
-    writeStderr(`\nDegraded ${result.warnings.length} files (measured, but excluded from cross-file matching):\n`);
-    for (const warning of result.warnings.slice(0, 10)) {
-      writeStderr(`- ${warning}\n`);
-    }
-    if (result.warnings.length > 10) {
-      writeStderr(`- ... ${result.warnings.length - 10} more\n`);
-    }
-  }
-
-  if (result.errors.length > 0) {
-    writeStderr(`\nSkipped ${result.errors.length} files or directories:\n`);
-    for (const error of result.errors.slice(0, 10)) {
-      writeStderr(`- ${error}\n`);
-    }
-    if (result.errors.length > 10) {
-      writeStderr(`- ... ${result.errors.length - 10} more\n`);
-    }
-  }
+  printScanDiagnostics(
+    result.warnings,
+    `Degraded ${result.warnings.length} files (measured, but excluded from cross-file matching)`
+  );
+  printScanDiagnostics(result.errors, `Skipped ${result.errors.length} files or directories`);
 }
 
-/** One ranked file as a single line: the location, the evidence, and where the duplication points. */
+function printScanDiagnostics(messages: string[], title: string): void {
+  if (messages.length === 0) return;
+  writeStderr(`\n${title}:\n`);
+  for (const message of messages.slice(0, 10)) writeStderr(`- ${message}\n`);
+  if (messages.length > 10) writeStderr(`- ... ${messages.length - 10} more\n`);
+}
+
 function formatRankedFile(ranked: RankedFile): string {
   const reasons: string[] = [];
   if (ranked.worstFunction) {

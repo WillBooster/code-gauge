@@ -324,6 +324,42 @@ describe('cli: cross-file duplication', () => {
     );
   });
 
+  it('ranks a group once and discounts one copy, comments and blank lines', () => {
+    const { stdout } = runCli([cloneDir, '--duplicates', '--json']);
+    expect(JSON.parse(stdout)).toMatchObject({
+      summary: { duplicatedLineCount: 24 },
+      totalRankedGroups: 1,
+      truncated: false,
+      groups: [
+        {
+          redundantLines: 12,
+          occurrences: [
+            { file: 'src/orders.ts', startLine: 1, endLine: 14, matchedLines: 12, functionName: 'summarizeOrders' },
+            { file: 'src/refunds.ts', startLine: 1, endLine: 14, matchedLines: 12, functionName: 'summarizeRefunds' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('ranks within-file and cross-file groups together before applying --top', () => {
+    const dir = makeProject('groups', {
+      'a.ts': riskyFile,
+      'b.ts': riskyFile,
+      'c.ts': cloneFile('first', 'x') + cloneFile('second', 'y') + cloneFile('third', 'z'),
+    });
+    try {
+      const { stdout } = runCli(['rank', dir, '--duplicates', '--top', '1']);
+      expect(stdout).toContain('Duplicate groups (top 1 of 2)');
+      expect(stdout).toContain(
+        '24 redundant lines in 3 copies: c.ts:1-14 (first), c.ts:15-28 (second), c.ts:29-42 (third)'
+      );
+      expect(stdout).not.toContain('a.ts');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('exposes per-file duplication details in the JSON report', () => {
     const { stdout } = runCli([cloneDir, '--json']);
     const report = JSON.parse(stdout);
@@ -606,6 +642,8 @@ describe('cli: file discovery', () => {
       'fixtures/m.ts': trivialSource.ts as string,
       'test-fixtures/n.ts': trivialSource.ts as string,
       '.git/o.ts': trivialSource.ts as string,
+      'app/.cloudflare/state/vite-cache/deps/runtime.js': trivialSource.js as string,
+      'app/.wrangler/tmp/worker.js': trivialSource.js as string,
       'src/obj/p.cs': trivialSource.cs as string,
       'src/deep/vendor/q.rb': trivialSource.rb as string,
     };
