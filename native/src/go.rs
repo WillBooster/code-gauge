@@ -1,0 +1,138 @@
+use std::ops::Range;
+
+use rustc_hash::FxHashMap;
+use tree_sitter::Node;
+
+use crate::tree_index::{visit_named_nodes, NodeExt};
+use crate::util::{find_children_by_field_name, named_children, node_text, Source};
+
+pub type Bindings = FxHashMap<String, Vec<Range<usize>>>;
+
+pub fn is_constant(node: Node<'_>, code: &Source<'_>) -> bool {
+    match node_text(node, code) {
+        "iota" => ancestors(node).any(|ancestor| ancestor.kind_name() == "const_spec"),
+        "nil" | "true" | "false" => !is_bound_value(node, code),
+        _ => false,
+    }
+}
+
+pub fn is_type_position(mut node: Node<'_>, code: &Source<'_>) -> bool {
+    if crate::tree_index::language_name() != "go" {
+        return false;
+    }
+    let mut instantiation = None;
+    while let Some(parent) = node.parent_node() {
+        match parent.kind_name() {
+            "index_expression" => {
+                if node.kind_name() == "selector_expression"
+                    && parent.child_by_field_name("operand") == Some(node)
+                {
+                    instantiation = None;
+                } else {
+                    instantiation = Some(parent);
+                }
+            }
+            "parenthesized_expression" => {}
+            "call_expression" => {
+                return instantiation.is_some_and(|index| {
+                    parent.child_by_field_name("function") == Some(node)
+                        && !is_value_index(index, code)
+                })
+            }
+            "composite_literal" => return parent.child_by_field_name("type") == Some(node),
+            "argument_list" => {
+                return parent
+                    .parent_node()
+                    .and_then(|call| call.child_by_field_name("function"))
+                    .is_some_and(|callee| matches!(node_text(callee, code), "make" | "new"))
+                    && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
+                        .all(|sibling| sibling.kind_name() == "comment")
+            }
+            _ => return false,
+        }
+        node = parent;
+    }
+    false
+}
+
+fn is_value_index(index: Node<'_>, code: &Source<'_>) -> bool {
+    let Some(key) = index.child_by_field_name("index") else {
+        return true;
+    };
+    match key.kind_name() {
+        "identifier" | "selector_expression" | "index_expression" => {
+            is_bound_value(key, code)
+                || index
+                    .child_by_field_name("operand")
+                    .is_some_and(|base| is_bound_value(base, code))
+        }
+        kind => !kind.ends_with("_type"),
+    }
+}
+
+fn is_bound_value(mut node: Node<'_>, code: &Source<'_>) -> bool {
+    while let Some(operand) = node.child_by_field_name("operand") {
+        node = operand;
+    }
+    let bindings = code.go_bindings.get_or_init(|| {
+        let mut bindings = Bindings::default();
+        let root = ancestors(node).last().unwrap_or(node);
+        visit_named_nodes(root, |candidate| {
+            record_bindings(&mut bindings, candidate, code)
+        });
+        bindings
+    });
+    bindings.get(node_text(node, code)).is_some_and(|ranges| {
+        ranges
+            .iter()
+            .any(|range| range.contains(&node.start_byte()))
+    })
+}
+
+fn record_bindings(bindings: &mut Bindings, declaration: Node<'_>, code: &Source<'_>) {
+    let names = match declaration.kind_name() {
+        "parameter_declaration" | "variadic_parameter_declaration" | "var_spec" => {
+            find_children_by_field_name(declaration, "name")
+        }
+        "short_var_declaration" | "range_clause" => declaration
+            .child_by_field_name("left")
+            .map(named_children)
+            .unwrap_or_default(),
+        _ => return,
+    };
+    let Some(scope) = ancestors(declaration).find(|node| {
+        matches!(
+            node.kind_name(),
+            "block"
+                | "for_statement"
+                | "if_statement"
+                | "expression_switch_statement"
+                | "type_switch_statement"
+                | "expression_case"
+                | "type_case"
+                | "default_case"
+                | "communication_case"
+                | "function_declaration"
+                | "method_declaration"
+                | "func_literal"
+                | "function_type"
+                | "source_file"
+        )
+    }) else {
+        return;
+    };
+    for name in names
+        .into_iter()
+        .filter(|name| name.kind_name() == "identifier")
+    {
+        let ranges = bindings
+            .entry(node_text(name, code).to_owned())
+            .or_default();
+        ranges.push(name.byte_range());
+        ranges.push(declaration.end_byte()..scope.end_byte());
+    }
+}
+
+fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    std::iter::successors(node.parent_node(), |ancestor| ancestor.parent_node())
+}

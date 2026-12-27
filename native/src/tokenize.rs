@@ -922,7 +922,7 @@ fn is_semantic_name_leaf(node: Node<'_>, code: &Source<'_>) -> bool {
     }
     if node.kind_name() == "identifier"
         && (is_csharp_semantic_name(node, parent)
-            || crate::util::is_go_type_position(node, code)
+            || crate::go::is_type_position(node, code)
             || is_kotlin_semantic_name(node, parent)
             || crate::util::is_rust_primitive_type_token(node, parent, code))
     {

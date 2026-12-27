@@ -379,7 +379,7 @@ fn ends_python_type(node: Node<'_>) -> bool {
 fn is_variable_leaf(leaf: &DepDegreeLeaf<'_>, code: &Source<'_>) -> bool {
     let node = leaf.node;
     VARIABLE_NODE_TYPES.contains(&node.kind_name())
-        && !crate::util::is_go_type_position(node, code)
+        && !crate::go::is_type_position(node, code)
         && !node.parent_node().is_some_and(|parent| {
             parent.kind_name() == "user_type"
                 || (parent.kind_name() == "type_parameter" && leaf.field_name.is_none())

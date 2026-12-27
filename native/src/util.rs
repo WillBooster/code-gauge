@@ -78,6 +78,7 @@ impl SplicedCText {
 /// node "byte" offsets and columns are UTF-16 code units x 2; this maps them back to UTF-8 slices
 /// of the original string without allocating per node.
 pub struct Source<'a> {
+    pub go_bindings: std::cell::OnceCell<crate::go::Bindings>,
     csharp_headers: std::cell::OnceCell<Vec<(std::ops::Range<usize>, String, String)>>,
     pub csharp_arms: Option<std::cell::OnceCell<crate::csharp_arms::PhysicalArms>>,
     pub header_comments: Vec<std::ops::Range<usize>>,
@@ -92,6 +93,7 @@ impl<'a> Source<'a> {
     pub fn plain(code: &'a str) -> Self {
         Self {
             code,
+            go_bindings: Default::default(),
             csharp_headers: Default::default(),
             csharp_arms: None,
             header_comments: Vec::new(),
@@ -377,51 +379,10 @@ pub fn is_verbatim_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
     node.kind_name() == "identifier"
         && match crate::tree_index::language_name() {
             "kotlin" => matches!(node_text(node, code), "true" | "false" | "null"),
-            "go" => is_go_constant(node, code) || is_non_operand_identifier(node, code),
+            "go" => crate::go::is_constant(node, code) || is_non_operand_identifier(node, code),
             "csharp" => is_non_operand_identifier(node, code),
             _ => false,
         }
-}
-
-fn is_go_constant(node: Node<'_>, code: &Source<'_>) -> bool {
-    let name = node_text(node, code);
-    match name {
-        "iota" => std::iter::successors(node.parent_node(), |parent| parent.parent_node()).any(
-            |ancestor| {
-                ancestor.kind_name() == "const_spec"
-                    && ancestor.child_by_field_name("name") != Some(node)
-            },
-        ),
-        "nil" | "true" | "false" => {
-            let mut parent = node.parent_node();
-            while let Some(scope) = parent {
-                if matches!(
-                    scope.kind_name(),
-                    "parameter_declaration" | "variadic_parameter_declaration"
-                ) {
-                    return false;
-                }
-                if matches!(
-                    scope.kind_name(),
-                    "function_declaration" | "method_declaration" | "func_literal"
-                ) && scope
-                    .child_by_field_name("parameters")
-                    .is_some_and(|parameters| {
-                        named_children(parameters).into_iter().any(|param| {
-                            find_children_by_field_name(param, "name")
-                                .iter()
-                                .any(|&binding| node_text(binding, code) == name)
-                        })
-                    })
-                {
-                    return false;
-                }
-                parent = scope.parent_node();
-            }
-            true
-        }
-        _ => false,
-    }
 }
 
 pub fn is_non_operand_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
@@ -430,42 +391,9 @@ pub fn is_non_operand_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
             .parent_node()
             .is_some_and(|parent| match parent.kind_name() {
                 "accessor_declaration" | "attribute_target_specifier" => true,
-                "selector_expression" => is_go_type_position(parent, code),
+                "selector_expression" => crate::go::is_type_position(parent, code),
                 _ => false,
             })
-}
-
-pub fn is_go_type_position(mut node: Node<'_>, code: &Source<'_>) -> bool {
-    if crate::tree_index::language_name() != "go" {
-        return false;
-    }
-    let mut indexed = false;
-    let mut receiver = false;
-    while let Some(parent) = node.parent_node() {
-        match parent.kind_name() {
-            "index_expression" => {
-                receiver |= node.kind_name() == "selector_expression"
-                    && parent.child_by_field_name("operand") == Some(node);
-                indexed = true;
-            }
-            "parenthesized_expression" => {}
-            "call_expression" => {
-                return indexed && !receiver && parent.child_by_field_name("function") == Some(node)
-            }
-            "composite_literal" => return parent.child_by_field_name("type") == Some(node),
-            "argument_list" => {
-                return parent
-                    .parent_node()
-                    .and_then(|call| call.child_by_field_name("function"))
-                    .is_some_and(|callee| matches!(node_text(callee, code), "make" | "new"))
-                    && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
-                        .all(|sibling| sibling.kind_name() == "comment");
-            }
-            _ => return false,
-        }
-        node = parent;
-    }
-    false
 }
 
 /// A contextual keyword used as a name can wrap the keyword token in C# and JavaScript.

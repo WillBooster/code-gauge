@@ -424,5 +424,41 @@
     "repository": "https://github.com/golang/go",
     "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
     "path": "src/go/parser/parser.go"
+  },
+  {
+    "file": "prometheus-info.go",
+    "repository": "https://github.com/prometheus/prometheus",
+    "commit": "e35825187246efe0da4728c9b1819c4392affcdc",
+    "path": "promql/info.go"
+  },
+  {
+    "file": "template-escape.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/html/template/escape.go"
+  },
+  {
+    "file": "pprof-proto.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/cmd/vendor/github.com/google/pprof/profile/proto.go"
+  },
+  {
+    "file": "caddy-matchers.go",
+    "repository": "https://github.com/caddyserver/caddy",
+    "commit": "5d7ae8cad6598afddddab8fe68dcae058d67b0d6",
+    "path": "modules/caddyhttp/matchers.go"
+  },
+  {
+    "file": "response-staticresp.go",
+    "repository": "https://github.com/caddyserver/caddy",
+    "commit": "5d7ae8cad6598afddddab8fe68dcae058d67b0d6",
+    "path": "modules/caddyhttp/staticresp.go"
+  },
+  {
+    "file": "proxy-command.go",
+    "repository": "https://github.com/caddyserver/caddy",
+    "commit": "5d7ae8cad6598afddddab8fe68dcae058d67b0d6",
+    "path": "modules/caddyhttp/reverseproxy/command.go"
   }
 ]

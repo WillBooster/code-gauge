@@ -1363,6 +1363,33 @@ return 0;
     expect(tokens.filter((t) => t.text === 'iota').map((t) => t.kind)).toEqual(['text', 'id', 'id', 'id', 'id', 'id']);
   });
 
+  it('counts Go dispatch tables and their keys as variable reads', () => {
+    expect(ossFunction('prometheus-info.go', 'go', 'combineWithInfoSeries').depDegree).toBe(139);
+  });
+
+  it.each([
+    ['template-escape.go', 831, 'c'],
+    ['pprof-proto.go', 271, 'b'],
+  ] as const)('anonymizes Go selectors used as dispatch keys in %s', (file, line, receiver) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language: 'go' });
+    expect(tokens.find((t) => t.startRow === line - 1 && t.text === receiver)?.kind).toBe('id');
+  });
+
+  it('counts Go selector receivers in dispatch keys as operands', () => {
+    expect(ossFunction('template-escape.go', 'go', 'contextAfterText').halstead.totalOperands).toBe(120);
+  });
+
+  it.each([
+    ['caddy-matchers.go', 1661, 1662],
+    ['response-staticresp.go', 420, 425],
+    ['proxy-command.go', 290, 295],
+  ] as const)('anonymizes Go locals named false in %s', (file, declaration, use) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language: 'go' });
+    for (const line of [declaration, use]) {
+      expect(tokens.find((t) => t.startRow === line - 1 && t.text === 'false')?.kind).toBe('id');
+    }
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>
