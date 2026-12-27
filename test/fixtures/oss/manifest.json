@@ -652,5 +652,17 @@
     "repository": "https://github.com/coscms/webfront",
     "commit": "b91a3e2dcaa30b90eed4bb48a1b4e903400fca2d",
     "path": "library/xhtml/make.go"
+  },
+  {
+    "file": "aws-golang.go",
+    "repository": "https://github.com/aws/amazon-cloudwatch-agent-operator",
+    "commit": "f279f83c96b1c64f3b646c12268b1ecd0903045e",
+    "path": "pkg/instrumentation/golang.go"
+  },
+  {
+    "file": "backup-pod_webhook.go",
+    "repository": "https://github.com/rclsilver-org/backup-controller",
+    "commit": "529ea10c1564982f937dbdf309b6914e75b8d1f9",
+    "path": "internal/webhook/v1/pod_webhook.go"
   }
 ]

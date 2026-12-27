@@ -378,7 +378,7 @@ fn is_variable_leaf(leaf: &DepDegreeLeaf<'_>, code: &Source<'_>) -> bool {
     let node = leaf.node;
     VARIABLE_NODE_TYPES.contains(&node.kind_name())
         && !crate::go::is_type_position(node, code)
-        && !crate::util::is_non_operand_identifier(node, code)
+        && !crate::util::is_verbatim_identifier(node, code)
         && !node.parent_node().is_some_and(|parent| {
             (parent.kind_name() == "method_declaration" && leaf.field_name == Some("name"))
                 || parent.kind_name() == "user_type"

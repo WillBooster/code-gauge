@@ -1367,6 +1367,11 @@ return 0;
     expect(tokens.filter((t) => t.text === 'iota').map((t) => t.kind)).toEqual(['text', 'id', 'id', 'id', 'id', 'id']);
   });
 
+  it('counts reads of Go locals named true or false only after their initializers', () => {
+    expect(ossFunction('aws-golang.go', 'go', 'injectGoSDK').depDegree).toBe(32);
+    expect(ossFunction('backup-pod_webhook.go', 'go', 'Default').depDegree).toBe(129);
+  });
+
   it('counts Go dispatch tables and their keys as variable reads', () => {
     expect(ossFunction('prometheus-info.go', 'go', 'combineWithInfoSeries').depDegree).toBe(139);
   });
