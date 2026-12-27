@@ -29,12 +29,22 @@ test('every OSS fixture is what its origin publishes', { timeout: 180_000 }, asy
 async function fetchPublishedFile(repository: string, commit: string, filePath: string): Promise<Buffer> {
   const repo = new URL(repository).pathname;
   const file = filePath.split('/').map(encodeURIComponent).join('/');
-  const url = `https://raw.githubusercontent.com${repo}/${commit}/${file}`;
   return withRetry(
-    async () => {
-      const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) throw new Error(`${url}: ${response.status}`);
-      return Buffer.from(await response.arrayBuffer());
+    async (failedCount) => {
+      const url =
+        failedCount === 1
+          ? `https://api.github.com/repos${repo}/contents/${file}?ref=${commit}`
+          : `https://raw.githubusercontent.com${repo}/${commit}/${file}`;
+      try {
+        const response = await fetch(url, {
+          headers: { Accept: 'application/vnd.github.raw+json' },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return Buffer.from(await response.arrayBuffer());
+      } catch (error) {
+        throw new Error(`Failed to download ${url}`, { cause: error });
+      }
     },
     { retryCount: 3, sleepMilliseconds: 2000 }
   );
