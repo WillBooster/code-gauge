@@ -1508,6 +1508,12 @@ return 0;
     expect(ossFunction('spdlog-logger-inl.h', 'cpp', 'sink_it_').ncss).toBe(8);
   });
 
+  it('counts C++ macro statements inside conditional branches', () => {
+    const metrics = measureCode(readFixture('oss/qtkeychain-libsecret.cpp'), { language: 'cpp' });
+    expect(metrics.functions.find((fn) => fn.name === 'writePassword')?.ncss).toBe(21);
+    expect(metrics.ncssCount).toBe(211);
+  });
+
   it('keeps C++ functions after prefixed macro calls in xxHash', { timeout: 60_000 }, () => {
     const { functions } = measureCode(readFixture('oss/redis-xxhash.h'), { language: 'cpp' });
     expect(functions.map((fn) => fn.name)).toEqual(

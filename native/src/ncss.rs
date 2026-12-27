@@ -267,7 +267,9 @@ fn counts_contextually(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
         return true;
     }
     match node.kind_name() {
-        "call_expression" => parent.is_some_and(|parent| is_cpp_macro_statement(node, parent)),
+        "call_expression" => {
+            crate::tree_index::language_name() == "cpp" && is_cpp_macro_statement(node)
+        }
         "friend_declaration" => !crate::util::named_children(node)
             .iter()
             .any(|child| matches!(child.kind_name(), "declaration" | "function_definition")),
@@ -291,16 +293,25 @@ fn counts_contextually(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
     }
 }
 
-fn is_cpp_macro_statement(call: Node<'_>, parent: Node<'_>) -> bool {
-    crate::tree_index::language_name() == "cpp"
-        && match parent.kind_name() {
-            "compound_statement" => true,
+fn is_cpp_macro_statement(mut node: Node<'_>) -> bool {
+    while let Some(parent) = node.parent_node() {
+        match parent.kind_name() {
+            "compound_statement" => return true,
             "case_statement" => {
-                parent.child_by_field_name("value") != Some(call)
-                    && parent.child_by_field_name("end_value") != Some(call)
+                return parent.child_by_field_name("value") != Some(node)
+                    && parent.child_by_field_name("end_value") != Some(node);
             }
-            _ => false,
+            "preproc_if" | "preproc_elif"
+                if parent.child_by_field_name("condition") == Some(node) =>
+            {
+                return false
+            }
+            "preproc_if" | "preproc_ifdef" | "preproc_elif" | "preproc_elifdef"
+            | "preproc_else" => node = parent,
+            _ => return false,
         }
+    }
+    false
 }
 
 fn is_typescript_member_signature(node: Node<'_>, parent_kind: Option<&str>) -> bool {

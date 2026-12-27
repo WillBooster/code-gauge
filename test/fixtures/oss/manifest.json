@@ -718,5 +718,11 @@
     "repository": "https://github.com/gabime/spdlog",
     "commit": "c8143c8df9ba3c3034be0e8f7b0a48409d1914d1",
     "path": "include/spdlog/logger-inl.h"
+  },
+  {
+    "file": "qtkeychain-libsecret.cpp",
+    "repository": "https://github.com/frankosterfeld/qtkeychain",
+    "commit": "bf15b9a9ecec13f9edc3792ff49e537c7e15bb89",
+    "path": "qtkeychain/libsecret.cpp"
   }
 ]
