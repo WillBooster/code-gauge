@@ -628,5 +628,17 @@
     "repository": "https://github.com/Brandon-T/PyWallet",
     "commit": "6a848238072600b99bee6b15ff61c23d6e65c667",
     "path": "WalletServer.py"
+  },
+  {
+    "file": "orbital-open.go",
+    "repository": "https://github.com/platform-engineering-labs/orbital-go",
+    "commit": "909db8307e726c5ad2c090268d110cb0292cc8be",
+    "path": "tree/open.go"
+  },
+  {
+    "file": "rx-subject.go",
+    "repository": "https://github.com/reactivego/rx",
+    "commit": "248bc7a97ed5e580eca654ec69f7c4d978dad671",
+    "path": "subject.go"
   }
 ]

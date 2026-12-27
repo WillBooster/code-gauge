@@ -1394,6 +1394,12 @@ return 0;
     }
   });
 
+  it('treats arguments of a Go closure named make as values', () => {
+    expect(ossFunction('orbital-open.go', 'go', 'Init').depDegree).toBe(64);
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/rx-subject.go'), { language: 'go' });
+    expect(tokens.find((t) => t.startRow === 86 && t.text === 'age')?.kind).toBe('id');
+  });
+
   it('counts Go pointer initializers as reads of the supplied value', () => {
     const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(
       readFixture('oss/controller-controller.go'),
