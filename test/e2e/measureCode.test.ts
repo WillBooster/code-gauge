@@ -1305,6 +1305,17 @@ return 0;
     expect(tokens.find((t) => t.startRow === 169 && t.text === 'DynamicMetaObject')?.kind).toBe('text');
   });
 
+  it.each([
+    ['json-JsonTextReader.Async.cs', 'csharp', 'async'],
+    ['json-JsonTextReader.Async.cs', 'csharp', 'partial'],
+    ['ruby-retryable.rb', 'ruby', 'retry'],
+  ] as const)('excludes keywords from clone content names in %s (%s %s)', (file, language, keyword) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language });
+    const token = tokens.find((t) => t.text === keyword);
+    expect(token?.kind).toBe('text');
+    expect(token?.isName).toBeUndefined();
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

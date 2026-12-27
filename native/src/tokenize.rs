@@ -793,18 +793,24 @@ fn append_leaf_token<'a>(node: Node<'_>, code: &'a Source<'_>, tokens: &mut Vec<
         None => make_text_token(
             node_text(node, code),
             None,
-            node.is_named()
-                && !matches!(
-                    node.kind_name(),
-                    "sized_type_specifier"
-                        | "fragment_specifier"
-                        | "assignment_operator"
-                        | "interpolation_quote"
-                ),
+            is_content_name(node),
             start_row,
             end_row,
         ),
     });
+}
+
+fn is_content_name(node: Node<'_>) -> bool {
+    node.is_named()
+        && match node.kind_name() {
+            "modifier" => crate::tree_index::language_name() != "csharp",
+            "retry" | "redo" => crate::tree_index::language_name() != "ruby",
+            "sized_type_specifier"
+            | "fragment_specifier"
+            | "assignment_operator"
+            | "interpolation_quote" => false,
+            _ => true,
+        }
 }
 
 pub(crate) fn is_aliased_undefined(node: Node<'_>) -> bool {

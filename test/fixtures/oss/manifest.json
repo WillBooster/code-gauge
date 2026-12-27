@@ -370,5 +370,17 @@
     "repository": "https://github.com/JamesNK/Newtonsoft.Json",
     "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
     "path": "Src/Newtonsoft.Json/Utilities/DynamicProxyMetaObject.cs"
+  },
+  {
+    "file": "json-JsonTextReader.Async.cs",
+    "repository": "https://github.com/JamesNK/Newtonsoft.Json",
+    "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+    "path": "Src/Newtonsoft.Json/JsonTextReader.Async.cs"
+  },
+  {
+    "file": "ruby-retryable.rb",
+    "repository": "https://github.com/lostisland/faraday-retry",
+    "commit": "89e39390f52974698a95d7be0ca04e786a77c770",
+    "path": "lib/faraday/retry/retryable.rb"
   }
 ]
