@@ -1485,6 +1485,26 @@ return 0;
     expect(functions.map((fn) => fn.containerName)).toEqual(['std::__detail', 'std::__detail']);
   });
 
+  it.each([
+    ['gcc-stl_pair.h', 323, 'std::pair'],
+    ['gcc-stl_bvector.h', 774, 'std::vector'],
+    ['gcc-debug-map.h', 97, 'std::__debug::map'],
+  ] as const)('retains the enclosing C++ class in %s', (file, line, owner) => {
+    expect(ossFunction(file, 'cpp', line).containerName).toBe(owner);
+  });
+
+  it('keeps doctest functions with qualified macro parameter types', { timeout: 60_000 }, () => {
+    const { functions } = measureCode(readFixture('oss/nlohmann-json-doctest.h'), { language: 'cpp' });
+    const names = new Map(functions.map((fn) => [fn.startLine, fn.name]));
+    expect([1073, 1106, 1142, 1354, 1702].map((line) => names.get(line))).toEqual([
+      'convert',
+      'toString',
+      'toString',
+      'stringifyBinaryExpr',
+      'unary_assert',
+    ]);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

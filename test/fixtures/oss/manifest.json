@@ -586,5 +586,23 @@
     "repository": "https://github.com/gcc-mirror/gcc",
     "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
     "path": "libstdc++-v3/include/bits/charconv.h"
+  },
+  {
+    "file": "gcc-stl_pair.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/stl_pair.h"
+  },
+  {
+    "file": "gcc-stl_bvector.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/stl_bvector.h"
+  },
+  {
+    "file": "gcc-debug-map.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/debug/map.h"
   }
 ]
