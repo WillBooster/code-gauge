@@ -32,7 +32,7 @@ pub fn is_type_position(mut node: Node<'_>, code: &Source<'_>) -> bool {
                     instantiation = Some(parent);
                 }
             }
-            "parenthesized_expression" => {}
+            _ if wraps_type(parent) => {}
             "call_expression" => {
                 return instantiation.is_some_and(|index| {
                     parent.child_by_field_name("function") == Some(node)
@@ -40,18 +40,7 @@ pub fn is_type_position(mut node: Node<'_>, code: &Source<'_>) -> bool {
                 })
             }
             "composite_literal" => return parent.child_by_field_name("type") == Some(node),
-            "argument_list" => {
-                return parent
-                    .parent_node()
-                    .and_then(|call| call.child_by_field_name("function"))
-                    .is_some_and(|callee| match node_text(callee, code) {
-                        "make" => true,
-                        "new" => !is_bound_value(node, code),
-                        _ => false,
-                    })
-                    && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
-                        .all(|sibling| sibling.kind_name() == "comment")
-            }
+            "argument_list" => return is_allocation_type(parent, node, code),
             _ => return false,
         }
         node = parent;
@@ -59,10 +48,32 @@ pub fn is_type_position(mut node: Node<'_>, code: &Source<'_>) -> bool {
     false
 }
 
+fn is_allocation_type(parent: Node<'_>, node: Node<'_>, code: &Source<'_>) -> bool {
+    parent
+        .parent_node()
+        .and_then(|call| call.child_by_field_name("function"))
+        .is_some_and(|callee| match node_text(callee, code) {
+            "make" => true,
+            "new" => !is_bound_value(node, code),
+            _ => false,
+        })
+        && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
+            .all(|sibling| sibling.kind_name() == "comment")
+}
+
 fn is_value_index(index: Node<'_>, code: &Source<'_>) -> bool {
-    let Some(key) = index.child_by_field_name("index") else {
+    let Some(mut key) = index.child_by_field_name("index") else {
         return true;
     };
+    while wraps_type(key) {
+        let Some(inner) = named_children(key)
+            .into_iter()
+            .find(|child| !child.is_extra())
+        else {
+            return true;
+        };
+        key = inner;
+    }
     match key.kind_name() {
         "identifier" | "selector_expression" | "index_expression" => {
             is_bound_value(key, code)
@@ -72,6 +83,12 @@ fn is_value_index(index: Node<'_>, code: &Source<'_>) -> bool {
         }
         kind => !kind.ends_with("_type"),
     }
+}
+
+fn wraps_type(node: Node<'_>) -> bool {
+    node.kind_name() == "parenthesized_expression"
+        || (node.kind_name() == "unary_expression"
+            && node.child(0).is_some_and(|op| op.kind_name() == "*"))
 }
 
 fn is_bound_value(mut node: Node<'_>, code: &Source<'_>) -> bool {

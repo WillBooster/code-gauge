@@ -478,5 +478,23 @@
     "repository": "https://github.com/kubernetes-sigs/controller-runtime",
     "commit": "bce0ec74ad733525383567bced4e032b962d817c",
     "path": "pkg/internal/controller/controller.go"
+  },
+  {
+    "file": "clickhouse-builders.go",
+    "repository": "https://github.com/grafana/clickhouse-datasource",
+    "commit": "d5258e377da9dc90ba7577108d19ea3d2edf8118",
+    "path": "pkg/converters/builders.go"
+  },
+  {
+    "file": "pulumix-ptr.go",
+    "repository": "https://github.com/pulumi/pulumi",
+    "commit": "e3d0a4128163f9d42ebd5671bc873e28b31582b5",
+    "path": "sdk/go/pulumix/ptr.go"
+  },
+  {
+    "file": "modernize-maps.go",
+    "repository": "https://github.com/golang/tools",
+    "commit": "505531a880e04a94d70ff66774a4ddb40834e8db",
+    "path": "go/analysis/passes/modernize/maps.go"
   }
 ]

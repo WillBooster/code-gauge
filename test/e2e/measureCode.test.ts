@@ -1407,6 +1407,20 @@ return 0;
     ).toEqual(['id', 'id', 'id']);
   });
 
+  it('excludes Go pointer type arguments from dependency counts', () => {
+    for (const name of ['scalar', 'nullableScalar']) {
+      expect(ossFunction('clickhouse-builders.go', 'go', name).depDegree).toBe(2);
+    }
+  });
+
+  it.each([
+    ['pulumix-ptr.go', 34, 'typeOf'],
+    ['modernize-maps.go', 283, 'is'],
+  ] as const)('preserves Go generic calls with pointer types in %s', (file, line, callee) => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture(`oss/${file}`), { language: 'go' });
+    expect(tokens.find((t) => t.startRow === line - 1 && t.text === callee)?.kind).toBe('text');
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>
