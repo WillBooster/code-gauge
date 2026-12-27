@@ -1561,8 +1561,31 @@ return 0;
     ['gcc-stl_pair.h', 323, 'std::pair'],
     ['gcc-stl_bvector.h', 774, 'std::vector'],
     ['gcc-debug-map.h', 97, 'std::__debug::map'],
+    ['gcc-unique_ptr.h', 488, 'std::unique_ptr'],
+    ['gcc-allocator.h', 166, 'std::allocator'],
+    ['gcc-shared_ptr_base.h', 755, 'std::_Sp_counted_ptr_inplace'],
+    ['gcc-tr1-shared_ptr.h', 329, 'std::tr1::__shared_count'],
+    ['gcc-safe_iterator.h', 150, '__gnu_debug::_Safe_iterator'],
   ] as const)('retains the enclosing C++ class in %s', (file, line, owner) => {
     expect(ossFunction(file, 'cpp', line).containerName).toBe(owner);
+  });
+
+  it('retains the C++ bitwise operators after an annotated enum', () => {
+    const { functions } = measureCode(readFixture('oss/gcc-ios_base.h'), { language: 'cpp' });
+    expect(functions.filter((fn) => fn.startLine >= 84 && fn.startLine <= 99).map((fn) => fn.name)).toEqual([
+      'operator&',
+      'operator|',
+      'operator^',
+      'operator~',
+    ]);
+  });
+
+  it.each([
+    ['gcc-istream.tcc', 100, '_M_extract'],
+    ['gcc-random.tcc', 2174, '__generate_impl'],
+    ['gcc-sso_string_base.h', 439, '_M_construct'],
+  ] as const)('recognizes C++ definitions around block macros in %s', (file, line, name) => {
+    expect(ossFunction(file, 'cpp', line).name).toBe(name);
   });
 
   it('keeps doctest functions with qualified macro parameter types', { timeout: 60_000 }, () => {

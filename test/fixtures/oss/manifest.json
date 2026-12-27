@@ -724,5 +724,59 @@
     "repository": "https://github.com/frankosterfeld/qtkeychain",
     "commit": "bf15b9a9ecec13f9edc3792ff49e537c7e15bb89",
     "path": "qtkeychain/libsecret.cpp"
+  },
+  {
+    "file": "gcc-allocator.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/allocator.h"
+  },
+  {
+    "file": "gcc-ios_base.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/ios_base.h"
+  },
+  {
+    "file": "gcc-istream.tcc",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/istream.tcc"
+  },
+  {
+    "file": "gcc-random.tcc",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/random.tcc"
+  },
+  {
+    "file": "gcc-shared_ptr_base.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/shared_ptr_base.h"
+  },
+  {
+    "file": "gcc-unique_ptr.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/bits/unique_ptr.h"
+  },
+  {
+    "file": "gcc-safe_iterator.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/debug/safe_iterator.h"
+  },
+  {
+    "file": "gcc-sso_string_base.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/ext/sso_string_base.h"
+  },
+  {
+    "file": "gcc-tr1-shared_ptr.h",
+    "repository": "https://github.com/gcc-mirror/gcc",
+    "commit": "78d4ac73dd391005b895a6148cd9831e28e1208b",
+    "path": "libstdc++-v3/include/tr1/shared_ptr.h"
   }
 ]
