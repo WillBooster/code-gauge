@@ -421,7 +421,11 @@ pub fn is_token(node: Node<'_>) -> bool {
     node.child_count() == 0
         || matches!(
             node.kind_name(),
-            "identifier" | "implicit_parameter" | "property_identifier"
+            "identifier"
+                | "implicit_parameter"
+                | "property_identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
         )
 }
 

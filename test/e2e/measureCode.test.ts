@@ -1281,6 +1281,18 @@ return 0;
     expect(crossFileData.tokens.find((t) => t.startRow === 265 && t.text === 'field')?.kind).toBe('text');
   });
 
+  it('expands TypeScript shorthand properties spelled like contextual keywords', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/vue-collectionHandlers.ts'), {
+      language: 'typescript',
+    });
+    const start = tokens.findIndex((t) => t.startRow === 193 && t.text === 'get');
+    expect(tokens.slice(start, start + 3).map((t) => [t.text, t.kind])).toEqual([
+      ['get', 'text'],
+      [':', 'text'],
+      ['get', 'id'],
+    ]);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

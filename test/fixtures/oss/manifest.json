@@ -352,5 +352,11 @@
     "repository": "https://github.com/dotnet/efcore",
     "commit": "35e8842891a4c3dbbd5328457031a4e046b4463f",
     "path": "src/EFCore/ChangeTracking/ValueComparer`.cs"
+  },
+  {
+    "file": "vue-collectionHandlers.ts",
+    "repository": "https://github.com/vuejs/core",
+    "commit": "2f58b13776679d67f1de87f45e148d72ea73ef9e",
+    "path": "packages/reactivity/src/collectionHandlers.ts"
   }
 ]
