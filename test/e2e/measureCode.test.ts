@@ -1486,6 +1486,10 @@ return 0;
     expect(ossFunction('jemalloc-inlines.h', 'c', 'imalloc_fastpath').depDegree).toBe(33);
   });
 
+  it('excludes a C++ class with an export macro from the function list', () => {
+    expect(measureCode(readFixture('oss/openexr-ImfOutputPart.h'), { language: 'cpp' }).functions).toEqual([]);
+  });
+
   it('preserves C++ namespace names around visibility macros', () => {
     const { functions } = measureCode(readFixture('oss/gcc-charconv.h'), { language: 'cpp' });
     expect(functions.map((fn) => fn.containerName)).toEqual(['std::__detail', 'std::__detail']);
