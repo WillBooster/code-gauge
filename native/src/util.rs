@@ -377,13 +377,51 @@ pub fn is_verbatim_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
     node.kind_name() == "identifier"
         && match crate::tree_index::language_name() {
             "kotlin" => matches!(node_text(node, code), "true" | "false" | "null"),
-            "go" => {
-                matches!(node_text(node, code), "true" | "false" | "nil" | "iota")
-                    || is_non_operand_identifier(node, code)
-            }
+            "go" => is_go_constant(node, code) || is_non_operand_identifier(node, code),
             "csharp" => is_non_operand_identifier(node, code),
             _ => false,
         }
+}
+
+fn is_go_constant(node: Node<'_>, code: &Source<'_>) -> bool {
+    let name = node_text(node, code);
+    match name {
+        "iota" => std::iter::successors(node.parent_node(), |parent| parent.parent_node()).any(
+            |ancestor| {
+                ancestor.kind_name() == "const_spec"
+                    && ancestor.child_by_field_name("name") != Some(node)
+            },
+        ),
+        "nil" | "true" | "false" => {
+            let mut parent = node.parent_node();
+            while let Some(scope) = parent {
+                if matches!(
+                    scope.kind_name(),
+                    "parameter_declaration" | "variadic_parameter_declaration"
+                ) {
+                    return false;
+                }
+                if matches!(
+                    scope.kind_name(),
+                    "function_declaration" | "method_declaration" | "func_literal"
+                ) && scope
+                    .child_by_field_name("parameters")
+                    .is_some_and(|parameters| {
+                        named_children(parameters).into_iter().any(|param| {
+                            find_children_by_field_name(param, "name")
+                                .iter()
+                                .any(|&binding| node_text(binding, code) == name)
+                        })
+                    })
+                {
+                    return false;
+                }
+                parent = scope.parent_node();
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 pub fn is_non_operand_identifier(node: Node<'_>, code: &Source<'_>) -> bool {

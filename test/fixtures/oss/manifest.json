@@ -418,5 +418,11 @@
     "repository": "https://github.com/google/leveldb",
     "commit": "29465588d3dfdc80fba5e198037582b8fdb5dd60",
     "path": "include/leveldb/c.h"
+  },
+  {
+    "file": "go-parser.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "3901409b5d0fb7c85a3e6730a59943cc93b2835c",
+    "path": "src/go/parser/parser.go"
   }
 ]

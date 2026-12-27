@@ -1358,6 +1358,11 @@ return 0;
     ]);
   });
 
+  it('anonymizes Go parameters and loop variables named iota but preserves the constant', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/go-parser.go'), { language: 'go' });
+    expect(tokens.filter((t) => t.text === 'iota').map((t) => t.kind)).toEqual(['text', 'id', 'id', 'id', 'id', 'id']);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>
