@@ -51,11 +51,9 @@ describe('Cloudflare Workers', () => {
     it(
       'matches the N-API function token sequences',
       async () => {
-        const [wasm, native] = await Promise.all([
-          worker.collectFunctionTokenSequences(code, options),
-          codeGauge.collectFunctionTokenSequences(code, options),
-        ]);
-        expect(wasm).toEqual(native);
+        const wasm = worker.collectFunctionTokenSequences(code, options);
+        const native = codeGauge.collectFunctionTokenSequences(code, options);
+        expect(await wasm).toEqual(native);
       },
       timeout
     );
