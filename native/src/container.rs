@@ -339,7 +339,7 @@ fn spell_cpp_scopes(scopes: Vec<&str>, namespaces: &Namespaces<'_, '_>) -> Optio
 #[derive(Default)]
 pub struct Namespaces<'t, 's> {
     inline: Vec<(Vec<&'s str>, &'s str)>,
-    guarded: rustc_hash::FxHashMap<usize, Node<'t>>,
+    guarded: rustc_hash::FxHashMap<usize, (Node<'t>, usize)>,
 }
 
 impl<'tree> Namespaces<'tree, '_> {
@@ -353,14 +353,14 @@ impl<'tree> Namespaces<'tree, '_> {
         let parent = std::iter::successors(item.parent_node(), |node| node.parent_node())
             .find(|node| !node.kind_name().starts_with("preproc_"));
         if parent.is_some_and(|node| node.start_byte() < owner.start_byte()) {
-            self.guarded.insert(item.id(), owner);
+            self.guarded.insert(item.id(), (owner, item.start_byte()));
         }
     }
 
     fn parent<'t>(&'t self, node: Node<'t>) -> Option<Node<'t>> {
         self.guarded
             .get(&node.id())
-            .copied()
+            .map(|&(owner, _)| owner)
             .or_else(|| node.parent_node())
     }
 }
@@ -414,21 +414,34 @@ pub fn find_namespaces<'t, 's>(root: Node<'t>, code: &'s Source<'_>) -> Namespac
             }));
         }
     }
-    guards.discard_unclosed(&mut found);
+    guards.recover_closing_braces(&mut found, code);
     found
 }
 
 impl<'t> GuardedScopes<'t> {
-    // Recovery can emit a conditional opener for an ordinary namespace and
-    // consume its closing brace as an error. Such a scope has no reliable extent.
-    fn discard_unclosed(&mut self, found: &mut Namespaces<'t, '_>) {
+    // Recovery can leave a namespace opener in the tree but consume its closing
+    // brace as an error. Limit only those links by the lexical brace pairs.
+    fn recover_closing_braces(&mut self, found: &mut Namespaces<'t, '_>, code: &Source<'_>) {
         self.finish_arms(usize::MAX);
-        if !self.open.is_empty() {
-            let unmatched: rustc_hash::FxHashSet<_> = self.open.iter().map(Node::id).collect();
-            found
-                .guarded
-                .retain(|_, owner| !unmatched.contains(&owner.id()));
+        if self.open.is_empty() {
+            return;
         }
+        let mut ends = rustc_hash::FxHashMap::default();
+        let mut starts = rustc_hash::FxHashMap::default();
+        for owner in &self.open {
+            if let Some(body) = owner.child_by_field_name("body") {
+                starts.insert(code.utf8_offset(body.start_byte()), owner.id());
+            }
+        }
+        crate::cpp::visit_brace_pairs(code.code, |start, end| {
+            if let Some(&id) = starts.get(&start) {
+                ends.insert(id, end);
+            }
+        });
+        found.guarded.retain(|_, (owner, start)| {
+            ends.get(&owner.id())
+                .is_none_or(|&end| code.utf8_offset(*start) < end)
+        });
     }
 
     fn finish_arms(&mut self, position: usize) {

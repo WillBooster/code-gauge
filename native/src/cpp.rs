@@ -248,6 +248,32 @@ pub(crate) fn raw_string_literals(text: &str) -> impl Iterator<Item = std::ops::
         .map(|(at, token)| at..at + token.len())
 }
 
+pub fn visit_brace_pairs(code: &str, mut visit: impl FnMut(usize, usize)) {
+    let mut tokens = Tokens::file(code);
+    let mut opens = Vec::new();
+    let mut line_start = true;
+    while let Some((at, token)) = tokens.next() {
+        match token {
+            "#" | "%:" if line_start => {
+                tokens.header(at);
+                continue;
+            }
+            "{" | "<%" => opens.push(at),
+            "}" | "%>" => {
+                if let Some(open) = opens.pop() {
+                    visit(open, at);
+                }
+            }
+            _ if is_trivia(token) => {
+                line_start |= token.contains('\n');
+                continue;
+            }
+            _ => {}
+        }
+        line_start = false;
+    }
+}
+
 pub(crate) struct Tokens<'a> {
     source: &'a str,
     offset: usize,

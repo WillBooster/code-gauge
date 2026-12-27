@@ -1441,6 +1441,21 @@ return 0;
     expect(ossFunction(file, 'cpp', 260).containerName).toBeUndefined();
   });
 
+  it.each([
+    ['absl-casts.h', 101, 'absl'],
+    ['crc-crc32_x86_arm_combined_simd.h', 235, 'absl::crc_internal'],
+    ['statusor-statusor.h', 272, 'absl::StatusOr'],
+    ['parallel-parallel_scan.h', 33, 'tbb::pre_scan_tag'],
+    ['flow-_flow_graph_node_impl.h', 36, 'internal::function_input_queue'],
+    ['glm-type_vec3.inl', 842, 'glm::vec'],
+  ] as const)(
+    'keeps the namespace before a recovered closing brace in %s',
+    (file, line, owner) => {
+      expect(ossFunction(file, 'cpp', line).containerName).toBe(owner);
+    },
+    30_000
+  );
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

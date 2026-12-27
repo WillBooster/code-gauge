@@ -520,5 +520,41 @@
     "repository": "https://github.com/wjakob/tbb",
     "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
     "path": "include/tbb/machine/msvc_ia32_common.h"
+  },
+  {
+    "file": "absl-casts.h",
+    "repository": "https://github.com/abseil/abseil-cpp",
+    "commit": "c8713eceb8a95713b52c067c735ef4dd8cdba460",
+    "path": "absl/base/casts.h"
+  },
+  {
+    "file": "crc-crc32_x86_arm_combined_simd.h",
+    "repository": "https://github.com/abseil/abseil-cpp",
+    "commit": "c8713eceb8a95713b52c067c735ef4dd8cdba460",
+    "path": "absl/crc/internal/crc32_x86_arm_combined_simd.h"
+  },
+  {
+    "file": "statusor-statusor.h",
+    "repository": "https://github.com/abseil/abseil-cpp",
+    "commit": "c8713eceb8a95713b52c067c735ef4dd8cdba460",
+    "path": "absl/status/statusor.h"
+  },
+  {
+    "file": "parallel-parallel_scan.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "include/tbb/parallel_scan.h"
+  },
+  {
+    "file": "flow-_flow_graph_node_impl.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "include/tbb/internal/_flow_graph_node_impl.h"
+  },
+  {
+    "file": "glm-type_vec3.inl",
+    "repository": "https://github.com/g-truc/glm",
+    "commit": "6f14f4792a0cde5d0cf2c910506724d61cb95834",
+    "path": "glm/detail/type_vec3.inl"
   }
 ]
