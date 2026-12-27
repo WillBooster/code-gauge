@@ -156,6 +156,7 @@ fn record_bindings(bindings: &mut Bindings, declaration: Node<'_>, code: &Source
                 | "communication_case"
                 | "function_declaration"
                 | "method_declaration"
+                | "method_elem"
                 | "func_literal"
                 | "function_type"
                 | "source_file"

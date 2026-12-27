@@ -694,5 +694,17 @@
     "repository": "https://github.com/ory/hydra",
     "commit": "4174065ffb052799890f7480f5360a877a67ffc1",
     "path": "oryx/pagination/keysetpagination_v2/page_token.go"
+  },
+  {
+    "file": "tracker-tracker.go",
+    "repository": "https://github.com/open-telemetry/opentelemetry-collector-contrib",
+    "commit": "e976eb46e8efb7517ff02d533bc63daf74196dcf",
+    "path": "pkg/stanza/fileconsumer/internal/tracker/tracker.go"
+  },
+  {
+    "file": "mapper-task_handler.go",
+    "repository": "https://github.com/CaptainCodeman/datastore-mapper",
+    "commit": "cb380a4c4d1346c52668d235ae133b728c3fc2fb",
+    "path": "task_handler.go"
   }
 ]

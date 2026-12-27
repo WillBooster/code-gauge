@@ -1372,6 +1372,14 @@ return 0;
     expect(ossFunction('backup-pod_webhook.go', 'go', 'Default').depDegree).toBe(129);
   });
 
+  it('limits Go interface parameter bindings to their method signatures', () => {
+    expect(ossFunction('tracker-tracker.go', 'go', 'NewFileTracker').halstead.totalOperands).toBe(66);
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/mapper-task_handler.go'), {
+      language: 'go',
+    });
+    expect(tokens.find((t) => t.startRow === 29 && t.text === 'job')?.kind).toBe('text');
+  });
+
   it('counts Go dispatch tables and their keys as variable reads', () => {
     expect(ossFunction('prometheus-info.go', 'go', 'combineWithInfoSeries').depDegree).toBe(139);
   });
