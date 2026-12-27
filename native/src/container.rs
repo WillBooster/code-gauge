@@ -1,3 +1,4 @@
+use indexmap::IndexMap;
 use tree_sitter::Node;
 
 use crate::cpp::ScopeEvent;
@@ -60,21 +61,19 @@ fn enclosing_cpp_scopes<'s>(
     let mut classes = Vec::new();
     for ancestor in std::iter::successors(node.parent_node(), |node| node.parent_node()) {
         if crate::complexity::is_function_boundary(ancestor, function_nodes) {
-            path = &[];
+            path.clear();
             break;
         }
         if !namespaces_only && CPP_SCOPE_NODE_TYPES.contains(&ancestor.kind_name()) {
             let Some(name) = ancestor.child_by_field_name("name") else {
-                path = &[];
+                path.clear();
                 break;
             };
             classes.extend(scope_names(name, code).into_iter().rev());
         }
     }
-    path.iter()
-        .copied()
-        .chain(classes.into_iter().rev())
-        .collect()
+    path.extend(classes.into_iter().rev());
+    path
 }
 
 /// The object a Ruby singleton method or singleton class names, unless it is `self`.
@@ -313,14 +312,18 @@ fn cpp_spelled_owner(
 /// spelled (`mylib::v2::Thing` is `mylib::Thing`), as it adds nothing around a definition, while a
 /// plain namespace of the same name elsewhere stays.
 fn spell_cpp_scopes(scopes: Vec<&str>, namespaces: &Namespaces<'_>) -> Option<String> {
-    let mut resolved: Vec<&str> = Vec::new();
-    for scope in scopes {
-        let is_inline = namespaces
-            .inline
-            .iter()
-            .any(|(path, name)| *name == scope && *path == resolved);
-        if !is_inline {
-            resolved.push(scope);
+    let mut resolved = Vec::new();
+    let mut prefix = None;
+    let mut remaining = scopes.into_iter();
+    while let Some(name) = remaining.next() {
+        let Some((index, _, &inline)) = namespaces.parts.get_full(&(prefix, name)) else {
+            resolved.push(name);
+            resolved.extend(remaining);
+            break;
+        };
+        if !inline {
+            prefix = Some(index);
+            resolved.push(name);
         }
     }
     (!resolved.is_empty()).then(|| resolved.join("::"))
@@ -328,15 +331,14 @@ fn spell_cpp_scopes(scopes: Vec<&str>, namespaces: &Namespaces<'_>) -> Option<St
 
 #[derive(Default)]
 pub struct Namespaces<'s> {
-    inline: Vec<(Vec<&'s str>, &'s str)>,
-    paths: Vec<Namespace<'s>>,
-    changes: Vec<(usize, usize)>,
+    parts: IndexMap<(Option<usize>, &'s str), bool>,
+    changes: Vec<(usize, Option<usize>)>,
 }
 
 #[derive(Default)]
-struct Namespace<'s> {
+struct Namespace {
     parent: Scope,
-    names: Vec<&'s str>,
+    prefix: Option<usize>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -346,15 +348,21 @@ struct Scope {
 }
 
 impl<'s> Namespaces<'s> {
-    fn at(&self, node: Node<'_>, code: &Source<'_>) -> &[&'s str] {
+    fn at(&self, node: Node<'_>, code: &Source<'_>) -> Vec<&'s str> {
         if self.changes.is_empty() {
-            return &[];
+            return Vec::new();
         }
         let at = code.cpp_offset(node.start_byte());
         let end = self.changes.partition_point(|&(offset, _)| offset <= at);
-        self.changes[..end]
-            .last()
-            .map_or(&[], |&(_, path)| &self.paths[path].names)
+        let mut prefix = self.changes[..end].last().and_then(|&(_, path)| path);
+        let mut path = Vec::new();
+        while let Some(index) = prefix {
+            let (&(parent, name), _) = self.parts.get_index(index).expect("interned namespace");
+            path.push(name);
+            prefix = parent;
+        }
+        path.reverse();
+        path
     }
 }
 
@@ -362,10 +370,8 @@ pub fn find_namespaces<'s>(code: &'s Source<'_>) -> Namespaces<'s> {
     if crate::tree_index::language_name() != "cpp" || !code.cpp_text().contains("namespace") {
         return Namespaces::default();
     }
-    let mut found = Namespaces {
-        paths: vec![Namespace::default()],
-        ..Namespaces::default()
-    };
+    let mut found = Namespaces::default();
+    let mut paths = vec![Namespace::default()];
     let mut current = Scope::default();
     let mut branches = Branches::default();
     crate::cpp::visit_scope_events(code.cpp_text(), |at, event| {
@@ -373,19 +379,18 @@ pub fn find_namespaces<'s>(code: &'s Source<'_>) -> Namespaces<'s> {
         match event {
             ScopeEvent::Open(parts) => {
                 if !parts.is_empty() {
-                    let names =
-                        enter_namespace(parts, &found.paths[current.path].names, &mut found.inline);
-                    found.paths.push(Namespace {
+                    let prefix = enter_namespace(parts, paths[current.path].prefix, &mut found);
+                    paths.push(Namespace {
                         parent: current,
-                        names,
+                        prefix,
                     });
-                    current.path = found.paths.len() - 1;
+                    current.path = paths.len() - 1;
                 }
                 current.depth += 1;
             }
             ScopeEvent::Close => {
                 current.depth = current.depth.saturating_sub(1);
-                let parent = found.paths[current.path].parent;
+                let parent = paths[current.path].parent;
                 if current.depth == parent.depth {
                     current = parent;
                 }
@@ -395,7 +400,7 @@ pub fn find_namespaces<'s>(code: &'s Source<'_>) -> Namespaces<'s> {
             ScopeEvent::Endif => branches.finish(&mut current),
         }
         if current.path != before {
-            found.changes.push((at, current.path));
+            found.changes.push((at, paths[current.path].prefix));
         }
     });
     found
@@ -441,21 +446,20 @@ fn merge_cpp_scopes<'s>(mut enclosing: Vec<&'s str>, spelled: Vec<&'s str>) -> V
     enclosing
 }
 
-/// Records the inline parts of the namespace's name and returns the path of its members.
 fn enter_namespace<'s>(
     parts: Vec<(&'s str, bool)>,
-    path: &[&'s str],
-    found: &mut Vec<(Vec<&'s str>, &'s str)>,
-) -> Vec<&'s str> {
-    let mut inner_path = path.to_vec();
-    for (part, is_inline) in parts {
-        if is_inline {
-            found.push((inner_path.clone(), part));
-        } else {
-            inner_path.push(part);
+    mut prefix: Option<usize>,
+    found: &mut Namespaces<'s>,
+) -> Option<usize> {
+    for (name, inline) in parts {
+        let entry = found.parts.entry((prefix, name));
+        let index = entry.index();
+        *entry.or_default() |= inline;
+        if !inline {
+            prefix = Some(index);
         }
     }
-    inner_path
+    prefix
 }
 
 /// The nearest class-like declaration around the function, unless something between them makes
@@ -488,7 +492,7 @@ fn enclosing_owner(
         }
         current = ancestor.parent_node();
     }
-    spell_cpp_scopes(namespaces.at(node, code).to_vec(), namespaces)
+    spell_cpp_scopes(namespaces.at(node, code), namespaces)
 }
 
 fn spell_owner(

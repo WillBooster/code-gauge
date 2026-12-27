@@ -50,6 +50,25 @@ describe('Cloudflare Workers', () => {
     }
   );
 
+  it('measures nested C++ namespaces within 128 MiB of WebAssembly memory', () => {
+    const measure = `
+      import { readFileSync } from 'node:fs';
+      import { measureCode } from './dist/index.js';
+      import { setNativeBinding } from './dist/nativeMetrics.js';
+      import { createWasmBinding } from './dist/wasmBinding.js';
+
+      setNativeBinding(createWasmBinding(new WebAssembly.Module(readFileSync('native/code-gauge.wasm'))));
+      const openings = 'namespace a {\\n'.repeat(5000) + 'inline namespace b {\\n'.repeat(1000);
+      measureCode('#if 0\\n' + openings + '#endif\\nint f() {}', { language: 'cpp' });
+    `;
+    run(
+      path.join(import.meta.dirname, '..', '..'),
+      process.execPath,
+      ['--wasm-max-mem-pages=2048', '--input-type=module', '--eval', measure],
+      60_000
+    );
+  }, 60_000);
+
   it('measures deeply nested code', async () => {
     const code = `function f() { return ${'('.repeat(3000)}1${')'.repeat(3000)}; }`;
     expect(await worker.measureCode(code, { language: 'javascript' })).toEqual(
