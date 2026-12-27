@@ -1,3 +1,4 @@
+// code-gauge-allow-file fileNcss -- the token walk and its language-specific name rules share the same clone fingerprint format
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -1031,6 +1032,13 @@ fn is_kotlin_semantic_name(node: Node<'_>, parent: Node<'_>) -> bool {
 /// PascalCase is the discriminator because the tokenizer has no symbol table.
 fn is_static_receiver_name(node: Node<'_>, parent: Node<'_>, code: &Source<'_>) -> bool {
     let is_receiver = match parent.kind_name() {
+        "field_access"
+            if parent
+                .child_by_field_name("field")
+                .is_some_and(|field| field.kind_name() == "super") =>
+        {
+            parent.child_by_field_name("object") == Some(node)
+        }
         "method_invocation" => parent
             .child_by_field_name("object")
             .is_some_and(|object| object.id() == node.id()),

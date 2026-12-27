@@ -382,5 +382,11 @@
     "repository": "https://github.com/lostisland/faraday-retry",
     "commit": "89e39390f52974698a95d7be0ca04e786a77c770",
     "path": "lib/faraday/retry/retryable.rb"
+  },
+  {
+    "file": "websocket-SubProtocolWebSocketHandler.java",
+    "repository": "https://github.com/spring-projects/spring-framework",
+    "commit": "e10abffd4398bfd17280ced2a992d348c8f0de8a",
+    "path": "spring-websocket/src/main/java/org/springframework/web/socket/messaging/SubProtocolWebSocketHandler.java"
   }
 ]

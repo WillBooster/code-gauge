@@ -1316,6 +1316,14 @@ return 0;
     expect(token?.isName).toBeUndefined();
   });
 
+  it('preserves a Java interface name in a qualified super call', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(
+      readFixture('oss/websocket-SubProtocolWebSocketHandler.java'),
+      { language: 'java' }
+    );
+    expect(tokens.find((t) => t.startRow === 252 && t.text === 'SmartLifecycle')?.kind).toBe('text');
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>
