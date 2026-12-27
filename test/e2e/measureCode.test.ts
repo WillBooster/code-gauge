@@ -1341,7 +1341,11 @@ return 0;
 
   it('takes the kinds of Rust macro fragments for keywords, not names', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
-    expect(tokens.filter((token) => token.text === 'ident' && token.isName)).toEqual([]);
+    const specifiers = tokens.filter((token) => token.startRow === 12 && token.text === 'ident');
+    expect(specifiers.map((token) => [token.kind, token.isName])).toEqual([
+      ['text', undefined],
+      ['text', undefined],
+    ]);
   });
 
   it('counts no dependencies on the built-in types among Rust macro tokens', () => {
