@@ -1434,6 +1434,13 @@ return 0;
     ]);
   });
 
+  it('does not carry unmatched C++ namespace openings past recovery errors', () => {
+    expect(ossFunction('tbb-scheduler.h', 'cpp', 628).containerName).toBe('tbb::internal::generic_scheduler');
+    const file = 'machine-msvc_ia32_common.h';
+    expect(ossFunction(file, 'cpp', 233).containerName).toBe('tbb::internal::cpu_ctl_env');
+    expect(ossFunction(file, 'cpp', 260).containerName).toBeUndefined();
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

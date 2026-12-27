@@ -414,23 +414,40 @@ pub fn find_namespaces<'t, 's>(root: Node<'t>, code: &'s Source<'_>) -> Namespac
             }));
         }
     }
+    guards.discard_unclosed(&mut found);
     found
 }
 
 impl<'t> GuardedScopes<'t> {
-    fn enter(&mut self, item: Node<'t>, branch_start: Option<Vec<Node<'t>>>) {
+    // Recovery can emit a conditional opener for an ordinary namespace and
+    // consume its closing brace as an error. Such a scope has no reliable extent.
+    fn discard_unclosed(&mut self, found: &mut Namespaces<'t, '_>) {
+        self.finish_arms(usize::MAX);
+        if !self.open.is_empty() {
+            let unmatched: rustc_hash::FxHashSet<_> = self.open.iter().map(Node::id).collect();
+            found
+                .guarded
+                .retain(|_, owner| !unmatched.contains(&owner.id()));
+        }
+    }
+
+    fn finish_arms(&mut self, position: usize) {
         // A branch containing only includes or declarations contributes no braces.
         // Keep the last branch that changed the stack for code after the group.
         while self
             .alternatives
             .last()
-            .is_some_and(|arm| arm.end <= item.start_byte())
+            .is_some_and(|arm| arm.end <= position)
         {
             let arm = self.alternatives.pop().unwrap();
             if self.open == arm.initial {
                 self.open = arm.prior;
             }
         }
+    }
+
+    fn enter(&mut self, item: Node<'t>, branch_start: Option<Vec<Node<'t>>>) {
+        self.finish_arms(item.start_byte());
         if let Some(initial) = branch_start {
             // A branch without its own closing brace must not resurrect a scope
             // closed in the preceding arm of the same conditional.

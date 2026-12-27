@@ -508,5 +508,17 @@
     "repository": "https://github.com/tremwil/dearxan",
     "commit": "53297a372caf4e27d6e0ee8db8589e03a051fa89",
     "path": "include/dearxan.h"
+  },
+  {
+    "file": "tbb-scheduler.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "src/tbb/scheduler.h"
+  },
+  {
+    "file": "machine-msvc_ia32_common.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "include/tbb/machine/msvc_ia32_common.h"
   }
 ]
