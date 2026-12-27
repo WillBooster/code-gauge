@@ -706,5 +706,17 @@
     "repository": "https://github.com/CaptainCodeman/datastore-mapper",
     "commit": "cb380a4c4d1346c52668d235ae133b728c3fc2fb",
     "path": "task_handler.go"
+  },
+  {
+    "file": "gmock-gmock.cc",
+    "repository": "https://github.com/google/googletest",
+    "commit": "9a8dffcca7a5e743dbb482c3487b126a43576d99",
+    "path": "googlemock/src/gmock.cc"
+  },
+  {
+    "file": "spdlog-logger-inl.h",
+    "repository": "https://github.com/gabime/spdlog",
+    "commit": "c8143c8df9ba3c3034be0e8f7b0a48409d1914d1",
+    "path": "include/spdlog/logger-inl.h"
   }
 ]

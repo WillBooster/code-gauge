@@ -1503,6 +1503,11 @@ return 0;
     expect(ossFunction('gson-Java17RecordTest.java', 'java', 'testAccessorIsCalled').depDegree).toBe(0);
   });
 
+  it('counts standalone C++ macro calls without semicolons as statements', () => {
+    expect(ossFunction('gmock-gmock.cc', 'cpp', 'InitGoogleMockImpl').ncss).toBe(17);
+    expect(ossFunction('spdlog-logger-inl.h', 'cpp', 'sink_it_').ncss).toBe(8);
+  });
+
   it('keeps C++ functions after prefixed macro calls in xxHash', { timeout: 60_000 }, () => {
     const { functions } = measureCode(readFixture('oss/redis-xxhash.h'), { language: 'cpp' });
     expect(functions.map((fn) => fn.name)).toEqual(

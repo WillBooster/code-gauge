@@ -267,6 +267,7 @@ fn counts_contextually(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
         return true;
     }
     match node.kind_name() {
+        "call_expression" => parent.is_some_and(|parent| is_cpp_macro_statement(node, parent)),
         "friend_declaration" => !crate::util::named_children(node)
             .iter()
             .any(|child| matches!(child.kind_name(), "declaration" | "function_definition")),
@@ -288,6 +289,18 @@ fn counts_contextually(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
         }
         _ => false,
     }
+}
+
+fn is_cpp_macro_statement(call: Node<'_>, parent: Node<'_>) -> bool {
+    crate::tree_index::language_name() == "cpp"
+        && match parent.kind_name() {
+            "compound_statement" => true,
+            "case_statement" => {
+                parent.child_by_field_name("value") != Some(call)
+                    && parent.child_by_field_name("end_value") != Some(call)
+            }
+            _ => false,
+        }
 }
 
 fn is_typescript_member_signature(node: Node<'_>, parent_kind: Option<&str>) -> bool {
