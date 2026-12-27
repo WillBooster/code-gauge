@@ -358,5 +358,11 @@
     "repository": "https://github.com/vuejs/core",
     "commit": "2f58b13776679d67f1de87f45e148d72ea73ef9e",
     "path": "packages/reactivity/src/collectionHandlers.ts"
+  },
+  {
+    "file": "spring-ObjectUtils.java",
+    "repository": "https://github.com/spring-projects/spring-framework",
+    "commit": "e10abffd4398bfd17280ced2a992d348c8f0de8a",
+    "path": "spring-core/src/main/java/org/springframework/util/ObjectUtils.java"
   }
 ]

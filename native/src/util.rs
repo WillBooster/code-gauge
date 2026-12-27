@@ -419,6 +419,12 @@ pub fn is_go_type_position(node: Node<'_>, code: &Source<'_>) -> bool {
 /// A contextual keyword used as a name can wrap the keyword token in C# and JavaScript.
 pub fn is_token(node: Node<'_>) -> bool {
     node.child_count() == 0
+        || (node.kind_name() == "dimensions"
+            && node.named_child_count() == 0
+            && node
+                .parent_node()
+                .and_then(|array| array.parent_node())
+                .is_some_and(|owner| owner.kind_name() == "class_literal"))
         || matches!(
             node.kind_name(),
             "identifier"

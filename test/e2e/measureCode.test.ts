@@ -1293,6 +1293,11 @@ return 0;
     ]);
   });
 
+  it('keeps Java array dimensions together in class literals', () => {
+    const { duplication } = measureCode(readFixture('oss/spring-ObjectUtils.java'), { language: 'java' });
+    expect(duplication.duplicateLineCount).toBe(125);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>
