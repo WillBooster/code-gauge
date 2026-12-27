@@ -1394,6 +1394,14 @@ return 0;
     }
   });
 
+  it('counts arguments passed to a Go package function declared after the call', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(readFixture('oss/webfront-make.go'), {
+      language: 'go',
+    });
+    expect(metrics.functions.find((fn) => fn.name === 'Make')?.depDegree).toBe(7);
+    expect(crossFileData.tokens.find((t) => t.startRow === 37 && t.text === 'method')?.kind).toBe('id');
+  });
+
   it('treats arguments of a Go closure named make as values', () => {
     expect(ossFunction('orbital-open.go', 'go', 'Init').depDegree).toBe(64);
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/rx-subject.go'), { language: 'go' });

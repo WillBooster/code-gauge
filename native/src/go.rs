@@ -1,17 +1,26 @@
 use std::ops::Range;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tree_sitter::Node;
 
 use crate::tree_index::{visit_named_nodes, NodeExt};
 use crate::util::{find_children_by_field_name, named_children, node_text, Source};
 
-pub type Bindings = FxHashMap<String, Vec<Range<usize>>>;
+#[derive(Default)]
+pub struct Bindings {
+    variables: FxHashMap<String, Vec<Range<usize>>>,
+    functions: FxHashSet<String>,
+}
+
+enum Value {
+    Variable,
+    Function,
+}
 
 pub fn is_constant(node: Node<'_>, code: &Source<'_>) -> bool {
     match node_text(node, code) {
         "iota" => ancestors(node).any(|ancestor| ancestor.kind_name() == "const_spec"),
-        "nil" | "true" | "false" => !is_bound_value(node, code),
+        "nil" | "true" | "false" => bound_value(node, code).is_none(),
         _ => false,
     }
 }
@@ -55,8 +64,8 @@ fn is_allocation_type(parent: Node<'_>, node: Node<'_>, code: &Source<'_>) -> bo
         .is_some_and(|callee| {
             let name = node_text(callee, code);
             matches!(name, "make" | "new")
-                && !is_bound_value(callee, code)
-                && (name == "make" || !is_bound_value(node, code))
+                && bound_value(callee, code).is_none()
+                && (name == "make" || bound_value(node, code).is_none())
         })
         && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
             .all(|sibling| sibling.kind_name() == "comment")
@@ -77,10 +86,10 @@ fn is_value_index(index: Node<'_>, code: &Source<'_>) -> bool {
     }
     match key.kind_name() {
         "identifier" | "selector_expression" | "index_expression" => {
-            is_bound_value(key, code)
+            bound_value(key, code).is_some()
                 || index
                     .child_by_field_name("operand")
-                    .is_some_and(|base| is_bound_value(base, code))
+                    .is_some_and(|base| matches!(bound_value(base, code), Some(Value::Variable)))
         }
         kind => !kind.ends_with("_type"),
     }
@@ -92,7 +101,7 @@ fn wraps_type(node: Node<'_>) -> bool {
             && node.child(0).is_some_and(|op| op.kind_name() == "*"))
 }
 
-fn is_bound_value(mut node: Node<'_>, code: &Source<'_>) -> bool {
+fn bound_value(mut node: Node<'_>, code: &Source<'_>) -> Option<Value> {
     while let Some(operand) = node.child_by_field_name("operand") {
         node = operand;
     }
@@ -104,15 +113,25 @@ fn is_bound_value(mut node: Node<'_>, code: &Source<'_>) -> bool {
         });
         bindings
     });
-    bindings.get(node_text(node, code)).is_some_and(|ranges| {
+    let name = node_text(node, code);
+    if bindings.variables.get(name).is_some_and(|ranges| {
         ranges
             .iter()
             .any(|range| range.contains(&node.start_byte()))
-    })
+    }) {
+        return Some(Value::Variable);
+    }
+    bindings.functions.contains(name).then_some(Value::Function)
 }
 
 fn record_bindings(bindings: &mut Bindings, declaration: Node<'_>, code: &Source<'_>) {
     let names = match declaration.kind_name() {
+        "function_declaration" => {
+            if let Some(name) = declaration.child_by_field_name("name") {
+                bindings.functions.insert(node_text(name, code).to_owned());
+            }
+            return;
+        }
         "parameter_declaration" | "variadic_parameter_declaration" | "var_spec" => {
             find_children_by_field_name(declaration, "name")
         }
@@ -148,10 +167,15 @@ fn record_bindings(bindings: &mut Bindings, declaration: Node<'_>, code: &Source
         .filter(|name| name.kind_name() == "identifier")
     {
         let ranges = bindings
+            .variables
             .entry(node_text(name, code).to_owned())
             .or_default();
-        ranges.push(name.byte_range());
-        ranges.push(declaration.end_byte()..scope.end_byte());
+        if scope.kind_name() == "source_file" {
+            ranges.push(scope.byte_range());
+        } else {
+            ranges.push(name.byte_range());
+            ranges.push(declaration.end_byte()..scope.end_byte());
+        }
     }
 }
 
