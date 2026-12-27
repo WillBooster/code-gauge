@@ -274,7 +274,7 @@ fn measure_functions<'t>(
     } else {
         (None, FxHashMap::default(), FxHashMap::default())
     };
-    let inline_namespaces = crate::container::find_inline_namespaces(root, code);
+    let namespaces = crate::container::find_namespaces(root, code);
     let function_metrics: Vec<FunctionMetrics> = functions
         .iter()
         .map(|node| {
@@ -289,7 +289,7 @@ fn measure_functions<'t>(
                     *node,
                     &sets.function_nodes,
                     code,
-                    &inline_namespaces,
+                    &namespaces,
                 )
             });
             let anchor = crate::functions::function_anchor(*node);

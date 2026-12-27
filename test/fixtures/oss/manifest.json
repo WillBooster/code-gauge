@@ -460,5 +460,17 @@
     "repository": "https://github.com/caddyserver/caddy",
     "commit": "5d7ae8cad6598afddddab8fe68dcae058d67b0d6",
     "path": "modules/caddyhttp/reverseproxy/command.go"
+  },
+  {
+    "file": "config-configreport.h",
+    "repository": "https://github.com/RoaringBitmap/CRoaring",
+    "commit": "2c11e65facb5841e1e879e8f561076ba0eda238c",
+    "path": "include/roaring/misc/configreport.h"
+  },
+  {
+    "file": "containers-bitset.h",
+    "repository": "https://github.com/RoaringBitmap/CRoaring",
+    "commit": "2c11e65facb5841e1e879e8f561076ba0eda238c",
+    "path": "include/roaring/containers/bitset.h"
   }
 ]

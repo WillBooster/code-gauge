@@ -226,12 +226,7 @@ fn representative(
     let end = shown.iter().map(|f| (f.end_line, f.end_column)).max()?;
     let mut anchors: Vec<usize> = shown.iter().map(|f| f.anchor).collect();
     let mut function = match matched {
-        Some(mut p) => {
-            if p.container_name.is_none() {
-                p.container_name = unique_owner(&shown, &p);
-            }
-            p
-        }
+        Some(p) => p,
         None => {
             let most = (0..shown.len()).rev().max_by_key(|&i| shown[i].ncss)?;
             shown.swap_remove(most)
@@ -244,17 +239,6 @@ fn representative(
     anchors.dedup();
     function.alternate_anchors = anchors;
     Some(function)
-}
-
-// C++ namespaces can open and close in separate conditional groups. Only the
-// configurations with both braces put the intervening functions under the namespace.
-fn unique_owner(shown: &[FunctionMetrics], physical: &FunctionMetrics) -> Option<String> {
-    let mut owners = shown
-        .iter()
-        .filter(|f| f.anchor == physical.anchor && f.name == physical.name)
-        .filter_map(|f| f.container_name.as_ref());
-    let first = owners.next()?;
-    owners.all(|other| other == first).then(|| first.clone())
 }
 
 /// Keeps the larger of each component of `value` and the pair kept for `key`.

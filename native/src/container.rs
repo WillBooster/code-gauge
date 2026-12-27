@@ -61,9 +61,10 @@ fn enclosing_cpp_scopes<'s>(
     function_nodes: &KindSet,
     code: &'s Source<'_>,
     namespaces_only: bool,
+    namespaces: &Namespaces<'_, '_>,
 ) -> Vec<&'s str> {
     let mut scopes = Vec::new();
-    let mut current = node.parent_node();
+    let mut current = namespaces.parent(node);
     while let Some(ancestor) = current {
         if crate::complexity::is_function_boundary(ancestor, function_nodes) {
             break;
@@ -80,7 +81,7 @@ fn enclosing_cpp_scopes<'s>(
                 None => break,
             }
         }
-        current = ancestor.parent_node();
+        current = namespaces.parent(ancestor);
     }
     scopes.reverse();
     scopes
@@ -100,7 +101,7 @@ pub fn find_container_name(
     node: Node<'_>,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    inline_namespaces: &InlineNamespaces<'_>,
+    namespaces: &Namespaces<'_, '_>,
 ) -> Option<String> {
     let is_declared = is_function_declaration(node);
     // A function expression with a name of its own (`pick = function impl() {}`) is reported
@@ -118,7 +119,7 @@ pub fn find_container_name(
         .parent_node()
         .filter(|parent| parent.kind_name() == "object")
     {
-        return object_owner(object, function_nodes, code, inline_namespaces);
+        return object_owner(object, function_nodes, code, namespaces);
     }
     // A function written as a value belongs to whatever it is passed or assigned to, which the
     // syntax can follow only where a declaration binds it (a class field, a constant of a
@@ -128,7 +129,7 @@ pub fn find_container_name(
         if is_value_group(holder) {
             let (assignment, target) = find_parallel_assignment_target(bound)?;
             return assigns_attribute(assignment, target)
-                .then(|| enclosing_owner(assignment, function_nodes, code, inline_namespaces))
+                .then(|| enclosing_owner(assignment, function_nodes, code, namespaces))
                 .flatten();
         }
         if !declares_binding(holder, bound) {
@@ -138,20 +139,20 @@ pub fn find_container_name(
         // its owner, as a function defined there does.
         return match find_qualified_declarator(holder) {
             Some(qualified) => {
-                cpp_spelled_owner(holder, qualified, function_nodes, code, inline_namespaces)
+                cpp_spelled_owner(holder, qualified, function_nodes, code, namespaces)
             }
-            None => enclosing_owner(holder, function_nodes, code, inline_namespaces),
+            None => enclosing_owner(holder, function_nodes, code, namespaces),
         };
     }
     if let Some(receiver) = node.child_by_field_name("receiver") {
         return go_receiver_type(receiver, code);
     }
     if let Some(qualified) = find_qualified_declarator(node) {
-        return cpp_spelled_owner(node, qualified, function_nodes, code, inline_namespaces);
+        return cpp_spelled_owner(node, qualified, function_nodes, code, namespaces);
     }
     // A Ruby `def Other.decide` belongs to the object it names rather than to the class around it.
     explicit_ruby_owner(node.child_by_field_name("object"), code)
-        .or_else(|| enclosing_owner(node, function_nodes, code, inline_namespaces))
+        .or_else(|| enclosing_owner(node, function_nodes, code, namespaces))
 }
 
 /// Whether `holder` declares the name its value `bound` is bound to, as a field, a property, or a
@@ -203,7 +204,7 @@ fn object_owner(
     object: Node<'_>,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    inline_namespaces: &InlineNamespaces<'_>,
+    namespaces: &Namespaces<'_, '_>,
 ) -> Option<String> {
     let bound = unwrap_transparent_value_wrappers(object);
     let holder = bound.parent_node()?;
@@ -224,7 +225,7 @@ fn object_owner(
                 _ => return None,
             };
             Some(
-                match enclosing_owner(holder, function_nodes, code, inline_namespaces) {
+                match enclosing_owner(holder, function_nodes, code, namespaces) {
                     Some(owner) => format!("{owner}.{name}"),
                     None => name,
                 },
@@ -234,7 +235,7 @@ fn object_owner(
             let outer = holder
                 .parent_node()
                 .filter(|outer| outer.kind_name() == "object")?;
-            let owner = object_owner(outer, function_nodes, code, inline_namespaces)?;
+            let owner = object_owner(outer, function_nodes, code, namespaces)?;
             Some(format!("{owner}.{}", find_pair_key_name(holder, code)?))
         }
         "assignment_expression" if is_value("right") => holder
@@ -291,7 +292,7 @@ fn cpp_spelled_owner(
     qualified: Node<'_>,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    inline_namespaces: &InlineNamespaces<'_>,
+    namespaces: &Namespaces<'_, '_>,
 ) -> Option<String> {
     // A nested name (`ns::Rules::decide`) nests in its `name` field; the scopes on the way to the
     // innermost name are the owner. The name itself may hold `::` too (`operator std::string`), so
@@ -313,18 +314,19 @@ fn cpp_spelled_owner(
     let owner = if is_absolute {
         Vec::new()
     } else {
-        enclosing_cpp_scopes(node, function_nodes, code, false)
+        enclosing_cpp_scopes(node, function_nodes, code, false, namespaces)
     };
-    spell_cpp_scopes(merge_cpp_scopes(owner, scopes), inline_namespaces)
+    spell_cpp_scopes(merge_cpp_scopes(owner, scopes), namespaces)
 }
 
 /// The scopes as an owner, without the inline namespaces the file declares: one adds nothing when
 /// spelled (`mylib::v2::Thing` is `mylib::Thing`), as it adds nothing around a definition, while a
 /// plain namespace of the same name elsewhere stays.
-fn spell_cpp_scopes(scopes: Vec<&str>, inline_namespaces: &InlineNamespaces<'_>) -> Option<String> {
+fn spell_cpp_scopes(scopes: Vec<&str>, namespaces: &Namespaces<'_, '_>) -> Option<String> {
     let mut resolved: Vec<&str> = Vec::new();
     for scope in scopes {
-        let is_inline = inline_namespaces
+        let is_inline = namespaces
+            .inline
             .iter()
             .any(|(path, name)| *name == scope && *path == resolved);
         if !is_inline {
@@ -334,26 +336,63 @@ fn spell_cpp_scopes(scopes: Vec<&str>, inline_namespaces: &InlineNamespaces<'_>)
     (!resolved.is_empty()).then(|| resolved.join("::"))
 }
 
-/// The inline C++ namespaces a file declares, each as the scopes around it and its name.
-pub type InlineNamespaces<'s> = Vec<(Vec<&'s str>, &'s str)>;
+#[derive(Default)]
+pub struct Namespaces<'t, 's> {
+    inline: Vec<(Vec<&'s str>, &'s str)>,
+    guarded: rustc_hash::FxHashMap<usize, Node<'t>>,
+}
 
-/// Collected once per file, as every owner in it is checked against them. Namespaces nest only in
-/// one another and in the wrappers below, so the search descends through those alone.
-pub fn find_inline_namespaces<'s>(root: Node<'_>, code: &'s Source<'_>) -> InlineNamespaces<'s> {
-    let mut found = Vec::new();
+impl Namespaces<'_, '_> {
+    fn parent<'t>(&'t self, node: Node<'t>) -> Option<Node<'t>> {
+        self.guarded
+            .get(&node.id())
+            .copied()
+            .or_else(|| node.parent_node())
+    }
+}
+
+pub fn find_namespaces<'t, 's>(root: Node<'t>, code: &'s Source<'_>) -> Namespaces<'t, 's> {
+    let mut found = Namespaces::default();
+    if crate::tree_index::language_name() != "cpp" {
+        return found;
+    }
+    let mut open: Vec<Node<'t>> = Vec::new();
     let mut pending = vec![(root, Vec::new())];
-    while let Some((scope, path)) = pending.pop() {
-        for child in named_children(scope) {
-            if holds_namespaces_without_scope(child) {
-                pending.push((child, path.clone()));
+    while let Some((item, path)) = pending.pop() {
+        if item.kind_name() == "conditional_body_close" {
+            open.pop();
+            continue;
+        }
+        // A namespace whose opening brace ends a conditional arm is a sibling
+        // of its members. Keep real parent edges inside ordinary nested bodies.
+        if let Some(&owner) = open.last() {
+            if item
+                .parent_node()
+                .is_some_and(|parent| parent.start_byte() < owner.start_byte())
+            {
+                found.guarded.insert(item.id(), owner);
             }
-            if child.kind_name() != "namespace_definition" {
-                continue;
+        }
+        let (scope, path) = match item.kind_name() {
+            "namespace_definition" => {
+                let Some(body) = item.child_by_field_name("body") else {
+                    continue;
+                };
+                (body, enter_namespace(item, &path, &mut found.inline, code))
             }
-            let inner_path = enter_namespace(child, &path, &mut found, code);
-            if let Some(body) = child.child_by_field_name("body") {
-                pending.push((body, inner_path));
-            }
+            "linkage_specification" => (item.child_by_field_name("body").unwrap_or(item), path),
+            _ if holds_namespaces_without_scope(item) => (item, path),
+            _ => continue,
+        };
+        if scope.kind_name() == "conditional_body_open" {
+            open.push(item);
+        } else {
+            pending.extend(
+                named_children(scope)
+                    .into_iter()
+                    .rev()
+                    .map(|child| (child, path.clone())),
+            );
         }
     }
     found
@@ -375,7 +414,7 @@ fn merge_cpp_scopes<'s>(mut enclosing: Vec<&'s str>, spelled: Vec<&'s str>) -> V
 fn enter_namespace<'s>(
     namespace: Node<'_>,
     path: &[&'s str],
-    found: &mut InlineNamespaces<'s>,
+    found: &mut Vec<(Vec<&'s str>, &'s str)>,
     code: &'s Source<'_>,
 ) -> Vec<&'s str> {
     let mut inner_path = path.to_vec();
@@ -417,13 +456,11 @@ fn namespace_parts<'s>(
     parts
 }
 
-/// An include guard, an `extern "C"` block, or a module's `export` holds namespaces without being
-/// a scope.
 fn holds_namespaces_without_scope(node: Node<'_>) -> bool {
     node.kind_name().starts_with("preproc_")
         || matches!(
             node.kind_name(),
-            "declaration_list" | "export_declaration" | "linkage_specification"
+            "translation_unit" | "declaration_list" | "export_declaration"
         )
 }
 
@@ -433,9 +470,9 @@ fn enclosing_owner(
     node: Node<'_>,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    inline_namespaces: &InlineNamespaces<'_>,
+    namespaces: &Namespaces<'_, '_>,
 ) -> Option<String> {
-    let mut current = node.parent_node();
+    let mut current = namespaces.parent(node);
     // A C++ friend defined in a class belongs to the scopes around that class.
     let mut is_friend = false;
     while let Some(ancestor) = current {
@@ -453,9 +490,9 @@ fn enclosing_owner(
             return None;
         }
         if is_named_container(ancestor) {
-            return spell_owner(ancestor, is_friend, function_nodes, code, inline_namespaces);
+            return spell_owner(ancestor, is_friend, function_nodes, code, namespaces);
         }
-        current = ancestor.parent_node();
+        current = namespaces.parent(ancestor);
     }
     None
 }
@@ -465,7 +502,7 @@ fn spell_owner(
     is_friend: bool,
     function_nodes: &KindSet,
     code: &Source<'_>,
-    inline_namespaces: &InlineNamespaces<'_>,
+    namespaces: &Namespaces<'_, '_>,
 ) -> Option<String> {
     let name = scope_names(container_name_node(container)?, code);
     if name.iter().any(|part| part.is_empty()) {
@@ -477,7 +514,7 @@ fn spell_owner(
     // C++ spells an owner with the namespaces and classes around it (`ns::Rules`), as a definition
     // outside them has to. A friend has namespace scope, whatever classes its declaring class is
     // nested in.
-    let mut owner = enclosing_cpp_scopes(container, function_nodes, code, is_friend);
+    let mut owner = enclosing_cpp_scopes(container, function_nodes, code, is_friend, namespaces);
     // Only a class spelled with a qualifier (`class ns::Box<int>`) refers to scopes that exist; a
     // plain name, or the parts of `namespace a::b`, declare new ones even when they repeat an
     // enclosing name.
@@ -487,7 +524,7 @@ fn spell_owner(
     } else if !is_friend {
         owner.extend(name);
     }
-    spell_cpp_scopes(owner, inline_namespaces)
+    spell_cpp_scopes(owner, namespaces)
 }
 
 /// A function local to an initializer block, or a member of an object literal or of an anonymous
