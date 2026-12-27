@@ -4,15 +4,14 @@ import { expect, it } from 'vitest';
 
 import { resolveDuplicationOptions } from '../../src/duplication.js';
 import { rankDuplicates } from '../../src/rankDuplicates.js';
-import { scanListedFiles } from '../../src/scan.js';
+import { addCrossFileDuplication, scanListedFiles } from '../../src/scan.js';
 import { fixturesDir } from './fixtureCorpus.js';
 
 it('keeps the full local decoder pair when only a fragment repeats across headers', async () => {
   const file = 'nlohmann-json-json.hpp';
-  const scan = await scanListedFiles(path.join(fixturesDir, 'oss'), [file, 'nlohmann-json-json_v3_10_5.hpp'], {
-    duplication: resolveDuplicationOptions(),
-    includeTests: false,
-  });
+  const options = { duplication: resolveDuplicationOptions(), includeTests: false };
+  const scan = await scanListedFiles(path.join(fixturesDir, 'oss'), [file, 'nlohmann-json-json_v3_10_5.hpp'], options);
+  addCrossFileDuplication(scan, options);
   const { ranked } = rankDuplicates(scan, 0);
   expect(ranked).toContainEqual(
     expect.objectContaining({
