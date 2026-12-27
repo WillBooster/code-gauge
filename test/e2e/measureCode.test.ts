@@ -1336,6 +1336,18 @@ return 0;
     expect(functions.map((fn) => fn.containerName)).toEqual(Array.from({ length: 10 }, () => 'roaring::api'));
   });
 
+  it('keeps Go generic literal and call names distinct from variables', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(readFixture('oss/ssa-sparsemap.go'), {
+      language: 'go',
+    });
+    expect(metrics.duplication.duplicateLineCount).toBe(0);
+    expect(crossFileData.tokens.find((t) => t.startRow === 85 && t.text === 'newGenericSparseMap')?.kind).toBe('text');
+  });
+
+  it('excludes Go type arguments from variable reads', () => {
+    expect(ossFunction('tools-immutable.go', 'go', 'MapOf').depDegree).toBe(1);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

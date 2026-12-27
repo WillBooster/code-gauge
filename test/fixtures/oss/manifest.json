@@ -400,5 +400,17 @@
     "repository": "https://github.com/RoaringBitmap/CRoaring",
     "commit": "2c11e65facb5841e1e879e8f561076ba0eda238c",
     "path": "include/roaring/bitset/bitset.h"
+  },
+  {
+    "file": "ssa-sparsemap.go",
+    "repository": "https://github.com/golang/go",
+    "commit": "f5502b774a978526436e7e00b1ddcdd37467d183",
+    "path": "src/cmd/compile/internal/ssa/sparsemap.go"
+  },
+  {
+    "file": "tools-immutable.go",
+    "repository": "https://github.com/golang/tools",
+    "commit": "505531a880e04a94d70ff66774a4ddb40834e8db",
+    "path": "gopls/internal/util/immutable/immutable.go"
   }
 ]

@@ -397,23 +397,37 @@ pub fn is_non_operand_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
             })
 }
 
-pub fn is_go_type_position(node: Node<'_>, code: &Source<'_>) -> bool {
-    let Some(parent) = node.parent_node() else {
+pub fn is_go_type_position(mut node: Node<'_>, code: &Source<'_>) -> bool {
+    if crate::tree_index::language_name() != "go" {
         return false;
-    };
-    match parent.kind_name() {
-        "composite_literal" => parent.child_by_field_name("type") == Some(node),
-        "argument_list" => {
-            crate::tree_index::language_name() == "go"
-                && parent
+    }
+    let mut indexed = false;
+    let mut receiver = false;
+    while let Some(parent) = node.parent_node() {
+        match parent.kind_name() {
+            "index_expression" => {
+                receiver |= node.kind_name() == "selector_expression"
+                    && parent.child_by_field_name("operand") == Some(node);
+                indexed = true;
+            }
+            "parenthesized_expression" => {}
+            "call_expression" => {
+                return indexed && !receiver && parent.child_by_field_name("function") == Some(node)
+            }
+            "composite_literal" => return parent.child_by_field_name("type") == Some(node),
+            "argument_list" => {
+                return parent
                     .parent_node()
                     .and_then(|call| call.child_by_field_name("function"))
                     .is_some_and(|callee| matches!(node_text(callee, code), "make" | "new"))
-                && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
-                    .all(|sibling| sibling.kind_name() == "comment")
+                    && std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
+                        .all(|sibling| sibling.kind_name() == "comment");
+            }
+            _ => return false,
         }
-        _ => false,
+        node = parent;
     }
+    false
 }
 
 /// A contextual keyword used as a name can wrap the keyword token in C# and JavaScript.
