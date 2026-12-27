@@ -1298,6 +1298,13 @@ return 0;
     expect(duplication.duplicateLineCount).toBe(125);
   });
 
+  it('preserves the return type in a C# delegate declaration', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/newtonsoft-DynamicProxyMetaObject.cs'), {
+      language: 'csharp',
+    });
+    expect(tokens.find((t) => t.startRow === 169 && t.text === 'DynamicMetaObject')?.kind).toBe('text');
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

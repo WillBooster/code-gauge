@@ -980,6 +980,10 @@ fn is_csharp_semantic_name(node: Node<'_>, parent: Node<'_>) -> bool {
             .is_some_and(|list| matches!(list.kind_name(), "attribute_list" | "global_attribute"));
     CSHARP_TYPE_PARENT_TYPES.contains(&parent.kind_name())
         || (occupies("type") && !NON_CSHARP_TYPE_FIELD_PARENT_TYPES.contains(&parent.kind_name()))
+        || (matches!(
+            parent.kind_name(),
+            "delegate_declaration" | "local_function_statement"
+        ) && occupies("returns"))
         || (is_csharp_attribute && occupies("name"))
 }
 
