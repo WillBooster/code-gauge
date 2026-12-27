@@ -1272,6 +1272,15 @@ return 0;
     expect(metrics.duplication.duplicateLineCount).toBe(0);
   });
 
+  it('keeps C# attribute targets out of the operands and variable names', () => {
+    const { metrics, crossFileData } = defaultMeasurer.measureWithCrossFileData(
+      readFixture('oss/efcore-ValueComparer.cs'),
+      { language: 'csharp' }
+    );
+    expect(metrics.halstead.totalOperands).toBe(586);
+    expect(crossFileData.tokens.find((t) => t.startRow === 265 && t.text === 'field')?.kind).toBe('text');
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

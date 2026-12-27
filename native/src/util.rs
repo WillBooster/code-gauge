@@ -391,7 +391,7 @@ pub fn is_non_operand_identifier(node: Node<'_>, code: &Source<'_>) -> bool {
         && node
             .parent_node()
             .is_some_and(|parent| match parent.kind_name() {
-                "accessor_declaration" => true,
+                "accessor_declaration" | "attribute_target_specifier" => true,
                 "selector_expression" => is_go_type_position(parent, code),
                 _ => false,
             })

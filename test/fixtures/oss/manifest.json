@@ -346,5 +346,11 @@
     "repository": "https://github.com/google/guava",
     "commit": "8828ed0cfa6f7c2b396982d87648854f5e8fc7a1",
     "path": "guava/src/com/google/common/cache/ReferenceEntry.java"
+  },
+  {
+    "file": "efcore-ValueComparer.cs",
+    "repository": "https://github.com/dotnet/efcore",
+    "commit": "35e8842891a4c3dbbd5328457031a4e046b4463f",
+    "path": "src/EFCore/ChangeTracking/ValueComparer`.cs"
   }
 ]
