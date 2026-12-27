@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 // These tests exercise the built CLI (dist/cli.js) as a real subprocess so the whole pipeline is
 // covered: file/directory scanning, ignore rules, ranking, exit codes, and JSON output. Every
@@ -340,6 +341,26 @@ describe('cli: cross-file duplication', () => {
         },
       ],
     });
+  });
+
+  it('shows local copies already covered by one cross-file group only once', () => {
+    const dir = makeProject('curl', {});
+    try {
+      for (const file of ['curl-http.c', 'curl-ldap.c']) {
+        copyFileSync(path.join(repoRoot, 'test/fixtures/oss', file), path.join(dir, file));
+      }
+      const { stdout } = runCli([dir, '--duplicates', '--duplication-min-tokens', '10', '--top', '500', '--json']);
+      const location = z.object({ file: z.string(), startLine: z.number(), endLine: z.number() });
+      const report = z.object({ groups: z.array(z.object({ occurrences: z.array(location) })) });
+      const { groups } = report.parse(JSON.parse(stdout));
+      const matches = groups.filter(({ occurrences }) =>
+        occurrences.some((copy) => copy.file === 'curl-ldap.c' && copy.startLine === 586 && copy.endLine === 586)
+      );
+      expect(matches).toHaveLength(1);
+      expect(matches[0]?.occurrences).toContainEqual(expect.objectContaining({ file: 'curl-http.c', startLine: 4029 }));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('ranks within-file and cross-file groups together before applying --top', () => {

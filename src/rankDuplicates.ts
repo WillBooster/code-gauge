@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 
-import type { CrossFileDuplicateOccurrence } from './crossFileDuplication.js';
+import type { CrossFileDuplicateBlockGroup, CrossFileDuplicateOccurrence } from './crossFileDuplication.js';
 import { collectDuplicatedLineNumbers, formatPath, type ScanResult } from './scan.js';
 import { type BlockLocation, compareStrings, qualifyFunctionName } from './thresholdCheck.js';
-import type { FunctionMetrics } from './types.js';
+import type { DuplicateBlockOccurrence, FunctionMetrics } from './types.js';
 
 interface RankedGroup {
   redundantLines: number;
@@ -16,12 +16,15 @@ export function rankDuplicates(
 ): { ranked: RankedGroup[]; duplicatedLineCount: number } {
   let duplicatedLineCount = 0;
   const functions = new Map<string, FunctionMetrics[]>();
-  const groups = (result.crossFileDuplication?.groups ?? []).map(({ occurrences }) => scoreGroup(occurrences));
+  const crossFile = result.crossFileDuplication?.groups ?? [];
+  const groups = crossFile.map(({ occurrences }) => scoreGroup(occurrences));
+  const repeated = repeatedCopiesByFile(crossFile);
   for (const { file, metrics } of result.files) {
     const relative = formatPath(file, result.displayRoot);
     functions.set(relative, metrics.functions);
     duplicatedLineCount += collectDuplicatedLineNumbers(metrics, result.crossFileDuplication, relative).size;
     for (const group of metrics.duplication.duplicateBlockGroups) {
+      if (repeated.get(relative)?.some((copies) => coversGroup(copies, group))) continue;
       groups.push(scoreGroup(group.map((copy) => ({ ...copy, file: relative }))));
     }
   }
@@ -34,6 +37,33 @@ export function rankDuplicates(
     }
   }
   return { ranked, duplicatedLineCount };
+}
+
+function repeatedCopiesByFile(groups: CrossFileDuplicateBlockGroup[]): Map<string, Set<number>[][]> {
+  const repeated = new Map<string, Set<number>[][]>();
+  for (const { occurrences } of groups) {
+    for (const [file, copies] of Map.groupBy(occurrences, (copy) => copy.file)) {
+      if (copies.length < 2) continue;
+      const candidates = repeated.get(file) ?? [];
+      candidates.push(copies.map((copy) => new Set(copy.lineNumbers)));
+      repeated.set(file, candidates);
+    }
+  }
+  return repeated;
+}
+
+function coversGroup(copies: Set<number>[], group: DuplicateBlockOccurrence[]): boolean {
+  if (copies.length < group.length) return false;
+  const remaining = new Set(copies);
+  return group.every(({ lineNumbers }) => {
+    for (const copy of remaining) {
+      const shared = lineNumbers.filter((line) => copy.has(line)).length;
+      if (shared <= lineNumbers.length / 2) continue;
+      remaining.delete(copy);
+      return true;
+    }
+    return false;
+  });
 }
 
 function scoreGroup(copies: CrossFileDuplicateOccurrence[]): RankedGroup {
