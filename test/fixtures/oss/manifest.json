@@ -496,5 +496,11 @@
     "repository": "https://github.com/golang/tools",
     "commit": "505531a880e04a94d70ff66774a4ddb40834e8db",
     "path": "go/analysis/passes/modernize/maps.go"
+  },
+  {
+    "file": "tbb-tbb_assert_impl.h",
+    "repository": "https://github.com/wjakob/tbb",
+    "commit": "e07dd0fd6b215325d3b9fd272c6cdb6d2c55e093",
+    "path": "src/tbb/tbb_assert_impl.h"
   }
 ]

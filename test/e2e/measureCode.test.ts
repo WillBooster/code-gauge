@@ -1421,6 +1421,11 @@ return 0;
     expect(tokens.find((t) => t.startRow === line - 1 && t.text === callee)?.kind).toBe('text');
   });
 
+  it('resolves alternative C++ namespace openings independently', () => {
+    const { functions } = measureCode(readFixture('oss/tbb-tbb_assert_impl.h'), { language: 'cpp' });
+    expect(functions.map((fn) => fn.containerName)).toEqual(['tbb', 'tbb', 'tbb::internal']);
+  });
+
   it('keeps built-in Rust type names verbatim among macro tokens', () => {
     const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/tokio-read_int.rs'), { language: 'rust' });
     const kinds = (text: string): Set<string> =>

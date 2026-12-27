@@ -342,7 +342,20 @@ pub struct Namespaces<'t, 's> {
     guarded: rustc_hash::FxHashMap<usize, Node<'t>>,
 }
 
-impl Namespaces<'_, '_> {
+impl<'tree> Namespaces<'tree, '_> {
+    // A namespace whose opening brace ends a conditional arm is a sibling
+    // of its members. Keep real parent edges inside ordinary nested bodies.
+    fn record_guarded_parent(&mut self, item: Node<'tree>, owner: Option<Node<'tree>>) {
+        if let Some(owner) = owner {
+            if item
+                .parent_node()
+                .is_some_and(|parent| parent.start_byte() < owner.start_byte())
+            {
+                self.guarded.insert(item.id(), owner);
+            }
+        }
+    }
+
     fn parent<'t>(&'t self, node: Node<'t>) -> Option<Node<'t>> {
         self.guarded
             .get(&node.id())
@@ -357,22 +370,16 @@ pub fn find_namespaces<'t, 's>(root: Node<'t>, code: &'s Source<'_>) -> Namespac
         return found;
     }
     let mut open: Vec<Node<'t>> = Vec::new();
-    let mut pending = vec![(root, Vec::new())];
-    while let Some((item, path)) = pending.pop() {
+    let mut pending = vec![(root, Vec::new(), None)];
+    while let Some((item, path, branch_start)) = pending.pop() {
+        if let Some(saved) = branch_start {
+            open = saved;
+        }
         if item.kind_name() == "conditional_body_close" {
             open.pop();
             continue;
         }
-        // A namespace whose opening brace ends a conditional arm is a sibling
-        // of its members. Keep real parent edges inside ordinary nested bodies.
-        if let Some(&owner) = open.last() {
-            if item
-                .parent_node()
-                .is_some_and(|parent| parent.start_byte() < owner.start_byte())
-            {
-                found.guarded.insert(item.id(), owner);
-            }
-        }
+        found.record_guarded_parent(item, open.last().copied());
         let (scope, path) = match item.kind_name() {
             "namespace_definition" => {
                 let Some(body) = item.child_by_field_name("body") else {
@@ -387,12 +394,13 @@ pub fn find_namespaces<'t, 's>(root: Node<'t>, code: &'s Source<'_>) -> Namespac
         if scope.kind_name() == "conditional_body_open" {
             open.push(item);
         } else {
-            pending.extend(
-                named_children(scope)
-                    .into_iter()
-                    .rev()
-                    .map(|child| (child, path.clone())),
-            );
+            pending.extend(named_children(scope).into_iter().rev().map(|child| {
+                (
+                    child,
+                    path.clone(),
+                    is_alternative_arm(child).then(|| open.clone()),
+                )
+            }));
         }
     }
     found
@@ -454,6 +462,13 @@ fn namespace_parts<'s>(
         follows_inline = child.kind_name() == "inline";
     }
     parts
+}
+
+fn is_alternative_arm(node: Node<'_>) -> bool {
+    matches!(
+        node.kind_name(),
+        "preproc_else" | "preproc_elif" | "preproc_elifdef"
+    )
 }
 
 fn holds_namespaces_without_scope(node: Node<'_>) -> bool {
