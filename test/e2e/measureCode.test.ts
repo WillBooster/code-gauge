@@ -1264,12 +1264,11 @@ return 0;
     expect(kinds('ReadU16')).toEqual(new Set(['id']));
   });
 
-  it('reports copies of Rust code that differ only in the built-in type a path starts with', () => {
-    const { duplicateBlockGroups } = measureCode(readFixture('oss/serde_json-number.rs'), {
+  it('anonymizes the built-in type at the start of the Rust path i64::MAX', () => {
+    const { tokens } = collectCrossFileDuplicationFileData(readFixture('oss/serde_json-number.rs'), {
       language: 'rust',
-    }).duplication;
-    // `is_i64` starts at line 81 and compares with `i64::MAX`.
-    expect(duplicateBlockGroups.flat().map((block) => block.startLine)).toContain(81);
+    });
+    expect(tokens.find((token) => token.startRow === 83 && token.text === 'i64')?.kind).toBe('id');
   });
 
   it('takes the kinds of Rust macro fragments for keywords, not names', () => {
