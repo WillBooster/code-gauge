@@ -410,9 +410,6 @@ fn is_member_pointer_name(node: Node<'_>) -> bool {
     false
 }
 
-/// Names a C# accessor body can read without declaring them in its own subtree: the owning
-/// indexer's parameters (including a `params` array, which the grammar names directly on the
-/// parameter list) and, in a setter, initializer, or event accessor, the implicit `value`.
 fn implicit_accessor_definitions<'a>(
     function_node: Node<'_>,
     code: &'a Source<'_>,
@@ -438,8 +435,7 @@ fn implicit_accessor_definitions<'a>(
     {
         let declared = crate::util::named_children(parameters)
             .into_iter()
-            .filter_map(|parameter| parameter.child_by_field_name("name"))
-            .chain(parameters.child_by_field_name("name"));
+            .filter_map(|parameter| parameter.child_by_field_name("name"));
         names.extend(declared.map(|name| node_text(name, code)));
     }
     names

@@ -99,13 +99,6 @@ pub fn count_parameters(node: Node<'_>, code: &Source<'_>) -> usize {
     if parameters_node.kind_name() == "setter" {
         return 1;
     }
-    // A C# `params` array is spelled out as `type`/`name` fields of the parameter list itself.
-    let csharp_params_array_ids: FxHashSet<usize> = ["type", "name"]
-        .iter()
-        .flat_map(|field| find_children_by_field_name(parameters_node, field))
-        .map(|child| child.id())
-        .collect();
-
     // Ruby block-locals after `;` (`{ |x; memo| ... }`) occupy `locals` fields and receive no arguments.
     let block_local_ids: FxHashSet<usize> = find_children_by_field_name(parameters_node, "locals")
         .iter()
@@ -118,7 +111,6 @@ pub fn count_parameters(node: Node<'_>, code: &Source<'_>) -> usize {
     for child in named_children(parameters_node) {
         if crate::ncss::COMMENT_NODE_TYPES.contains(&child.kind_name())
             || child.kind_name() == "attribute_list"
-            || csharp_params_array_ids.contains(&child.id())
             || child.kind_name() == "self_parameter"
             || child.kind_name() == "receiver_parameter"
             || child.kind_name() == "block_parameter"
@@ -137,7 +129,7 @@ pub fn count_parameters(node: Node<'_>, code: &Source<'_>) -> usize {
             1
         };
     }
-    count + usize::from(!csharp_params_array_ids.is_empty())
+    count
 }
 
 /// C/C++ `int f(void)` has a `parameter_declaration` whose type is a bare `void` with no declarator.
