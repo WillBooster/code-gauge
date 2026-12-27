@@ -33,22 +33,22 @@ afterAll(async () => {
 });
 
 describe('Cloudflare Workers', () => {
-  it('measures the fixture corpus identically to the N-API addon', async () => {
-    for (const { name, code, language } of loadFixtureCorpus({ includeOss: true })) {
+  it.each(loadFixtureCorpus({ includeOss: true }))(
+    'measures $name identically to the N-API addon',
+    { timeout: 300_000 },
+    async ({ code, language }) => {
       const options = { language, includeSyntaxTree: true };
       const [wasm, native] = await Promise.all([
         worker.measureCode(code, options),
-        codeGauge.defaultMeasurer.measureAsync(code, options),
+        codeGauge.defaultMeasurer.measureWithCrossFileDataAsync(code, options),
       ]);
-      expect(wasm, name).toEqual(native);
-      expect(await worker.collectCrossFileDuplicationFileData(code, options), name).toEqual(
-        codeGauge.collectCrossFileDuplicationFileData(code, options)
-      );
-      expect(await worker.collectFunctionTokenSequences(code, options), name).toEqual(
+      expect(wasm).toEqual(native.metrics);
+      expect(await worker.collectCrossFileDuplicationFileData(code, options)).toEqual(native.crossFileData);
+      expect(await worker.collectFunctionTokenSequences(code, options)).toEqual(
         codeGauge.collectFunctionTokenSequences(code, options)
       );
     }
-  }, 900_000);
+  );
 
   it('measures deeply nested code', async () => {
     const code = `function f() { return ${'('.repeat(3000)}1${')'.repeat(3000)}; }`;
