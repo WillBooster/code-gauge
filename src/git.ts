@@ -32,7 +32,7 @@ export interface ChangedFile {
 
 export async function resolveRepoRoot(directory: string): Promise<string> {
   const output = await runGit(directory, ['rev-parse', '--show-toplevel']);
-  return output.trim();
+  return output.slice(0, -1);
 }
 
 /** Whether git ignores the path or a directory above it (`git check-ignore` exits 1 otherwise). */

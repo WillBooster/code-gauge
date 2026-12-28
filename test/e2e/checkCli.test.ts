@@ -378,6 +378,18 @@ describe('code-gauge diff', () => {
     });
   });
 
+  it.skipIf(process.platform === 'win32')('preserves spaces at the end of the checkout path', () => {
+    const checkout = repoDir + ' ';
+    renameSync(repoDir, checkout);
+    try {
+      const result = runCli(['diff', '--base', 'HEAD', 'src', '--json'], checkout);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { before: { fileCount: 4 } } });
+    } finally {
+      renameSync(checkout, repoDir);
+    }
+  });
+
   it('uses the current checkout even when the target points to another one', () => {
     const result = runCli(['diff', '--base', 'HEAD', import.meta.dirname]);
     expect(result.status).not.toBe(0);
