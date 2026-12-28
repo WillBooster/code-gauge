@@ -344,6 +344,7 @@ describe('code-gauge diff', () => {
     try {
       rmSync(path.join(repoDir, 'src/alias.ts'));
       runGit(['checkout-index', '--', 'src/alias.ts']);
+      expect(runCli(['diff', '--base', 'HEAD', 'src/alias.ts']).stderr).toContain('symbolic link');
       const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
       expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
     } finally {

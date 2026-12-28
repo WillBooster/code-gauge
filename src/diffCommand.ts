@@ -1,4 +1,4 @@
-import { lstat, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
@@ -100,7 +100,7 @@ async function snapshots(
   const tree = await listRegularFilesAt(root, mergeBase);
   const original = tree.filter(inScope);
   const current = [...listed.files].filter(inScope);
-  await validateTarget(root, prefix, options, original, current);
+  validateTarget(prefix, options, original, current, listed.targetIsLink);
   const explicitFiles = new Set([path.join(root, prefix)]);
   const exclusion = keepPaths(
     await loadRepositoryExclusion(root, new Set([...original, ...current]), options.exclude),
@@ -125,21 +125,19 @@ async function snapshots(
   return { scope, before, after: result.files };
 }
 
-async function validateTarget(
-  root: string,
+function validateTarget(
   prefix: string,
   options: ResolvedOptions,
   original: string[],
-  current: string[]
-): Promise<void> {
+  current: string[],
+  targetIsLink: boolean
+): void {
   if (!prefix || original.some((file) => file !== prefix) || current.some((file) => file !== prefix)) return;
+  if (targetIsLink && original.length === 0)
+    throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
   if (current.length === 0 && original.length === 0)
     throw new Error(`No Git-visible path at ${prefix} in either revision.`);
-  const stat = current.includes(prefix) ? await lstat(path.join(root, prefix)) : undefined;
-  if (stat?.isSymbolicLink() && original.length === 0)
-    throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
-  if ((stat?.isFile() || original.includes(prefix)) && !getLanguage(prefix, options, true))
-    throw new Error(`${prefix}: unsupported file type`);
+  if (!getLanguage(prefix, options, true)) throw new Error(`${prefix}: unsupported file type`);
 }
 
 async function baseFiles(

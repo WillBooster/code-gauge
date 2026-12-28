@@ -122,11 +122,22 @@ function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile
   }
 }
 
-export async function listComparisonFiles(root: string, prefix: string): ReturnType<typeof listRepositoryFiles> {
+interface RepositoryFiles {
+  files: Set<string>;
+  unchecked: Set<string>;
+  warnings: string[];
+  sparse: boolean;
+}
+
+export async function listComparisonFiles(
+  root: string,
+  prefix: string
+): Promise<RepositoryFiles & { targetIsLink: boolean }> {
   const [listed, symlinks] = await Promise.all([
     listRepositoryFiles(root, prefix),
     gitBoolean(root, 'core.symlinks', true),
   ]);
+  const target = listed.files.has(prefix) ? await lstat(path.join(root, prefix)) : undefined;
   if (!symlinks) {
     // Git checks out links as ordinary files containing the destination on these filesystems.
     const index = await runGit(root, ['--no-literal-pathspecs', 'ls-files', '--stage', '-z', ...pathspec(prefix)]);
@@ -134,7 +145,8 @@ export async function listComparisonFiles(root: string, prefix: string): ReturnT
       if (entry.startsWith('120000 ')) listed.files.delete(entry.slice(entry.indexOf('\t') + 1));
     }
   }
-  return listed;
+  const targetIsLink = !!target && (target.isSymbolicLink() || !listed.files.has(prefix));
+  return { ...listed, targetIsLink };
 }
 
 /**
@@ -143,10 +155,7 @@ export async function listComparisonFiles(root: string, prefix: string): ReturnT
  * exactly these, so local ignored artifacts (build output, generated copies) are neither measured
  * nor allowed to skew duplication detection.
  */
-export async function listRepositoryFiles(
-  repoRoot: string,
-  prefix = ''
-): Promise<{ files: Set<string>; unchecked: Set<string>; warnings: string[]; sparse: boolean }> {
+export async function listRepositoryFiles(repoRoot: string, prefix = ''): Promise<RepositoryFiles> {
   // GIT_LITERAL_PATHSPECS would make the :(literal) marker part of the filename.
   const lsFiles = ['--no-literal-pathspecs', 'ls-files'];
   const paths = pathspec(prefix);
