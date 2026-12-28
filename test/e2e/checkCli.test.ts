@@ -358,9 +358,9 @@ describe('code-gauge diff', () => {
 
   it('counts a lost clone in its unchanged partner, separates untracked tests and pairs a renamed function', () => {
     runGit(['mv', 'src/calc.ts', 'src/moved.ts']);
-    runGit(['rm', '-q', 'src/summary.ts']);
+    runGit(['mv', 'src/summary.ts', 'src/summary.test.ts']);
     writeSource('src/added.ts', 'export function added() { return 1; }');
-    writeSource('src/extra.test.ts', reportFunction('testReport'));
+    writeSource('src/extra.test.ts', 'export function testReport() { return 0; }');
     const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
@@ -377,7 +377,7 @@ describe('code-gauge diff', () => {
         totalChangedFunctions: 2,
         changes: [{ before: { name: 'summarize' } }, { after: { name: 'added' } }],
       },
-      tests: { delta: { fileCount: 1, functionCount: 1, duplicatedLineCount: 0 } },
+      tests: { delta: { fileCount: 2, functionCount: 2, duplicatedLineCount: 0 } },
     });
   });
 

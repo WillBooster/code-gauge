@@ -162,13 +162,14 @@ function compare(scope: Scope, original: FileMetrics[], current: FileMetrics[], 
   const select = (f: FileMetrics): boolean => isTestName(formatPath(f.file, scope.root)) === tests;
   const oldFiles = original.filter(select);
   const newFiles = current.filter(select);
-  const before = measureGroup(scope, oldFiles, scope.renames);
   const after = measureGroup(scope, newFiles);
+  const renames = new Map([...scope.renames].filter(([, to]) => after.byFile.has(to)));
+  const before = measureGroup(scope, oldFiles, renames);
   const files = rankedChanges(before.byFile, after.byFile, (file, left, right) => ({
     file,
     delta: difference(left, right),
   }));
-  const changes = changedFunctions(scope, oldFiles, newFiles);
+  const changes = changedFunctions({ ...scope, renames }, oldFiles, newFiles);
   return {
     before: before.totals,
     after: after.totals,
