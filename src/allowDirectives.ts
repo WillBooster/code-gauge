@@ -5,6 +5,7 @@ import type { CodeMetrics, FunctionMetrics } from './types.js';
 export interface AllowDirective {
   line: number;
   metric: string;
+  reason: string;
   /** The function a `code-gauge-allow` precedes; absent for `code-gauge-allow-file`, which covers the file. */
   target?: FunctionMetrics;
 }
@@ -40,7 +41,7 @@ const syntax = `\`${allowKeyword} <metric> -- <reason>\``;
 // The comment delimiters of every supported language (`//`, `///`, `/*`, `*`, `#`) may precede the
 // keyword; any other text before it makes the comment prose mentioning a directive.
 const directivePattern = /^[\s!#*/]*(code-gauge-allow(?:-file)?)(?![\w-])(.*)$/u;
-const argumentsPattern = /^(\w+)\s+--\s+\S/u;
+const argumentsPattern = /^(\w+)\s+--\s+(\S.*)$/u;
 
 const fileMetrics = new Set(fileThresholds.map((threshold) => threshold.metric));
 const functionMetrics = new Set([...functionThresholds, duplicationThreshold].map((threshold) => threshold.metric));
@@ -107,15 +108,15 @@ function readDirective(
 }
 
 /** The metric of a directive, or what is wrong with it. */
-function parseDirective(keyword: string, rest: string): { metric: string } | string {
+function parseDirective(keyword: string, rest: string): Pick<AllowDirective, 'metric' | 'reason'> | string {
   const match = argumentsPattern.exec(rest);
   if (!match) {
     return `malformed directive; expected ${syntax.replace(allowKeyword, keyword)} with a reason`;
   }
-  const [, metric = ''] = match;
+  const [, metric = '', reason = ''] = match;
   const allowed = keyword === allowFileKeyword ? new Set([...functionMetrics, ...fileMetrics]) : functionMetrics;
   if (allowed.has(metric)) {
-    return { metric };
+    return { metric, reason };
   }
   if (fileMetrics.has(metric)) {
     return `${metric} is measured per file; allow it with ${allowFileKeyword}`;
@@ -125,10 +126,10 @@ function parseDirective(keyword: string, rest: string): { metric: string } | str
 
 /** The parsed directive with the outermost function starting on `next`, or what is wrong. */
 function attachToFunction(
-  parsed: { metric: string },
+  parsed: Pick<AllowDirective, 'metric' | 'reason'>,
   next: number | undefined,
   functions: readonly FunctionMetrics[]
-): { metric: string; target: FunctionMetrics } | string {
+): (Omit<AllowDirective, 'line'> & { target: FunctionMetrics }) | string {
   const [target] = functions
     .filter((fn) => fn.startLine === next)
     .toSorted((left, right) => left.startColumn - right.startColumn);

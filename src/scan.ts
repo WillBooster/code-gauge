@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { getErrorMessage } from '@willbooster/shared-lib';
 
+import { type AllowDirective, parseAllowDirectives } from './allowDirectives.js';
 import { type CrossFileDuplicationMetrics, measureCrossFileDuplication } from './crossFileDuplication.js';
 import type { CrossFileDuplicationFileData } from './duplication.js';
 import type { Exclusion } from './exclusion.js';
@@ -16,8 +17,8 @@ import type { CodeMetrics, DuplicationOptions, LanguageName, MeasureOptions } fr
 export interface ScanOptions {
   duplication: Required<DuplicationOptions>;
   includeTests: boolean;
-  /** Set when only each file's metrics are used: no cross-file duplication data is collected. */
-  metricsOnly?: boolean;
+  collect?: 'metrics' | 'functions' | 'duplicates';
+  gitSnapshot?: { exclusion: Exclusion; onRead: (file: string, code: string) => void };
   /**
    * Whether a path (absolute) is in the measured scope; unset measures all. Only a file whose chosen
    * path is in scope is measured, and only paths in scope report failures. Choosing among every
@@ -34,6 +35,7 @@ export interface ScanOptions {
 export interface FileMetrics {
   file: string;
   metrics: CodeMetrics;
+  allowances?: AllowDirective[];
   /** Cross-file duplicate candidates and token/statement data, collected only for directory scans. */
   duplicationCandidates?: CrossFileDuplicationFileData;
 }
@@ -233,17 +235,22 @@ export async function scanListedFiles(
 }
 
 async function measureCandidates(context: ScanContext): Promise<void> {
-  const exclusion = await context.options.loadExclusion?.(
-    context.candidates.flatMap(({ file, realFile }) => (realFile === undefined ? [file] : [file, realFile]))
-  );
+  const snapshot = context.options.gitSnapshot;
+  const exclusion =
+    snapshot?.exclusion ??
+    (await context.options.loadExclusion?.(
+      context.candidates.flatMap(({ file, realFile }) => (realFile === undefined ? [file] : [file, realFile]))
+    ));
   context.exclusion = exclusion;
   for (const [realFile, candidates] of await groupByRealFile(context, exclusion)) {
     if (context.fatalSeen) {
       return;
     }
-    const chosen = await chooseMeasuredPath(realFile, candidates, exclusion);
+    if (snapshot && candidates.length > 1) throw new Error(`Multiple Git paths resolve to ${realFile}.`);
+    const identity = snapshot ? candidates[0]!.file : realFile;
+    const chosen = await chooseMeasuredPath(identity, candidates, exclusion);
     if (chosen !== undefined && (context.options.measuresChosenPath?.(chosen.file) ?? true)) {
-      await measureFile(chosen.file, chosen.language, 'directory', context, realFile);
+      await measureFile(chosen.file, chosen.language, 'directory', context, identity);
     }
   }
 }
@@ -481,18 +488,18 @@ async function readAndMeasureFile(
 ): Promise<ScanOutcome> {
   try {
     const code = await readFile(file, 'utf8');
+    context.options.gitSnapshot?.onRead(file, code);
     const measureOptions = { language, duplication: context.options.duplication };
-    // Only directory scans compare files against each other; a single-file target has no peers.
-    if (mode === 'single-file') {
-      return { file: { file, metrics: measureCode(code, measureOptions) } };
-    }
-    // Like path exclusion, either the scanned path or the real one can judge the code generated.
-    const exclusion = context.exclusion;
+    const exclusion = mode === 'directory' ? context.exclusion : undefined;
     if (exclusion && (exclusion.isGeneratedCode(file, code) || exclusion.isGeneratedCode(resolvedFile, code))) {
       return { generatedFile: file };
     }
-    if (context.options.metricsOnly) {
-      return { file: { file, metrics: await measureCodeAsync(code, measureOptions) } };
+    const collect = context.options.collect ?? 'duplicates';
+    if (mode === 'single-file' || collect !== 'duplicates') {
+      const metrics =
+        mode === 'single-file' ? measureCode(code, measureOptions) : await measureCodeAsync(code, measureOptions);
+      const allowances = collect === 'functions' ? parseAllowDirectives(code, metrics).directives : undefined;
+      return { file: { file, metrics, allowances } };
     }
     const { metrics, crossFileData, crossFileError } = await measureWithCrossFileData(code, measureOptions);
     return {
@@ -516,10 +523,9 @@ async function readAndMeasureFile(
 /**
  * Measures a file together with its cross-file contribution from one parse. The contribution is
  * auxiliary: if collecting it fails where plain measurement succeeds (e.g. a payload too large to
- * cross the addon boundary), the metrics are still returned with the failure message, which
- * callers report as a warning rather than an error.
+ * cross the addon boundary), the caller receives the metrics and the failure message.
  */
-async function measureWithCrossFileData(
+export async function measureWithCrossFileData(
   code: string,
   measureOptions: MeasureOptions
 ): Promise<{ metrics: CodeMetrics; crossFileData?: CrossFileDuplicationFileData; crossFileError?: string }> {
@@ -598,7 +604,7 @@ export function isTestFileBelow(relativePath: string, targetDirectory: string, o
   return isScannedPath(scopedPath, { ...options, includeTests: true }) && isTestName(relativePath);
 }
 
-function isTestName(relativePath: string): boolean {
+export function isTestName(relativePath: string): boolean {
   const segments = relativePath.split('/');
   const name = segments.at(-1) ?? '';
   return (
@@ -613,7 +619,7 @@ function isTestName(relativePath: string): boolean {
  * segment and a supported, non-test file name. An explicitly targeted file only needs a supported
  * language, as in the ranking command.
  */
-function isScannedPath(relativePath: string, options: ScanOptions, explicitTarget = false): boolean {
+export function isScannedPath(relativePath: string, options: ScanOptions, explicitTarget = false): boolean {
   if (explicitTarget) {
     return getLanguage(relativePath, options, true) !== undefined;
   }
@@ -661,4 +667,26 @@ export function writeStdout(message: string): void {
 
 export function writeStderr(message: string): void {
   process.stderr.write(message);
+}
+
+export function summarize(files: FileMetrics[]): {
+  fileCount: number;
+  functionCount: number;
+  linesOfCode: number;
+  maxCognitiveComplexity: number;
+  ncssCount: number;
+} {
+  let functionCount = 0;
+  let linesOfCode = 0;
+  let maxCognitiveComplexity = 0;
+  let ncssCount = 0;
+
+  for (const file of files) {
+    functionCount += file.metrics.functions.length;
+    linesOfCode += file.metrics.lines.code;
+    maxCognitiveComplexity = Math.max(maxCognitiveComplexity, file.metrics.maxCognitiveComplexity);
+    ncssCount += file.metrics.ncssCount;
+  }
+
+  return { fileCount: files.length, functionCount, linesOfCode, maxCognitiveComplexity, ncssCount };
 }

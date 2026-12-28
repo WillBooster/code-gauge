@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -13,7 +14,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // These tests exercise `code-gauge check` (built by test/helpers/globalSetup.ts) as a real
 // subprocess against a real git repository.
@@ -27,7 +28,11 @@ interface CliResult {
 }
 
 function runCheck(args: string[], cwd = repoDir): CliResult {
-  const result = spawnSync(process.execPath, [cliPath, 'check', ...args], {
+  return runCli(['check', ...args], cwd);
+}
+
+function runCli(args: string[], cwd = repoDir): CliResult {
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
     cwd,
     encoding: 'utf8',
     timeout: 60_000,
@@ -52,7 +57,7 @@ function runGit(args: string[]): void {
   }
 }
 
-function gitOutput(args: string[], input?: string): string {
+function gitOutput(args: string[], input?: string | Buffer): string {
   return spawnSync('git', args, { cwd: repoDir, encoding: 'utf8', input }).stdout;
 }
 
@@ -331,6 +336,340 @@ afterEach(() => {
 afterAll(() => {
   rmSync(repoDir, { recursive: true, force: true });
 });
+
+describe('code-gauge diff', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('excludes link placeholders but measures a directory replacing one before staging', () => {
+    symlinkSync('calc.ts', path.join(repoDir, 'src/alias.ts'));
+    runGit(['add', 'src/alias.ts']);
+    runGit(['config', 'core.symlinks', 'false']);
+    try {
+      rmSync(path.join(repoDir, 'src/alias.ts'));
+      runGit(['checkout-index', '--', 'src/alias.ts']);
+      expect(runCli(['diff', '--base', 'HEAD', 'src/alias.ts']).stderr).toContain('symbolic link');
+      const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
+      rmSync(path.join(repoDir, 'src/alias.ts'));
+      writeSource('src/alias.ts/index.ts', calc);
+      const replacement = runCli(['diff', '--base', 'HEAD', 'src/alias.ts', '--json']);
+      expect(JSON.parse(replacement.stdout)).toMatchObject({ production: { delta: { fileCount: 1 } } });
+    } finally {
+      runGit(['config', 'core.symlinks', 'true']);
+    }
+  });
+
+  it('keeps Git tracing separate from scan failures', () => {
+    vi.stubEnv('GIT_TRACE', '1');
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('ls-files');
+    expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 4 } } });
+  });
+
+  it('uses the linked package config on both sides and fails if its destination disappears', () => {
+    writeSource('preset.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    symlinkSync('../preset.json', path.join(repoDir, 'src/code-gauge.config.json'));
+    writeSource('src/legacy.ts', calc);
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      production: { before: { fileCount: 3 }, after: { fileCount: 3 }, totalChangedFiles: 0 },
+    });
+    rmSync(path.join(repoDir, 'preset.json'));
+    const missing = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain('code-gauge.config.json');
+  });
+
+  it.skipIf(process.platform === 'win32')('preserves spaces at the end of the checkout path', () => {
+    const checkout = repoDir + ' ';
+    renameSync(repoDir, checkout);
+    try {
+      const result = runCli(['diff', '--base', 'HEAD', 'src', '--json'], checkout);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { before: { fileCount: 4 } } });
+    } finally {
+      renameSync(checkout, repoDir);
+    }
+  });
+
+  it('uses the current checkout even when the target points to another one', () => {
+    const result = runCli(['diff', '--base', 'HEAD', import.meta.dirname]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('outside the current checkout');
+  });
+
+  it('rejects a link with no base sources instead of reporting an empty comparison', () => {
+    symlinkSync('src', path.join(repoDir, 'alias'));
+    const result = runCli(['diff', '--base', 'HEAD', 'alias']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('symbolic link');
+  });
+
+  it('pairs bracketed renames in literal mode without reading other packages through clean filters', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    writeSource('src/[slug]/page.ts', calc);
+    writeSource('.gitattributes', 'src/other.ts filter=broken');
+    runGit(['add', '-A']);
+    runGit(['commit', '-q', '-m', 'source']);
+    runGit(['mv', 'src/[slug]/page.ts', 'src/[slug]/moved.ts']);
+    runGit(['mv', 'src/legacy.ts', 'src/other.ts']);
+    writeSource('src/other.ts', calc);
+    vi.stubEnv('GIT_CONFIG_COUNT', '2');
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'filter.broken.clean');
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'false');
+    vi.stubEnv('GIT_CONFIG_KEY_1', 'filter.broken.required');
+    vi.stubEnv('GIT_CONFIG_VALUE_1', 'true');
+    vi.stubEnv('GIT_LITERAL_PATHSPECS', '1');
+    const result = runCli(['diff', '--base', 'HEAD', 'src/[slug]', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 1 }, totalChangedFiles: 0 } });
+  });
+
+  it.each(['true', 'false'])('applies nested exclusions to stored Git paths with precomposition=%s', (compose) => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    const directory = 'café';
+    const diskName = process.platform === 'darwin' ? directory.normalize('NFD') : directory;
+    writeSource(`${diskName}/file.ts`, calc);
+    writeSource(`${directory}/legacy.ts`, legacy);
+    writeSource(`${directory}/code-gauge.config.json`, JSON.stringify({ exclude: ['legacy.ts'] }));
+    runGit(['-c', 'core.precomposeUnicode=true', 'add', '-A']);
+    runGit(['commit', '-q', '-m', 'source']);
+    expect(path.basename(realpathSync.native(path.join(repoDir, directory)))).toBe(diskName);
+    expect(gitOutput(['ls-tree', '-rz', '--name-only', 'HEAD']).split('\0')).toContain(`${directory}/legacy.ts`);
+    stubPrecomposition(compose);
+    for (const remove of [false, true]) {
+      if (remove) rmSync(path.join(repoDir, directory, 'legacy.ts'));
+      const config = remove ? ['--config', `${directory}/code-gauge.config.json`] : [];
+      const result = runCli(['diff', '--base', 'HEAD', directory, '--json', ...config]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },
+      });
+    }
+  });
+
+  it('rejects incompatible Git names only where precomposition applies', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    const directory = 'cafe\u0301';
+    writeSource(`${directory}/file.ts`, calc);
+    runGit(['-c', 'core.precomposeUnicode=false', 'add', '-A']);
+    runGit(['commit', '-q', '-m', 'source']);
+    writeSource('.gitignore', '*.ts\n');
+    stubPrecomposition('true');
+    const args = ['diff', '--base', 'HEAD', '--json'];
+    if (process.platform !== 'darwin') {
+      expect(runCli([...args, directory]).status).toBe(0);
+      expect(runCli([...args, directory.normalize()]).status).not.toBe(0);
+      return;
+    }
+    expect(runCli([...args, directory]).stderr).toContain('Git spelling');
+    expect(runCli([...args, directory.normalize()]).stderr).toContain('core.precomposeUnicode');
+    expect(runCli([...args, 'src']).status).toBe(0);
+    runGit(['-c', 'core.precomposeUnicode=false', 'rm', '-r', '--', directory]);
+    expect(runCli([...args, '.']).stderr).toContain('core.precomposeUnicode');
+  });
+
+  it('rejects an unsupported explicit file instead of reporting zero changes', () => {
+    writeSource('notes.md', 'Hello');
+    const result = runCli(['diff', '--base', 'HEAD', 'notes.md']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('notes.md: no measurable source');
+  });
+
+  it.skipIf(runAsRoot).each([
+    ['code-gauge.config.json', JSON.stringify({ exclude: ['legacy.ts'] })],
+    ['.gitattributes', 'legacy.ts linguist-vendored\n'],
+  ])('refuses to credit excluded deletions when src/%s is unreadable', (name, content) => {
+    writeSource(`src/${name}`, content);
+    rmSync(path.join(repoDir, 'src/legacy.ts'));
+    chmodSync(path.join(repoDir, 'src', name), 0o000);
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain(name);
+  });
+
+  it.skipIf(runAsRoot)('fails only when the unreadable directory is within the comparison', () => {
+    writeSource('private/local.ts', calc);
+    writeSource('private/branch/tracked.ts', legacy);
+    runGit(['add', 'private/branch/tracked.ts']);
+    const directory = path.join(repoDir, 'private');
+    chmodSync(directory, 0o000);
+    try {
+      expect(runCli(['diff', '--base', 'HEAD', 'src']).status).toBe(0);
+      expect(runCli(['diff', '--base', 'HEAD']).status).not.toBe(0);
+      writeSource('.gitignore', '/private/\n');
+      writeSource('preset.json', JSON.stringify({ exclude: ['private/**'] }));
+      const result = runCli(['diff', '--base', 'HEAD', '--config', 'preset.json', '--json']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
+    } finally {
+      chmodSync(directory, 0o755);
+    }
+  });
+
+  it.each(['shared', '.'])('keeps the Git paths below a directory replaced by a link to %s', (destination) => {
+    renameSync(path.join(repoDir, 'src'), path.join(repoDir, 'shared'));
+    symlinkSync(destination, path.join(repoDir, 'src'));
+    runGit(['add', '-A']);
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      target: 'src',
+      production: { before: { fileCount: 4 }, after: { fileCount: 0 } },
+    });
+    expect(runCli(['diff', '--base', 'HEAD', 'src/calc.ts']).status).not.toBe(0);
+  });
+
+  it('anchors explicit exclusions to the checkout directories searched from the target', () => {
+    writeSource('preset.json', JSON.stringify({ exclude: ['src/legacy.ts'] }));
+    writeSource('src/preset.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    symlinkSync('src', path.join(repoDir, 'alias'));
+    rmSync(path.join(repoDir, 'src/legacy.ts'));
+    const args = ['diff', '--base', 'HEAD', '--json', '--config'];
+    expect(runCli([...args, '', 'src']).stderr).toContain('Cannot read config file');
+    for (const preset of ['preset.json', 'src/preset.json']) {
+      const result = runCli([...args, preset, 'src']);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
+    }
+    expect(runCli([...args, 'alias/preset.json', 'src']).stderr).toContain('direct Git path');
+    expect(runCli([...args, 'src/preset.json', '.']).stderr).toContain('direct Git path');
+    writeSource('src/preset.json', '{}');
+    expect(runCli([...args, 'src/preset.json', '.']).status).toBe(0);
+    mkdirSync(path.join(repoDir, 'src/active'));
+    symlinkSync('src/active', path.join(repoDir, 'current'));
+    const viaParent = runCli([...args, 'current/../preset.json', 'src']);
+    expect(JSON.parse(viaParent.stdout)).toMatchObject({ production: { delta: { fileCount: -1 } } });
+    writeSource('src/preset.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    expect(runCli([...args, 'current/../preset.json', '.']).stderr).toContain('direct Git path');
+  });
+
+  it('rejects undecodable Git paths only inside the selected scope', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    const blob = gitOutput(['hash-object', '-w', '--stdin'], calc).trim();
+    const records = [0xe8, 0xe9].map((byte) =>
+      Buffer.concat([Buffer.from(`100644 ${blob}\told/caf`), Buffer.from([byte]), Buffer.from('.ts\0')])
+    );
+    records.push(Buffer.concat([Buffer.from(`100644 ${blob}\tcafe\u0301/caf`), Buffer.from([0xe9, 0])]));
+    gitOutput(['update-index', '-z', '--index-info'], Buffer.concat(records));
+    runGit(['commit', '-q', '-m', 'legacy paths']);
+    runGit(['-c', 'core.precomposeUnicode=false', 'rm', '-r', '--cached', 'old', 'cafe\u0301']);
+    runGit(['commit', '-q', '-m', 'remove legacy paths']);
+    writeSource('src/caf\uFFFD.ts', calc);
+    const args = ['diff', '--base', 'HEAD^', '--json'];
+    stubPrecomposition('true');
+    expect(runCli([...args, 'old']).stderr).toContain('not valid UTF-8');
+    if (process.platform === 'darwin') expect(runCli([...args, 'café']).stderr).toContain('core.precomposeUnicode');
+    const valid = runCli([...args, 'src/caf\uFFFD.ts']);
+    expect(JSON.parse(valid.stdout)).toMatchObject({ production: { delta: { fileCount: 1 } } });
+  });
+
+  it('reads the same replacement blob for unchanged and edited working files', () => {
+    const original = gitOutput(['rev-parse', 'HEAD:src/calc.ts']).trim();
+    const replacement = gitOutput(['hash-object', '-w', '--stdin'], legacy).trim();
+    runGit(['replace', original, replacement]);
+    try {
+      for (const source of [calc, calc + '\n']) {
+        writeSource('src/calc.ts', source);
+        const result = runCli(['diff', '--base', 'HEAD', 'src/calc.ts', '--json']);
+        expect(JSON.parse(result.stdout)).toMatchObject({ production: { before: { maxCognitiveComplexity: 24 } } });
+      }
+    } finally {
+      runGit(['replace', '-d', original]);
+    }
+  });
+
+  it('reads deleted Git blobs by byte length across empty and multibyte sources', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    writeSource('deleted/empty.ts', '');
+    writeSource('deleted/large.ts', `// ${'山'.repeat(100_000)}\n${calc}`);
+    writeSource('deleted/last.ts', legacy);
+    runGit(['add', '-A']);
+    runGit(['commit', '-q', '-m', 'source']);
+    rmSync(path.join(repoDir, 'deleted'), { recursive: true });
+    const result = runCli(['diff', '--base', 'HEAD', 'deleted', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ production: { delta: { fileCount: -3, functionCount: -3 } } });
+  });
+
+  it('reads the base independently when Git suppresses working-tree changes', () => {
+    runGit(['update-index', '--skip-worktree', 'src/calc.ts']);
+    runGit(['update-index', '--assume-unchanged', 'src/legacy.ts']);
+    try {
+      rmSync(path.join(repoDir, 'src/calc.ts'));
+      writeSource('src/legacy.ts', 'export const value = 1;');
+      const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        production: {
+          before: { fileCount: 4, maxCognitiveComplexity: 24 },
+          after: { fileCount: 3, maxCognitiveComplexity: 1 },
+        },
+      });
+    } finally {
+      runGit(['update-index', '--no-skip-worktree', 'src/calc.ts']);
+      runGit(['update-index', '--no-assume-unchanged', 'src/legacy.ts']);
+    }
+  });
+
+  it('counts a lost clone in its unchanged partner, separates untracked tests and pairs a renamed function', () => {
+    writeConfig({ ...baseConfig, rank: { top: 1 } });
+    runGit(['mv', 'src/calc.ts', 'src/moved.ts']);
+    runGit(['mv', 'src/summary.ts', 'src/summary.test.ts']);
+    writeSource('src/added.ts', 'export function added() { return 1; }');
+    writeSource('src/extra.test.ts', 'export function testReport() { return 0; }');
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      production: {
+        before: { fileCount: 4, duplicatedLineCount: 24 },
+        after: { fileCount: 4, duplicatedLineCount: 0 },
+        delta: { decisionPoints: -1, duplicatedLineCount: -24, functionCount: 0 },
+        totalChangedFiles: 3,
+        fileChanges: [
+          { file: 'src/summary.ts', delta: { fileCount: -1, duplicatedLineCount: -12 } },
+          { file: 'src/added.ts', delta: { fileCount: 1 } },
+          { file: 'src/report.ts', delta: { fileCount: 0, duplicatedLineCount: -12 } },
+        ],
+        totalChangedFunctions: 2,
+        changes: [{ before: { name: 'summarize' } }, { after: { name: 'added' } }],
+      },
+      tests: { delta: { fileCount: 2, functionCount: 2, duplicatedLineCount: 0 } },
+    });
+  });
+
+  it('compares a deleted target and includes unstaged edits without charging extra decisions for helper functions', () => {
+    writeConfig({ ...baseConfig, exclude: ['src/**'] });
+    rmSync(path.join(repoDir, 'src/legacy.ts'));
+    writeSource('src/calc.ts', calc + 'export function helper(){return 0;}');
+    const deleted = runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']);
+    expect(deleted.stdout).toContain('src/legacy.ts: fileCount -1, functionCount -2');
+    expect(deleted.stdout).toContain('removed src/legacy.ts:1 decide');
+    const edited = runCli(['diff', '--base', 'HEAD', 'src/calc.ts', '--json']);
+    expect(JSON.parse(edited.stdout)).toMatchObject({ production: { delta: { decisionPoints: 0, functionCount: 1 } } });
+    expect(runCli(['diff', '--base', 'missing-ref']).status).not.toBe(0);
+    rmSync(path.join(repoDir, 'src'), { recursive: true });
+    const cwd = path.join(repoDir, 'pkg');
+    mkdirSync(cwd);
+    const blocked = runCli(['diff', '--base', 'HEAD', '../src/legacy.ts'], cwd);
+    expect(blocked.status).not.toBe(0);
+    const target = path.join(gitOutput(['rev-parse', '--show-toplevel']).trim(), 'src');
+    expect(blocked.stderr).toContain(`target ${target} directly`);
+    writeConfig(baseConfig);
+    expect(runCli(['diff', '--base', 'HEAD', target], cwd).stdout).toContain('removed src/legacy.ts:1 decide');
+    writeSource('src', 'replacement');
+    const removed = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(JSON.parse(removed.stdout)).toMatchObject({ production: { delta: { fileCount: -4 } } });
+  });
+});
+
+function stubPrecomposition(compose: string): void {
+  vi.stubEnv('GIT_CONFIG_COUNT', '1');
+  vi.stubEnv('GIT_CONFIG_KEY_0', 'core.precomposeUnicode');
+  vi.stubEnv('GIT_CONFIG_VALUE_0', compose);
+}
 
 describe('code-gauge check', () => {
   it('reports every violation of the project, one line each, with one hint per violated metric', () => {

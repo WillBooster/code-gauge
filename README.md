@@ -85,6 +85,59 @@ It reports `summary.duplicatedLineCount`, `totalRankedGroups`, `truncated`, and 
 has `redundantLines` and `occurrences` with `file`, `startLine`, `endLine`, `matchedLines`, and
 `functionName` when a named function spans those lines. The narrowest such function supplies the name.
 
+### Finding complex decisions
+
+```sh
+code-gauge rank --functions --top 20 src
+```
+
+This view alternates between two lists of functions, highest cognitive complexity first and most
+decision points first. It breaks ties by NCSS, skips repeats and stops at `--top`. This surfaces
+flat conditions alongside nested control flow. Each entry shows the largest cognitive blocks
+and the reasons in applicable allowance comments. JSON calls these fields `largestBlocks` and
+`allowances` in `functions`. Use either `--functions` or `--duplicates` for one ranking.
+
+## Comparing changes
+
+```sh
+code-gauge diff --base main
+code-gauge diff --base HEAD --json --top 20 src
+```
+
+`diff` compares the merge base of the given ref and HEAD with the working tree, including staged,
+unstaged and untracked Git-visible files. It reads Git objects without checking out another revision.
+Run it inside the checkout to compare. The target is a path within that checkout, relative to the
+current directory or absolute. It selects that path and its descendants in each revision.
+Use the checkout's own path. When a directory is deleted, replaced by a file or turned into a link,
+name that directory directly. A target below it has no real parent in the checkout.
+An explicit path below the root must contain measurable source on at least one side.
+Selected Git paths must be valid UTF-8. Use the exact Git spelling for targets and
+exclusion patterns. On macOS with
+`core.precomposeUnicode` enabled, `diff` requires precomposed (NFC) names. It stops if a
+selected path stored in the index or base tree has an incompatible spelling. Compare those
+paths in a checkout that preserves their spelling. The comparison also stops if multiple
+selected source paths resolve to one file.
+Both sides use the working tree's configuration, Git attributes and exclusion rules.
+Production and tests are always measured separately, including their
+within-group duplication with unchanged files in the target. An incomplete scan fails the command.
+Inside a checkout, use the destination's Git path to compare the contents of a symbolic link.
+Replacing a tracked file or directory with a link counts as removing its original contents.
+
+The JSON sections `production` and `tests` give `before`, `after` and `delta` (after minus before).
+Decision points sum each function's cyclomatic complexity minus one. They include short-circuit
+operators and exclude top-level code outside functions. Extracting a helper adds no decision
+point by itself. Compare these totals with NCSS and the largest cognitive complexity to spot
+changes that only spread branching over more functions.
+
+The `fileChanges` list reports each file's metric deltas, including changes in duplication
+in an untouched file. `changes` lists function additions, removals and changes in NCSS,
+decision points or cognitive complexity. Both lists are ordered by absolute NCSS change.
+`--top` limits each list, leaving `totalChangedFiles`, `totalChangedFunctions`
+and the totals intact. Function matching uses unique qualified names within a path, following Git's
+detected file renames. A renamed function appears as a removal and an addition. Anonymous and
+ambiguous names contribute to totals only. Nested bodies can contribute to their parent's NCSS,
+so summing individual changes can double-count statements.
+
 ## Options
 
 The ranking command (`code-gauge [target]`, or spelled out, `code-gauge rank [target]`) accepts:
@@ -92,7 +145,8 @@ The ranking command (`code-gauge [target]`, or spelled out, `code-gauge rank [ta
 | Option                                     | Description                                                                     |
 | ------------------------------------------ | ------------------------------------------------------------------------------- |
 | `--config <path>`                          | Use this config file instead of the auto-detected `code-gauge.config.json`.     |
-| `--top <n>`                                | Number of top-ranked files or groups to report (default: 10).                   |
+| `--top <n>`                                | Number of candidates to report (default: 10).                                   |
+| `--functions`                              | Rank functions by cognitive complexity and decision points.                     |
 | `--duplicates`                             | Rank duplicate groups by redundant lines.                                       |
 | `--include-tests`                          | Include test files and test directories.                                        |
 | `--json`                                   | Print machine-readable JSON.                                                    |
@@ -425,8 +479,15 @@ touches.
 
 ## Configuration
 
-`code-gauge` looks for `code-gauge.config.json` by walking up from the target directory (override
-with `--config`). The following config reproduces every built-in default:
+`code-gauge` looks for `code-gauge.config.json` by walking up from the target directory.
+For `diff`, the search starts at the target if it is a real directory and at its parent otherwise.
+Use `--config` to select a specific configuration.
+Automatic discovery can continue above the checkout. When you pass `--config` to `diff`,
+a file with exclusion patterns must be in the search directory or one of its ancestors
+inside the checkout. Use that directory's direct Git path. For example,
+put a shared preset at the checkout root and exclude `src/bindings/**` relative to
+that root. A config without exclusion patterns can be anywhere.
+The following config reproduces every built-in default:
 
 ```json
 {
@@ -510,10 +571,10 @@ Every command skips, besides the built-in directories and file names:
   `// Code generated by <tool>. DO NOT EDIT.`). Mark a hand-written file `-linguist-generated` to
   keep it measured despite such a line.
 
-Inside a git repository, `code-gauge check` additionally skips the files git ignores (see
-[Threshold check](#threshold-check-code-gauge-check)).
-
-A file passed as the explicit target is always measured.
+Naming a supported file directly bypasses these exclusions. In a Git repository,
+[`check`](#threshold-check-code-gauge-check) skips Git-ignored files unless named directly.
+[`diff`](#comparing-changes) always selects files from the merge-base tree and the Git-visible
+working tree. An ignored, untracked file stays out of the comparison even when named directly.
 
 ### Duplication detection settings
 

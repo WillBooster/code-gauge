@@ -1,4 +1,7 @@
+import { isUtf8 } from 'node:buffer';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -30,7 +33,7 @@ export interface ChangedFile {
 
 export async function resolveRepoRoot(directory: string): Promise<string> {
   const output = await runGit(directory, ['rev-parse', '--show-toplevel']);
-  return output.trim();
+  return output.slice(0, -1);
 }
 
 /** Whether git ignores the path or a directory above it (`git check-ignore` exits 1 otherwise). */
@@ -49,17 +52,26 @@ export async function resolveMergeBase(repoRoot: string, baseRef: string): Promi
   return output.trim();
 }
 
+export function matchesGitBlob(code: string, id: string): boolean {
+  const header = `blob ${Buffer.byteLength(code)}\0`;
+  return (
+    createHash(id.length === 64 ? 'sha256' : 'sha1')
+      .update(header)
+      .update(code)
+      .digest('hex') === id
+  );
+}
+
 /**
  * Files whose working-tree content differs from the merge-base commit (staged or not), with
  * rename detection, plus untracked (non-ignored) files as additions.
  */
 export async function listChangedFiles(repoRoot: string, mergeBase: string): Promise<ChangedFile[]> {
-  const [diffOutput, untrackedOutput] = await Promise.all([
-    runGit(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]),
+  const [files, untrackedOutput] = await Promise.all([
+    listTrackedChanges(repoRoot, mergeBase),
     runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']),
   ]);
 
-  const files = parseNameStatusEntries(diffOutput);
   for (const path of untrackedOutput.split('\0')) {
     if (path !== '') {
       files.push({ status: 'added', headPath: path });
@@ -68,10 +80,21 @@ export async function listChangedFiles(repoRoot: string, mergeBase: string): Pro
   return files;
 }
 
-/** Parses `git diff --name-status -z` output: `<status>\0<path>\0`, with two paths for R/C. */
-function parseNameStatusEntries(output: string): ChangedFile[] {
+type PathFilter = (file: string) => boolean;
+
+interface GitScope {
+  pathspec: string[];
+  inScope: PathFilter;
+}
+
+async function listTrackedChanges(repoRoot: string, mergeBase: string, scope?: GitScope): Promise<ChangedFile[]> {
+  const args = ['diff', '--name-status', '--find-renames', '-z', mergeBase];
+  const { stdout } = await runGitWithStderr(
+    repoRoot,
+    scope ? ['--no-literal-pathspecs', ...args, ...scope.pathspec] : args
+  );
   const files: ChangedFile[] = [];
-  const parts = output.split('\0');
+  const parts = gitRecords(stdout, scope?.inScope);
   let index = 0;
   while (index < parts.length - 1) {
     const kind = (parts[index] as string).charAt(0);
@@ -88,16 +111,16 @@ function parseNameStatusEntries(output: string): ChangedFile[] {
 /** Undefined for unmerged (U) and unknown statuses, which have nothing to check. */
 function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile | undefined {
   const [first, second] = paths;
-  if (first === undefined) {
+  if (!first) {
     return undefined;
   }
   switch (kind) {
     case 'R': {
-      return second === undefined ? undefined : { status: 'renamed', basePath: first, headPath: second };
+      return !second ? undefined : { status: 'renamed', basePath: first, headPath: second };
     }
     // A copy is an addition: every line of the new path is new.
     case 'C': {
-      return second === undefined ? undefined : { status: 'added', headPath: second };
+      return !second ? undefined : { status: 'added', headPath: second };
     }
     case 'A': {
       return { status: 'added', headPath: first };
@@ -115,46 +138,211 @@ function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile
   }
 }
 
+interface RepositoryFiles {
+  files: Set<string>;
+  links: Set<string>;
+  warnings: string[];
+  sparse: boolean;
+}
+
+interface ComparisonFiles extends RepositoryFiles {
+  tree: Map<string, string>;
+  renames: Map<string, string>;
+  targetIsLink: boolean;
+  hasReplacements: boolean;
+}
+
+export async function listComparisonFiles(root: string, prefix: string, mergeBase: string): Promise<ComparisonFiles> {
+  // macOS Git can precompose arguments and directory entries, but not names already stored in trees.
+  const compose = process.platform === 'darwin' && (await gitBoolean(root, 'core.precomposeUnicode', false));
+  const gitPath = (file: string): string => (compose ? file.normalize('NFC') : file);
+  if (prefix !== gitPath(prefix))
+    throw new Error(`Use the Git spelling of the target: ${path.join(root, gitPath(prefix))}`);
+  const inScope = (file: string): boolean => {
+    const key = gitPath(file);
+    if (prefix && key !== prefix && !key.startsWith(prefix + '/')) return false;
+    if (file !== key) throw new Error(`Cannot compare ${file}: the stored path conflicts with core.precomposeUnicode.`);
+    return true;
+  };
+  const scope = { pathspec: prefix ? ['--', `:(literal)${prefix}`] : [], inScope };
+  const [listed, tree, renames, symlinks, replacements] = await Promise.all([
+    listRepositoryFiles(root, scope),
+    listRegularBlobsAt(root, mergeBase, inScope),
+    listRenames(root, mergeBase, scope),
+    gitBoolean(root, 'core.symlinks', true),
+    runGit(root, ['replace', '--list']),
+  ]);
+  const target = listed.files.has(prefix) ? await lstat(path.join(root, prefix)) : undefined;
+  // Git checks out links as ordinary files containing the destination on these filesystems.
+  const files = symlinks ? listed.files : listed.files.difference(listed.links);
+  const targetIsLink = !!target && (target.isSymbolicLink() || (target.isFile() && !files.has(prefix)));
+  return { ...listed, files, tree, renames, targetIsLink, hasReplacements: replacements !== '' };
+}
+
+async function listRenames(root: string, mergeBase: string, scope: GitScope): Promise<Map<string, string>> {
+  const renames = new Map<string, string>();
+  for (const change of await listTrackedChanges(root, mergeBase, scope)) {
+    if (change.status === 'renamed' && change.basePath) renames.set(change.basePath, change.headPath);
+  }
+  return renames;
+}
+
+async function listRegularBlobsAt(root: string, commit: string, inScope: PathFilter): Promise<Map<string, string>> {
+  const { stdout } = await runGitWithStderr(root, ['ls-tree', '-rz', commit]);
+  const tree = new Map<string, string>();
+  for (const entry of gitRecords(stdout, inScope, true)) {
+    if (!entry.startsWith('100')) continue;
+    const separator = entry.indexOf('\t');
+    const file = entry.slice(separator + 1);
+    if (inScope(file)) tree.set(file, entry.slice('100644 blob '.length, separator));
+  }
+  return tree;
+}
+
+export type ReadBlob = (id: string) => Promise<string>;
+
+export async function withBlobReader<T>(root: string, measure: (read: ReadBlob) => Promise<T>): Promise<T> {
+  const git = spawn('git', ['cat-file', '--batch'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
+  const closed = once(git, 'close').catch(() => []);
+  git.stdin.on('error', () => git.kill());
+  const output = git.stdout[Symbol.asyncIterator]();
+  try {
+    // cat-file flushes each reply before waiting for the next ID. Keep only one request in flight.
+    const result = await measure(async (id) => {
+      git.stdin.write(id + '\n');
+      return await readBatchBlob(output, id);
+    });
+    git.stdin.end();
+    const { done } = await output.next();
+    const [status] = await closed;
+    if (!done || status !== 0) throw new Error('git cat-file --batch failed');
+    return result;
+  } finally {
+    git.kill();
+  }
+}
+
+async function readBatchBlob(output: AsyncIterator<Buffer>, id: string): Promise<string> {
+  const next = async (): Promise<Buffer> => {
+    const chunk = await output.next();
+    if (chunk.done) throw new Error(`git cat-file stopped while reading ${id}`);
+    return chunk.value;
+  };
+  let first = await next();
+  while (!first.includes(10)) {
+    if (first.length > 128) throw new Error(`Invalid Git blob header for ${id}`);
+    first = Buffer.concat([first, await next()]);
+  }
+  const offset = first.indexOf(10) + 1;
+  const [object, type, size] = first.toString('ascii', 0, offset - 1).split(' ');
+  const length = Number(size);
+  if (object !== id || type !== 'blob' || !Number.isSafeInteger(length) || length < 0 || length > maxOutputBytes)
+    throw new Error(`Cannot read Git blob ${id}`);
+  const chunks = [first.subarray(offset)];
+  let bytes = first.length - offset;
+  while (bytes <= length) {
+    const chunk = await next();
+    chunks.push(chunk);
+    bytes += chunk.length;
+  }
+  const payload = Buffer.concat(chunks);
+  if (bytes !== length + 1 || payload[length] !== 10) throw new Error(`Invalid Git blob boundary for ${id}`);
+  return payload.toString('utf8', 0, length);
+}
+
 /**
  * Repository-relative paths git considers part of the project AND that exist in the working tree:
  * tracked files (minus worktree deletions) plus untracked non-ignored ones. `check` scans
  * exactly these, so local ignored artifacts (build output, generated copies) are neither measured
  * nor allowed to skew duplication detection.
  */
-export async function listRepositoryFiles(
-  repoRoot: string
-): Promise<{ files: Set<string>; warnings: string[]; sparse: boolean }> {
-  const [{ stdout: listed, stderr }, deleted, sparseCheckout] = await Promise.all([
-    // -t tags each path; `S` marks a skip-worktree path, which a sparse checkout leaves off disk.
-    runGitWithStderr(repoRoot, ['ls-files', '-t', '--cached', '--others', '--exclude-standard', '-z']),
-    runGit(repoRoot, ['ls-files', '--deleted', '-z']),
+export async function listRepositoryFiles(repoRoot: string, scope?: GitScope): Promise<RepositoryFiles> {
+  const { pathspec = [], inScope } = scope ?? {};
+  const [{ stdout, stderr }, index, sparse] = await Promise.all([
+    listWithDiagnostics(repoRoot, [
+      '--no-literal-pathspecs',
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      ...pathspec,
+    ]),
+    runGitWithStderr(repoRoot, ['ls-files', '-v', '--stage', '--cached', '--deleted', '-z']),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
-    isSparseCheckout(repoRoot),
+    gitBoolean(repoRoot, 'core.sparseCheckout', false),
   ]);
-  const entries = listed.split('\0').filter((entry) => entry !== '');
-  const files = new Set(entries.map((entry) => entry.slice(2)));
+  const files = new Set(gitRecords(stdout, inScope).filter((name) => name && inScope?.(name) !== false));
+  const links = new Set<string>();
+  const candidates = new Set<string>();
+  for (const entry of gitRecords(index.stdout, inScope, true)) {
+    const file = entry.slice(entry.indexOf('\t') + 1);
+    if (!file || inScope?.(file) === false) continue;
+    files.add(file);
+    if (entry.startsWith('120000 ', 2)) links.add(file);
+    // -v marks deleted entries R, skip-worktree S and assume-unchanged in lowercase.
+    if (/^[RSa-z] /u.test(entry)) candidates.add(file);
+  }
   // Git lists as deleted a path it cannot reach, and a skip-worktree path may still be on disk (a
   // file marked to ignore local edits): only a path that does not exist leaves the working tree,
   // so an inaccessible one stays to be reported as unmeasured.
-  const skipWorktree = new Set(entries.filter((entry) => entry.startsWith('S ')).map((entry) => entry.slice(2)));
-  const candidates = [...deleted.split('\0').filter((entry) => entry !== ''), ...skipWorktree];
-  for (const relativePath of await listAbsentPaths(repoRoot, candidates)) {
+  for (const relativePath of await listAbsentPaths(repoRoot, [...candidates])) {
     files.delete(relativePath);
   }
   // Git tracks no path through a symbolic link, yet a tracked path below a directory replaced by
   // one still resolves through it, and `--deleted` does not list it.
-  for (const directory of await listSymbolicLinkDirectories(repoRoot, files)) {
-    for (const file of files) {
-      if (file.startsWith(`${directory}/`)) {
-        files.delete(file);
-      }
-    }
+  const directories = await listSymbolicLinkDirectories(repoRoot, files);
+  for (const file of files) {
+    if (directories.some((directory) => file.startsWith(`${directory}/`))) files.delete(file);
   }
   // Git skips what it cannot list (an untracked directory it cannot open) with a warning: those
   // files are not git-visible, so the check passes the warning on instead of measuring them.
   // Verbatim as one block: a pathname git names in it may hold line breaks.
   const warnings = stderr === '' ? [] : [stderr.replace(/\n$/u, '')];
-  return { files, warnings, sparse: sparseCheckout };
+  return { files, links, warnings, sparse };
+}
+
+function gitRecords(output: Buffer, inScope?: PathFilter, hasMetadata = false): string[] {
+  if (!inScope || isUtf8(output)) return output.toString().split('\0');
+  // Empty fields for unrepresentable rename partners keep later records aligned.
+  return output
+    .toString('latin1')
+    .split('\0')
+    .map((record) => {
+      const bytes = Buffer.from(record, 'latin1');
+      if (isUtf8(bytes)) return bytes.toString();
+      const name = hasMetadata ? record.slice(record.indexOf('\t') + 1) : record;
+      const ancestors = [];
+      for (const part of name.split('/')) {
+        const segment = Buffer.from(part, 'latin1');
+        if (!isUtf8(segment)) break;
+        ancestors.push(segment.toString());
+      }
+      if (inScope(ancestors.join('/'))) throw new Error('Cannot compare Git paths that are not valid UTF-8.');
+      return '';
+    });
+}
+
+async function listWithDiagnostics(
+  root: string,
+  args: string[],
+  input?: string
+): Promise<{ stdout: Buffer; stderr: string }> {
+  const listing = await runGitWithStderr(root, args, input);
+  if (!listing.stderr) return listing;
+  // Traces from Git config and the environment share stderr with warnings about skipped paths.
+  // Use a trace-free listing for both the paths and the diagnostics, without parsing either trace format.
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TRACE2: '0', GIT_TRACE2_PERF: '0', GIT_TRACE2_EVENT: '0' };
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith('GIT_TRACE')) env[key] = '0';
+  }
+  const quiet = await runGitWithStderr(root, args, input, env);
+  if (listing.stderr !== quiet.stderr) {
+    const diagnostics = new Set(quiet.stderr.split('\n'));
+    for (const line of listing.stderr.split('\n')) {
+      if (!diagnostics.has(line)) process.stderr.write(line + '\n');
+    }
+  }
+  return quiet;
 }
 
 /**
@@ -225,19 +413,22 @@ export interface LinguistAttributes {
  */
 export async function readLinguistAttributes(
   repoRoot: string,
-  paths: Iterable<string>
+  paths: Iterable<string>,
+  strict = false
 ): Promise<Map<string, LinguistAttributes>> {
   const input = [...paths].join('\0');
   if (input === '') {
     return new Map();
   }
-  const output = await runGitWithInput(
+  const query = strict ? listWithDiagnostics : runGitWithStderr;
+  const { stdout, stderr } = await query(
     repoRoot,
     ['check-attr', '--stdin', '-z', 'linguist-generated', 'linguist-vendored'],
     input
   );
+  if (strict && stderr) throw new Error(stderr.trim());
   const attributesByPath = new Map<string, LinguistAttributes>();
-  const fields = output.split('\0');
+  const fields = stdout.toString().split('\0');
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const [file, attribute, value] = fields.slice(index, index + 3) as [string, string, string];
     const enabled = toAttributeFlag(value);
@@ -266,39 +457,34 @@ function toAttributeFlag(value: string): boolean | undefined {
   return undefined;
 }
 
-async function runGitWithInput(cwd: string, args: string[], input: string): Promise<string> {
-  return await new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd });
-    // git exiting before it reads all input (e.g. on a usage error) makes the write fail with
-    // EPIPE; its exit code and stderr, reported on close, already describe the failure.
-    child.stdin.on('error', () => {});
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) {
-        resolve(Buffer.concat(stdout).toString('utf8'));
-        return;
-      }
-      const message = Buffer.concat(stderr).toString('utf8').trim();
-      reject(new Error(`git ${describeCommand(args)} failed${message ? `: ${message}` : ''}`));
-    });
-    child.stdin.end(input);
-  });
-}
-
 async function runGit(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await runGitWithStderr(cwd, args);
-  return stdout;
+  return stdout.toString();
 }
 
-async function runGitWithStderr(cwd: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+async function runGitWithStderr(
+  cwd: string,
+  args: string[],
+  input?: string,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<{ stdout: Buffer; stderr: string }> {
   try {
-    return await execFileAsync('git', args, { cwd, maxBuffer: maxOutputBytes, encoding: 'utf8' });
+    // A literal target selects one spelling even when Git defaults to case-insensitive pathspecs.
+    if (args[0] === '--no-literal-pathspecs') env = { ...env, GIT_ICASE_PATHSPECS: '0' };
+    const result = execFileAsync('git', args, {
+      cwd,
+      env,
+      maxBuffer: input === undefined ? maxOutputBytes : Infinity,
+      encoding: 'buffer',
+    });
+    if (input !== undefined) {
+      // Git can close the pipe early on failure. Report its exit diagnostic instead of EPIPE.
+      result.child.stdin?.on('error', () => {}).end(input);
+    }
+    const { stdout, stderr } = await result;
+    return { stdout, stderr: stderr.toString() };
   } catch (error) {
-    const stderr = (error as { stderr?: string }).stderr?.trim();
+    const stderr = (error as { stderr?: Buffer }).stderr?.toString().trim();
     throw new Error(`git ${describeCommand(args)} failed${stderr ? `: ${stderr}` : ''}`);
   }
 }
@@ -312,18 +498,16 @@ function describeCommand(args: readonly string[]): string {
   return args.slice(start, start + 2).join(' ');
 }
 
-/** A path that cannot be inspected is not absent: it stays to be reported as unmeasured. */
-/** Whether sparse checkout is enabled; `--type` and `--default` would need Git 2.18. */
-async function isSparseCheckout(repoRoot: string): Promise<boolean> {
+async function gitBoolean(repoRoot: string, key: string, fallback: boolean): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', ['config', '--bool', '--get', 'core.sparseCheckout'], {
+    const { stdout } = await execFileAsync('git', ['config', '--bool', '--get', key], {
       cwd: repoRoot,
       encoding: 'utf8',
     });
     return stdout.trim() === 'true';
   } catch (error) {
     // Exit status 1: the key is not set.
-    if ((error as { code?: unknown }).code === 1) return false;
+    if ((error as { code?: unknown }).code === 1) return fallback;
     throw error;
   }
 }

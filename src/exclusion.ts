@@ -100,11 +100,12 @@ export async function loadExclusion(
 export async function loadRepositoryExclusion(
   repoRoot: string,
   paths: Iterable<string>,
-  excludePatterns: ExcludePatterns
+  excludePatterns: ExcludePatterns,
+  identity: 'filesystem' | 'git' = 'filesystem'
 ): Promise<Exclusion> {
-  const attributes = await readLinguistAttributes(repoRoot, paths);
+  const attributes = await readLinguistAttributes(repoRoot, paths, identity === 'git');
   return createExclusion(
-    await canonicalizeRoot(excludePatterns),
+    identity === 'git' ? excludePatterns : await canonicalizeRoot(excludePatterns),
     new Map([...attributes].map(([relativePath, value]) => [path.join(repoRoot, relativePath), value]))
   );
 }

@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { lstat, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { getErrorMessage } from '@willbooster/shared-lib';
@@ -78,13 +78,19 @@ export function resolveOptions(cli: CliOptions, { config, directory }: LoadedCon
   };
 }
 
+type ConfigDiscovery = 'best-effort' | 'strict';
+
 /**
  * Loads the configuration file. An explicit path must exist; otherwise the nearest
  * `code-gauge.config.json` is searched by walking up from the target directory.
  */
-export async function loadConfig(explicitPath: string | undefined, targetDirectory: string): Promise<LoadedConfig> {
-  const configFile = explicitPath ?? (await findNearestConfig(targetDirectory));
-  if (!configFile) {
+export async function loadConfig(
+  explicitPath: string | undefined,
+  targetDirectory: string,
+  discovery: ConfigDiscovery = 'best-effort'
+): Promise<LoadedConfig> {
+  const configFile = explicitPath ?? (await findNearestConfig(targetDirectory, discovery));
+  if (configFile === undefined || (discovery === 'best-effort' && configFile === '')) {
     return { config: {}, directory: targetDirectory };
   }
 
@@ -92,7 +98,7 @@ export async function loadConfig(explicitPath: string | undefined, targetDirecto
   try {
     content = await readFile(configFile, 'utf8');
   } catch (error) {
-    if (explicitPath) {
+    if (explicitPath !== undefined || discovery === 'strict') {
       throw new Error(`Cannot read config file "${configFile}": ${getErrorMessage(error)}`);
     }
     return { config: {}, directory: targetDirectory };
@@ -108,28 +114,24 @@ export async function loadConfig(explicitPath: string | undefined, targetDirecto
   return { config: validateConfig(parsed, configFile), directory: path.dirname(path.resolve(configFile)) };
 }
 
-async function findNearestConfig(targetDirectory: string): Promise<string | undefined> {
+async function findNearestConfig(targetDirectory: string, discovery: ConfigDiscovery): Promise<string | undefined> {
+  const strict = discovery === 'strict';
+  const inspect = strict ? lstat : stat;
   let currentDirectory = targetDirectory;
   while (true) {
     const configFile = path.join(currentDirectory, configFileName);
-    if (await fileExists(configFile)) {
-      return configFile;
-    }
+    const entry = await inspect(configFile).catch((error: NodeJS.ErrnoException) => {
+      if (strict && error.code !== 'ENOENT') throw error;
+    });
+    const target = entry?.isSymbolicLink() ? await stat(configFile) : entry;
+    if (target?.isFile()) return configFile;
+    if (strict && target) throw new Error(`Expected a regular config file at "${configFile}".`);
 
     const parentDirectory = path.dirname(currentDirectory);
     if (parentDirectory === currentDirectory) {
       return undefined;
     }
     currentDirectory = parentDirectory;
-  }
-}
-
-async function fileExists(file: string): Promise<boolean> {
-  try {
-    const fileStat = await stat(file);
-    return fileStat.isFile();
-  } catch {
-    return false;
   }
 }
 

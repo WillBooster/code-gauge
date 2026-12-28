@@ -72,7 +72,7 @@ async function scanWithTests({
     {
       ...options,
       includeTests: true,
-      metricsOnly: true,
+      collect: 'metrics',
       measuresChosenPath: (absolutePath) => isInTarget(formatPath(absolutePath, repoRoot)),
       // Only NCSS is kept, so no region is long enough to search for clones.
       duplication: { ...options.duplication, minTokens: noCloneSearchTokens },
