@@ -369,13 +369,18 @@ describe('code-gauge diff', () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 4 } } });
   });
 
-  it('uses the targeted package configuration for both sides of a comparison', () => {
-    writeSource('src/code-gauge.config.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+  it('uses the linked package config on both sides and fails if its destination disappears', () => {
+    writeSource('preset.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    symlinkSync('../preset.json', path.join(repoDir, 'src/code-gauge.config.json'));
     writeSource('src/legacy.ts', calc);
     const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
     expect(JSON.parse(result.stdout)).toMatchObject({
       production: { before: { fileCount: 3 }, after: { fileCount: 3 }, totalChangedFiles: 0 },
     });
+    rmSync(path.join(repoDir, 'preset.json'));
+    const missing = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain('code-gauge.config.json');
   });
 
   it.skipIf(process.platform === 'win32')('preserves spaces at the end of the checkout path', () => {

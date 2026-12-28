@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { lstat, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { getErrorMessage } from '@willbooster/shared-lib';
@@ -115,15 +115,17 @@ export async function loadConfig(
 }
 
 async function findNearestConfig(targetDirectory: string, discovery: ConfigDiscovery): Promise<string | undefined> {
+  const strict = discovery === 'strict';
+  const inspect = strict ? lstat : stat;
   let currentDirectory = targetDirectory;
   while (true) {
     const configFile = path.join(currentDirectory, configFileName);
-    try {
-      const entry = await stat(configFile);
-      if (entry.isFile()) return configFile;
-    } catch (error) {
-      if (discovery === 'strict' && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
+    const entry = await inspect(configFile).catch((error: NodeJS.ErrnoException) => {
+      if (strict && error.code !== 'ENOENT') throw error;
+    });
+    const target = entry?.isSymbolicLink() ? await stat(configFile) : entry;
+    if (target?.isFile()) return configFile;
+    if (strict && target) throw new Error(`Expected a regular config file at "${configFile}".`);
 
     const parentDirectory = path.dirname(currentDirectory);
     if (parentDirectory === currentDirectory) {
