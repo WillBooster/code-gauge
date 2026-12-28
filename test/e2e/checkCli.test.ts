@@ -337,6 +337,18 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('keeps Git tracing separate from scan failures', () => {
+    vi.stubEnv('GIT_TRACE', '1');
+    try {
+      const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain('ls-files');
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 4 } } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('uses the targeted package configuration for both sides of a comparison', () => {
     writeSource('src/code-gauge.config.json', JSON.stringify({ exclude: ['legacy.ts'] }));
     writeSource('src/legacy.ts', calc);

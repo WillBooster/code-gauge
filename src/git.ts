@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
@@ -243,7 +244,7 @@ export async function readLinguistAttributes(
   if (input === '') {
     return new Map();
   }
-  const output = await runGitWithInput(
+  const { stdout: output } = await runGitWithStderr(
     repoRoot,
     ['check-attr', '--stdin', '-z', 'linguist-generated', 'linguist-vendored'],
     input
@@ -278,9 +279,24 @@ function toAttributeFlag(value: string): boolean | undefined {
   return undefined;
 }
 
-async function runGitWithInput(cwd: string, args: string[], input: string): Promise<string> {
+async function runGitWithStderr(
+  cwd: string,
+  args: string[],
+  input?: string
+): Promise<{ stdout: string; stderr: string }> {
+  const env = { ...process.env };
+  // Git accepts an open descriptor as a trace destination. Keep traces on our stderr
+  // without mixing them with diagnostics from an incomplete listing.
+  for (const [key, value] of Object.entries(env)) {
+    if (
+      /^GIT_TRACE(?:2(?:_PERF|_EVENT)?|_SETUP|_PERFORMANCE|_PACK_ACCESS|_FSMONITOR|_PACKET)?$/u.test(key) &&
+      /^(?:1|2|true)$/iu.test(value ?? '')
+    )
+      env[key] = '3';
+  }
   return await new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd });
+    const child = spawn('git', args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe', 2] });
+    assert.ok(child.stdin && child.stdout && child.stderr);
     // git exiting before it reads all input (e.g. on a usage error) makes the write fail with
     // EPIPE; its exit code and stderr, reported on close, already describe the failure.
     child.stdin.on('error', () => {});
@@ -291,7 +307,7 @@ async function runGitWithInput(cwd: string, args: string[], input: string): Prom
     child.on('error', reject);
     child.on('close', (code) => {
       if (code === 0) {
-        resolve(Buffer.concat(stdout).toString('utf8'));
+        resolve({ stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') });
         return;
       }
       const message = Buffer.concat(stderr).toString('utf8').trim();
@@ -302,13 +318,9 @@ async function runGitWithInput(cwd: string, args: string[], input: string): Prom
 }
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await runGitWithStderr(cwd, args);
-  return stdout;
-}
-
-async function runGitWithStderr(cwd: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
   try {
-    return await execFileAsync('git', args, { cwd, maxBuffer: maxOutputBytes, encoding: 'utf8' });
+    const { stdout } = await execFileAsync('git', args, { cwd, maxBuffer: maxOutputBytes, encoding: 'utf8' });
+    return stdout;
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim();
     throw new Error(`git ${describeCommand(args)} failed${stderr ? `: ${stderr}` : ''}`);
