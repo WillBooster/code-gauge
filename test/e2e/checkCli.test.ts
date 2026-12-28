@@ -337,6 +337,23 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('keeps the Git path of a directory replaced by a link and its former children', () => {
+    renameSync(path.join(repoDir, 'src'), path.join(repoDir, 'shared'));
+    symlinkSync('shared', path.join(repoDir, 'src'));
+    runGit(['add', '-A']);
+    for (const [target, count] of [
+      ['src', 4],
+      ['src/calc.ts', 1],
+    ] as const) {
+      const result = runCli(['diff', '--base', 'HEAD', target, '--json']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        target,
+        production: { before: { fileCount: count }, after: { fileCount: 0 } },
+      });
+    }
+  });
+
   it('reads the base independently when Git suppresses working-tree changes', () => {
     runGit(['update-index', '--skip-worktree', 'src/calc.ts']);
     runGit(['update-index', '--assume-unchanged', 'src/legacy.ts']);

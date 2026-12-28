@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
@@ -63,13 +63,19 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   const resolved = resolveTarget(target);
   let directory = await configSearchDirectory(resolved);
   while (!existsSync(directory) && directory !== path.dirname(directory)) directory = path.dirname(directory);
+  // Canonicalize aliases leading to the checkout, but keep Git's path below a replaced directory.
+  for (let dir = directory; dir !== path.dirname(dir) && !existsSync(path.join(dir, '.git')); dir = path.dirname(dir)) {
+    const stat = await lstat(dir);
+    if (stat.isSymbolicLink()) directory = path.dirname(dir);
+  }
   const root = await realpath(await resolveRepoRoot(directory));
-  const absolute = path.join(await realpath(directory), path.relative(directory, resolved));
+  const canonical = await realpath(directory);
+  const absolute = path.join(canonical, path.relative(directory, resolved));
   if (!isWithinDirectory(absolute, root)) throw new Error('Target outside repository.');
   const prefix = absolute === root ? '' : formatPath(absolute, root);
   const options = resolveOptions(
     { ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true },
-    await loadConfig(cli.config, directory)
+    await loadConfig(cli.config, canonical)
   );
   const { scope, before, after } = await snapshots(root, prefix, cli.base, options);
   const report = {
