@@ -61,13 +61,7 @@ interface Scope {
 
 export async function runDiffCommand(target: string, cli: CliOptions & { base: string }): Promise<void> {
   const resolved = resolveTarget(target);
-  let directory = await configSearchDirectory(resolved);
-  while (!existsSync(directory) && directory !== path.dirname(directory)) directory = path.dirname(directory);
-  // Canonicalize aliases leading to the checkout, but keep Git's path below a replaced directory.
-  for (let dir = directory; dir !== path.dirname(dir) && !existsSync(path.join(dir, '.git')); dir = path.dirname(dir)) {
-    const stat = await lstat(dir);
-    if (stat.isSymbolicLink()) directory = path.dirname(dir);
-  }
+  const directory = await comparisonDirectory(resolved);
   const root = await realpath(await resolveRepoRoot(directory));
   const canonical = await realpath(directory);
   const absolute = path.join(canonical, path.relative(directory, resolved));
@@ -90,6 +84,24 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
       ? JSON.stringify(report, undefined, 2) + '\n'
       : `Changes since ${scope.mergeBase} under ${report.target}\n${formatComparison('Production', report.production)}${formatComparison('Tests', report.tests)}`
   );
+}
+
+async function comparisonDirectory(target: string): Promise<string> {
+  let directory = await configSearchDirectory(target);
+  while (!existsSync(directory) && directory !== path.dirname(directory)) directory = path.dirname(directory);
+  // A link below a checkout may itself point at another checkout. Git owns the path up to the link.
+  const ancestors = [];
+  for (let dir = directory; dir !== path.dirname(dir); dir = path.dirname(dir)) ancestors.push(dir);
+  let inCheckout = false;
+  for (const dir of ancestors.toReversed()) {
+    if (inCheckout) {
+      const stat = await lstat(dir);
+      if (stat.isSymbolicLink()) return path.dirname(dir);
+    } else {
+      inCheckout = existsSync(path.join(dir, '.git'));
+    }
+  }
+  return directory;
 }
 
 async function snapshots(

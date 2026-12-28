@@ -356,9 +356,9 @@ describe('code-gauge diff', () => {
     }
   });
 
-  it('keeps the Git path of a directory replaced by a link and its former children', () => {
+  it.each(['shared', '.'])('keeps the Git paths below a directory replaced by a link to %s', (destination) => {
     renameSync(path.join(repoDir, 'src'), path.join(repoDir, 'shared'));
-    symlinkSync('shared', path.join(repoDir, 'src'));
+    symlinkSync(destination, path.join(repoDir, 'src'));
     runGit(['add', '-A']);
     for (const [target, count] of [
       ['src', 4],
