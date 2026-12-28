@@ -130,11 +130,13 @@ function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile
  * nor allowed to skew duplication detection.
  */
 export async function listRepositoryFiles(
-  repoRoot: string
+  repoRoot: string,
+  prefix = ''
 ): Promise<{ files: Set<string>; unchecked: Set<string>; warnings: string[]; sparse: boolean }> {
+  const paths = prefix ? ['--', `:(literal)${prefix}`] : [];
   const [{ stdout: listed, stderr }, deleted, sparseCheckout] = await Promise.all([
-    runGitWithStderr(repoRoot, ['ls-files', '-v', '--cached', '--others', '--exclude-standard', '-z']),
-    runGit(repoRoot, ['ls-files', '--deleted', '-z']),
+    runGitWithStderr(repoRoot, ['ls-files', '-v', '--cached', '--others', '--exclude-standard', '-z', ...paths]),
+    runGit(repoRoot, ['ls-files', '--deleted', '-z', ...paths]),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     isSparseCheckout(repoRoot),
   ]);

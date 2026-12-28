@@ -99,7 +99,7 @@ async function snapshots(
   options: ResolvedOptions
 ): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[] }> {
   const mergeBase = await resolveMergeBase(root, base);
-  const listed = await listRepositoryFiles(root);
+  const listed = await listRepositoryFiles(root, prefix);
   if (listed.sparse || listed.warnings.length > 0)
     throw new Error(listed.warnings.join('\n') || 'Cannot compare a sparse checkout.');
   const inScope = (file: string): boolean => !prefix || file === prefix || file.startsWith(prefix + '/');

@@ -337,6 +337,18 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it.skipIf(runAsRoot)('fails only when the unreadable directory is within the comparison', () => {
+    writeSource('private/local.ts', calc);
+    const directory = path.join(repoDir, 'private');
+    chmodSync(directory, 0o000);
+    try {
+      expect(runCli(['diff', '--base', 'HEAD', 'src']).status).toBe(0);
+      expect(runCli(['diff', '--base', 'HEAD']).status).not.toBe(0);
+    } finally {
+      chmodSync(directory, 0o755);
+    }
+  });
+
   it('keeps the Git path of a directory replaced by a link and its former children', () => {
     renameSync(path.join(repoDir, 'src'), path.join(repoDir, 'shared'));
     symlinkSync('shared', path.join(repoDir, 'src'));
