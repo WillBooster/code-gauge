@@ -481,8 +481,9 @@ touches.
 `code-gauge` looks for `code-gauge.config.json` by walking up from the target directory.
 For `diff`, the search starts at the target if it is a real directory and at its parent otherwise.
 Use `--config` to select a specific configuration.
-For `diff`, a config with exclusion patterns must be in the search directory or one of
-its ancestors inside the checkout. Use that directory's direct Git path. For example,
+Automatic discovery can continue above the checkout. When you pass `--config` to `diff`,
+a file with exclusion patterns must be in the search directory or one of its ancestors
+inside the checkout. Use that directory's direct Git path. For example,
 put a shared preset at the checkout root and exclude `src/bindings/**` relative to
 that root. A config without exclusion patterns can be anywhere.
 The following config reproduces every built-in default:
