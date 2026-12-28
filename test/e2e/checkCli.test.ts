@@ -475,6 +475,9 @@ describe('code-gauge diff', () => {
     expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).stdout).toEqual(deleted.stdout);
     writeSource('src', 'replacement');
     expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).stdout).toEqual(deleted.stdout);
+    writeConfig(baseConfig);
+    const removed = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(JSON.parse(removed.stdout)).toMatchObject({ production: { delta: { fileCount: -4 } } });
   });
 });
 

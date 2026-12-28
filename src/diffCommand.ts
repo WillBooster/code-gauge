@@ -132,7 +132,7 @@ async function validateTarget(
   original: string[],
   current: string[]
 ): Promise<void> {
-  if (!prefix) return;
+  if (!prefix || original.some((file) => file !== prefix) || current.some((file) => file !== prefix)) return;
   if (current.length === 0 && original.length === 0)
     throw new Error(`No Git-visible path at ${prefix} in either revision.`);
   const stat = current.includes(prefix) ? await lstat(path.join(root, prefix)) : undefined;
