@@ -122,6 +122,21 @@ function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile
   }
 }
 
+export async function listComparisonFiles(root: string, prefix: string): ReturnType<typeof listRepositoryFiles> {
+  const [listed, symlinks] = await Promise.all([
+    listRepositoryFiles(root, prefix),
+    gitBoolean(root, 'core.symlinks', true),
+  ]);
+  if (!symlinks) {
+    // Git checks out links as ordinary files containing the destination on these filesystems.
+    const index = await runGit(root, ['--no-literal-pathspecs', 'ls-files', '--stage', '-z', ...pathspec(prefix)]);
+    for (const entry of index.split('\0')) {
+      if (entry.startsWith('120000 ')) listed.files.delete(entry.slice(entry.indexOf('\t') + 1));
+    }
+  }
+  return listed;
+}
+
 /**
  * Repository-relative paths git considers part of the project AND that exist in the working tree:
  * tracked files (minus worktree deletions) plus untracked non-ignored ones. `check` scans
@@ -134,13 +149,13 @@ export async function listRepositoryFiles(
 ): Promise<{ files: Set<string>; unchecked: Set<string>; warnings: string[]; sparse: boolean }> {
   // GIT_LITERAL_PATHSPECS would make the :(literal) marker part of the filename.
   const lsFiles = ['--no-literal-pathspecs', 'ls-files'];
-  const paths = prefix ? ['--', `:(literal)${prefix}`] : [];
+  const paths = pathspec(prefix);
   const untracked = prefix && (await isAbsent(path.join(repoRoot, prefix))) ? [] : ['--others', '--exclude-standard'];
   const [{ stdout: listed, stderr }, deleted, sparseCheckout] = await Promise.all([
     listWithDiagnostics(repoRoot, [...lsFiles, '-v', '--cached', ...untracked, '-z', ...paths]),
     runGit(repoRoot, [...lsFiles, '--deleted', '-z', ...paths]),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
-    isSparseCheckout(repoRoot),
+    gitBoolean(repoRoot, 'core.sparseCheckout', false),
   ]);
   const entries = listed.split('\0').filter((entry) => entry !== '');
   const files = new Set(entries.map((entry) => entry.slice(2)));
@@ -167,6 +182,10 @@ export async function listRepositoryFiles(
   // Verbatim as one block: a pathname git names in it may hold line breaks.
   const warnings = stderr === '' ? [] : [stderr.replace(/\n$/u, '')];
   return { files, unchecked, warnings, sparse: sparseCheckout };
+}
+
+function pathspec(prefix: string): string[] {
+  return prefix ? ['--', `:(literal)${prefix}`] : [];
 }
 
 async function listWithDiagnostics(root: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
@@ -342,18 +361,16 @@ function describeCommand(args: readonly string[]): string {
   return args.slice(start, start + 2).join(' ');
 }
 
-/** A path that cannot be inspected is not absent: it stays to be reported as unmeasured. */
-/** Whether sparse checkout is enabled; `--type` and `--default` would need Git 2.18. */
-async function isSparseCheckout(repoRoot: string): Promise<boolean> {
+async function gitBoolean(repoRoot: string, key: string, fallback: boolean): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', ['config', '--bool', '--get', 'core.sparseCheckout'], {
+    const { stdout } = await execFileAsync('git', ['config', '--bool', '--get', key], {
       cwd: repoRoot,
       encoding: 'utf8',
     });
     return stdout.trim() === 'true';
   } catch (error) {
     // Exit status 1: the key is not set.
-    if ((error as { code?: unknown }).code === 1) return false;
+    if ((error as { code?: unknown }).code === 1) return fallback;
     throw error;
   }
 }

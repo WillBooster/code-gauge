@@ -337,6 +337,20 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('excludes link placeholders checked out as plain files', () => {
+    symlinkSync('calc.ts', path.join(repoDir, 'src/alias.ts'));
+    runGit(['add', 'src/alias.ts']);
+    runGit(['config', 'core.symlinks', 'false']);
+    try {
+      rmSync(path.join(repoDir, 'src/alias.ts'));
+      runGit(['checkout-index', '--', 'src/alias.ts']);
+      const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
+    } finally {
+      runGit(['config', 'core.symlinks', 'true']);
+    }
+  });
+
   it('keeps Git tracing separate from scan failures', () => {
     vi.stubEnv('GIT_TRACE', '1');
     try {
