@@ -407,9 +407,15 @@ describe('code-gauge diff', () => {
     const file = `${directory}/re\u0301sume\u0301.ts`;
     writeSource(file, calc);
     writeSource(`${directory}/legacy.ts`, legacy);
+    writeSource(`${directory}/generated.ts`, calc);
     writeSource(`${directory}/code-gauge.config.json`, JSON.stringify({ exclude: ['legacy.ts'] }));
     runGit(['-c', `core.precomposeUnicode=${compose}`, 'add', '-A']);
     runGit(['commit', '-q', '-m', 'source']);
+    const stored = gitOutput(['ls-files', '-z'])
+      .split('\0')
+      .find((name) => name.endsWith('/generated.ts'));
+    writeSource('.gitattributes', `${stored} linguist-generated\n`);
+    writeSource('.gitignore', '*.ts\n');
     writeSource(file, legacy);
     rmSync(path.join(repoDir, directory, 'legacy.ts'));
     for (const target of [directory, file]) {

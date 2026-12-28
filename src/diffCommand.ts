@@ -98,7 +98,7 @@ async function snapshots(
   options: ResolvedOptions
 ): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[]; prefix: string }> {
   const mergeBase = await resolveMergeBase(root, base);
-  const { files, tree, prefix, targetIsLink, sparse, warnings, renames, gitPath } = await listComparisonFiles(
+  const { files, tree, prefix, targetIsLink, sparse, warnings, renames, gitPath, stored } = await listComparisonFiles(
     root,
     requested,
     mergeBase
@@ -110,7 +110,7 @@ async function snapshots(
   const explicitFiles = new Set([target]);
   if (files.has(prefix) && !targetIsLink) explicitFiles.add(await realpath(target));
   const exclusion = keepPaths(
-    await loadRepositoryExclusion(root, new Set([...tree.keys(), ...files]), options.exclude, gitPath),
+    await loadRepositoryExclusion(root, stored.values(), options.exclude, gitPath),
     explicitFiles
   );
   const scope = { root, mergeBase, options, exclusion, renames };
