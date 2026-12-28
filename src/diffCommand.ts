@@ -1,4 +1,4 @@
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -89,15 +89,20 @@ function comparisonDirectory(target: string): string {
   // A link below a checkout may itself point at another checkout. Git owns the path up to the link.
   const ancestors = [];
   for (let dir = target; dir !== path.dirname(dir); dir = path.dirname(dir)) ancestors.push(dir);
-  let inCheckout = false;
   for (const dir of ancestors.toReversed()) {
-    if (inCheckout) {
-      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return path.dirname(dir);
-    } else {
-      inCheckout = existsSync(path.join(dir, '.git'));
-    }
+    const stat = lstatSync(dir, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) continue;
+    const parent = path.dirname(dir);
+    if (!stat?.isSymbolicLink() || insideCheckout(parent)) return parent;
   }
   return target;
+}
+
+function insideCheckout(directory: string): boolean {
+  for (let dir = realpathSync(directory); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, '.git'))) return true;
+  }
+  return false;
 }
 
 async function snapshots(
