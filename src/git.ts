@@ -136,8 +136,9 @@ export async function listRepositoryFiles(
   // GIT_LITERAL_PATHSPECS would make the :(literal) marker part of the filename.
   const lsFiles = ['--no-literal-pathspecs', 'ls-files'];
   const paths = prefix ? ['--', `:(literal)${prefix}`] : [];
+  const untracked = prefix && (await isAbsent(path.join(repoRoot, prefix))) ? [] : ['--others', '--exclude-standard'];
   const [{ stdout: listed, stderr }, deleted, sparseCheckout] = await Promise.all([
-    runGitWithStderr(repoRoot, [...lsFiles, '-v', '--cached', '--others', '--exclude-standard', '-z', ...paths]),
+    runGitWithStderr(repoRoot, [...lsFiles, '-v', '--cached', ...untracked, '-z', ...paths]),
     runGit(repoRoot, [...lsFiles, '--deleted', '-z', ...paths]),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     isSparseCheckout(repoRoot),

@@ -337,6 +337,17 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('compares a deleted child below a missing intermediate directory', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    writeSource('src/nested/calc.ts', calc);
+    runGit(['add', 'src/nested']);
+    runGit(['commit', '-q', '-m', 'nested']);
+    rmSync(path.join(repoDir, 'src/nested'), { recursive: true });
+    const result = runCli(['diff', '--base', 'HEAD', 'src/nested/calc.ts', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ production: { delta: { fileCount: -1 } } });
+  });
+
   it('rejects a link with no base sources instead of reporting an empty comparison', () => {
     symlinkSync('src', path.join(repoDir, 'alias'));
     const result = runCli(['diff', '--base', 'HEAD', 'alias']);
