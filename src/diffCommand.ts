@@ -298,9 +298,10 @@ function formatComparison(title: string, report: Comparison): string {
   if (report.fileChanges.length > 0)
     lines.push(`Files (top ${report.fileChanges.length} of ${report.totalChangedFiles}):`);
   for (const { file, delta } of report.fileChanges) {
-    lines.push(
-      `  ${file}: lines ${delta.linesOfCode}, NCSS ${delta.ncssCount}, decisions ${delta.decisionPoints}, duplicated lines ${delta.duplicatedLineCount}, peak cognitive ${delta.maxCognitiveComplexity}`
-    );
+    const changes = Object.entries(delta)
+      .filter(([, value]) => value !== 0)
+      .map(([metric, value]) => `${metric} ${value}`);
+    lines.push(`  ${file}: ${changes.join(', ')}`);
   }
   if (report.changes.length > 0)
     lines.push(`Unique named functions (top ${report.changes.length} of ${report.totalChangedFunctions}):`);

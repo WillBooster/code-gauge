@@ -483,6 +483,7 @@ describe('code-gauge diff', () => {
     rmSync(path.join(repoDir, 'src/legacy.ts'));
     writeSource('src/calc.ts', calc + 'export function helper(){return 0;}');
     const deleted = runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']);
+    expect(deleted.stdout).toContain('src/legacy.ts: fileCount -1, functionCount -2');
     expect(deleted.stdout).toContain('removed src/legacy.ts:1 decide');
     const edited = runCli(['diff', '--base', 'HEAD', 'src/calc.ts', '--json']);
     expect(JSON.parse(edited.stdout)).toMatchObject({ production: { delta: { decisionPoints: 0, functionCount: 1 } } });
