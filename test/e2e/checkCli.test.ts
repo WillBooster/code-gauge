@@ -337,6 +337,12 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('uses the current checkout even when the target points to another one', () => {
+    const result = runCli(['diff', '--base', 'HEAD', import.meta.dirname]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('outside the current checkout');
+  });
+
   it('compares a deleted child below a missing intermediate directory', () => {
     runGit(['checkout', '-q', '-b', 'feature']);
     writeSource('src/nested/calc.ts', calc);

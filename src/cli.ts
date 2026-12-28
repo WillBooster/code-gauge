@@ -82,7 +82,7 @@ async function main(): Promise<void> {
     program
       .command('diff')
       .description('Compare production and test metrics at the merge base and in the working tree')
-      .argument('[target]', 'repository file or directory', '.')
+      .argument('[target]', 'file or directory in the current Git checkout', '.')
   )
     .requiredOption('--base <ref>', 'compare with the merge base of this ref and HEAD')
     .option('--top <number>', 'maximum entries per file or function list (default: 10)', parsePositiveIntegerOption)

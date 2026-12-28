@@ -1,4 +1,3 @@
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -60,15 +59,12 @@ interface Scope {
 
 export async function runDiffCommand(target: string, cli: CliOptions & { base: string }): Promise<void> {
   const resolved = resolveTarget(target);
-  const directory = comparisonDirectory(resolved);
-  const root = await realpath(await resolveRepoRoot(directory));
-  const canonical = await realpath(directory);
-  const absolute = path.join(canonical, path.relative(directory, resolved));
-  if (!isWithinDirectory(absolute, root)) throw new Error('Target outside repository.');
-  const prefix = absolute === root ? '' : formatPath(absolute, root);
+  const root = await realpath(await resolveRepoRoot(process.cwd()));
+  if (!isWithinDirectory(resolved, root)) throw new Error('Target outside the current checkout.');
+  const prefix = resolved === root ? '' : formatPath(resolved, root);
   const options = resolveOptions(
     { ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true },
-    await loadConfig(cli.config, canonical)
+    await loadConfig(cli.config, root)
   );
   const { scope, before, after } = await snapshots(root, prefix, cli.base, options);
   const report = {
@@ -83,26 +79,6 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
       ? JSON.stringify(report, undefined, 2) + '\n'
       : `Changes since ${scope.mergeBase} under ${report.target}\n${formatComparison('Production', report.production)}${formatComparison('Tests', report.tests)}`
   );
-}
-
-function comparisonDirectory(target: string): string {
-  // A link below a checkout may itself point at another checkout. Git owns the path up to the link.
-  const ancestors = [];
-  for (let dir = target; dir !== path.dirname(dir); dir = path.dirname(dir)) ancestors.push(dir);
-  for (const dir of ancestors.toReversed()) {
-    const stat = lstatSync(dir, { throwIfNoEntry: false });
-    if (stat?.isDirectory()) continue;
-    const parent = path.dirname(dir);
-    if (!stat?.isSymbolicLink() || insideCheckout(parent)) return parent;
-  }
-  return target;
-}
-
-function insideCheckout(directory: string): boolean {
-  for (let dir = realpathSync(directory); dir !== path.dirname(dir); dir = path.dirname(dir)) {
-    if (existsSync(path.join(dir, '.git'))) return true;
-  }
-  return false;
 }
 
 async function snapshots(
