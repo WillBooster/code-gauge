@@ -516,8 +516,7 @@ async function readAndMeasureFile(
 /**
  * Measures a file together with its cross-file contribution from one parse. The contribution is
  * auxiliary: if collecting it fails where plain measurement succeeds (e.g. a payload too large to
- * cross the addon boundary), the metrics are still returned with the failure message, which
- * callers report as a warning rather than an error.
+ * cross the addon boundary), the caller receives the metrics and the failure message.
  */
 export async function measureWithCrossFileData(
   code: string,
