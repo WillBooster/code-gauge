@@ -430,6 +430,10 @@ describe('code-gauge diff', () => {
       writeSource('.gitignore', `${diskName}/\n`);
       const nested = runCli(['diff', '--base', 'HEAD', '--json', '--config', `${directory}/code-gauge.config.json`]);
       expect(JSON.parse(nested.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
+      const sibling = `${directory}/config/config.json`;
+      writeSource(sibling, JSON.stringify({ exclude: ['../legacy.ts'] }));
+      const explicit = runCli(['diff', '--base', 'HEAD', '--json', '--config', sibling, directory]);
+      expect(JSON.parse(explicit.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
     } finally {
       vi.unstubAllEnvs();
     }
@@ -485,6 +489,23 @@ describe('code-gauge diff', () => {
       production: { before: { fileCount: 4 }, after: { fileCount: 0 } },
     });
     expect(runCli(['diff', '--base', 'HEAD', 'src/calc.ts']).status).not.toBe(0);
+  });
+
+  it('keeps exclusions in the live directory when another directory becomes a link to it', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    writeSource('old/legacy.ts', legacy);
+    writeSource('src/config.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    runGit(['add', '-A']);
+    runGit(['commit', '-q', '-m', 'source']);
+    rmSync(path.join(repoDir, 'old'), { recursive: true });
+    symlinkSync('src', path.join(repoDir, 'old'));
+    for (const target of ['.', 'old']) {
+      const result = runCli(['diff', '--base', 'HEAD', '--json', '--config', 'src/config.json', target]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        production: { delta: { fileCount: -1 }, fileChanges: [{ file: 'old/legacy.ts' }] },
+      });
+    }
   });
 
   it('reads the base independently when Git suppresses working-tree changes', () => {

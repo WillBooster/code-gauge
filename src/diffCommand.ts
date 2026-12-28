@@ -75,18 +75,19 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
 }
 
 function diffConfigDirectory(root: string, prefix: string): string {
-  if (!prefix) return root;
+  const target = path.join(root, prefix);
+  const blocked = firstNonDirectory(root, prefix);
+  if (!blocked) return target;
+  if (blocked !== target) throw new Error(`${prefix}: target ${blocked} directly to compare its contents.`);
+  return path.dirname(target);
+}
+
+function firstNonDirectory(root: string, prefix: string): string | undefined {
   let directory = root;
   for (const segment of prefix.split('/')) {
-    const entry = path.join(directory, segment);
-    if (!lstatSync(entry, { throwIfNoEntry: false })?.isDirectory()) {
-      if (entry !== path.join(root, prefix))
-        throw new Error(`${prefix}: target ${entry} directly to compare its contents.`);
-      break;
-    }
-    directory = entry;
+    directory = path.join(directory, segment);
+    if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return directory;
   }
-  return directory;
 }
 
 async function snapshots(
@@ -141,21 +142,36 @@ async function comparisonPatterns(
   if (exclude.patterns.length === 0 || exclude.root === root) return exclude;
   const physical = await realpath(exclude.root);
   const checkout = await realpath(root);
-  if (!isWithinDirectory(physical, checkout)) return { ...exclude, root: physical };
-  if (physical === checkout) return { ...exclude, root };
-  const depth = path.relative(checkout, physical).split(path.sep).length;
+  let ancestor = physical;
+  while (ancestor !== checkout && isWithinDirectory(ancestor, checkout)) {
+    const depth = path.relative(checkout, ancestor).split(path.sep).length;
+    const directory = await matchGitDirectory(root, paths, depth, ancestor);
+    if (directory) return { ...exclude, root: path.join(directory, path.relative(ancestor, physical)) };
+    ancestor = path.dirname(ancestor);
+  }
+  return { ...exclude, root: path.resolve(root, path.relative(checkout, physical)) };
+}
+
+async function matchGitDirectory(
+  root: string,
+  paths: ReadonlySet<string>,
+  depth: number,
+  physical: string
+): Promise<string | undefined> {
   const directories = new Set<string>();
   for (const file of paths) {
     const parts = file.split('/', depth + 1);
-    if (parts.length > depth) directories.add(path.join(root, ...parts.slice(0, depth)));
+    if (parts.length > depth) directories.add(parts.slice(0, depth).join('/'));
   }
   let matched: string | undefined;
-  for (const directory of directories) {
-    if ((await realpath(directory).catch(() => {})) !== physical) continue;
+  for (const prefix of directories) {
+    if (firstNonDirectory(root, prefix)) continue;
+    const directory = path.join(root, prefix);
+    if ((await realpath(directory)) !== physical) continue;
     if (matched) throw new Error(`Multiple Git directories resolve to ${physical}.`);
     matched = directory;
   }
-  return { ...exclude, root: matched ?? physical };
+  return matched;
 }
 
 async function baseFiles(
