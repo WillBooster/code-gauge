@@ -165,9 +165,12 @@ async function matchGitDirectory(
   }
   let matched: string | undefined;
   for (const prefix of directories) {
-    if (firstNonDirectory(root, prefix)) continue;
     const directory = path.join(root, prefix);
-    if ((await realpath(directory)) !== physical) continue;
+    try {
+      if (firstNonDirectory(root, prefix) || (await realpath(directory)) !== physical) continue;
+    } catch {
+      continue;
+    }
     if (matched) throw new Error(`Multiple Git directories resolve to ${physical}.`);
     matched = directory;
   }

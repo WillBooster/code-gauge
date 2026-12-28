@@ -468,11 +468,18 @@ describe('code-gauge diff', () => {
 
   it.skipIf(runAsRoot)('fails only when the unreadable directory is within the comparison', () => {
     writeSource('private/local.ts', calc);
+    writeSource('private/branch/tracked.ts', legacy);
+    runGit(['add', 'private/branch/tracked.ts']);
     const directory = path.join(repoDir, 'private');
     chmodSync(directory, 0o000);
     try {
       expect(runCli(['diff', '--base', 'HEAD', 'src']).status).toBe(0);
       expect(runCli(['diff', '--base', 'HEAD']).status).not.toBe(0);
+      writeSource('.gitignore', '/private/\n');
+      writeSource('src/config/config.json', JSON.stringify({ exclude: ['../../private/**'] }));
+      const result = runCli(['diff', '--base', 'HEAD', '--config', 'src/config/config.json', '--json']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
     } finally {
       chmodSync(directory, 0o755);
     }
