@@ -530,6 +530,7 @@ describe('code-gauge diff', () => {
     symlinkSync('src', path.join(repoDir, 'alias'));
     rmSync(path.join(repoDir, 'src/legacy.ts'));
     const args = ['diff', '--base', 'HEAD', '--json', '--config'];
+    expect(runCli([...args, '', 'src']).stderr).toContain('Cannot read config file');
     for (const preset of ['preset.json', 'src/preset.json']) {
       const result = runCli([...args, preset, 'src']);
       expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });

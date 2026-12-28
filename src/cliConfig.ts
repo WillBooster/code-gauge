@@ -90,7 +90,7 @@ export async function loadConfig(
   discovery: ConfigDiscovery = 'best-effort'
 ): Promise<LoadedConfig> {
   const configFile = explicitPath ?? (await findNearestConfig(targetDirectory, discovery));
-  if (!configFile) {
+  if (configFile === undefined || (discovery === 'best-effort' && configFile === '')) {
     return { config: {}, directory: targetDirectory };
   }
 
