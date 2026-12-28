@@ -363,6 +363,7 @@ describe('code-gauge diff', () => {
   });
 
   it('compares a deleted target and includes unstaged edits without charging extra decisions for helper functions', () => {
+    writeConfig({ ...baseConfig, exclude: ['src/**'] });
     rmSync(path.join(repoDir, 'src/legacy.ts'));
     writeSource('src/calc.ts', calc + 'export function helper(){return 0;}');
     const deleted = runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']);

@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { type CliOptions, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
-import { type Exclusion, loadRepositoryExclusion } from './exclusion.js';
+import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
 import {
   listChangedFiles,
   listRegularFilesAt,
@@ -99,7 +99,11 @@ async function snapshots(
   const current = [...listed.files].filter(inScope);
   if (prefix && current.length === 0 && original.length === 0)
     throw new Error(`No Git-visible path at ${prefix} in either revision.`);
-  const exclusion = await loadRepositoryExclusion(root, new Set([...original, ...current]), options.exclude);
+  const explicitFiles = new Set([path.join(root, prefix)]);
+  const exclusion = keepPaths(
+    await loadRepositoryExclusion(root, new Set([...original, ...current]), options.exclude),
+    explicitFiles
+  );
   const changes = await listChangedFiles(root, mergeBase);
   const renames = new Map(
     changes.flatMap((c) => (c.status === 'renamed' && c.basePath ? [[c.basePath, c.headPath] as const] : []))
@@ -109,7 +113,7 @@ async function snapshots(
     root,
     current,
     { ...options, loadExclusion: async () => exclusion },
-    new Set(),
+    explicitFiles,
     prefix
   );
   const errors = [...result.errors, ...result.warnings];
@@ -141,8 +145,8 @@ async function measureOriginal(
 ): Promise<FileMetrics | undefined> {
   const file = path.join(root, name);
   const relative = prefix && name !== prefix ? name.slice(prefix.length + 1) : name;
-  const language = getLanguage(name, options);
-  if (!language || !isScannedPath(relative, options) || exclusion.isExcludedPath(file)) return;
+  const language = getLanguage(name, options, name === prefix);
+  if (!language || !isScannedPath(relative, options, name === prefix) || exclusion.isExcludedPath(file)) return;
   const code = await readFileAt(root, mergeBase, name);
   if (exclusion.isGeneratedCode(file, code)) return;
   const { metrics, crossFileData, crossFileError } = await measureWithCrossFileData(code, {
