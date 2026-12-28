@@ -32,7 +32,6 @@ export function createExclusion(
   gitPath: (file: string) => string = (file) => file
 ): Exclusion {
   const root = gitPath(excludePatterns.root);
-  const patterns = excludePatterns.patterns.map(gitPath);
   return {
     isExcludedPath(file) {
       const absolutePath = gitPath(file);
@@ -40,7 +39,7 @@ export function createExclusion(
       if (attributes?.generated === true || attributes?.vendored === true) {
         return true;
       }
-      return matchesGlobs(root, absolutePath, patterns);
+      return matchesGlobs(root, absolutePath, excludePatterns.patterns);
     },
     isGeneratedCode(absolutePath, code) {
       if (attributesByPath.get(gitPath(absolutePath))?.generated === false) {

@@ -401,33 +401,40 @@ describe('code-gauge diff', () => {
     }
   });
 
-  it.each(['true', 'false'])('compares Unicode paths committed with core.precomposeUnicode=%s', (compose) => {
+  it('applies nested exclusions to the Git spelling even after an excluded file is removed', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    const directory = 'café';
+    writeSource(`${directory}/file.ts`, calc);
+    writeSource(`${directory}/legacy.ts`, legacy);
+    writeSource(`${directory}/code-gauge.config.json`, JSON.stringify({ exclude: ['legacy.ts'] }));
+    runGit(['add', '-A']);
+    runGit(['commit', '-q', '-m', 'source']);
+    rmSync(path.join(repoDir, directory, 'legacy.ts'));
+    const result = runCli(['diff', '--base', 'HEAD', directory, '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },
+    });
+  });
+
+  it('rejects incompatible Git names only where precomposition applies', () => {
     runGit(['checkout', '-q', '-b', 'feature']);
     const directory = 'cafe\u0301';
-    const file = `${directory}/re\u0301sume\u0301.ts`;
-    writeSource(file, calc);
-    writeSource(`${directory}/legacy.ts`, legacy);
-    writeSource(`${directory}/generated.ts`, calc);
-    writeSource(`${directory}/code-gauge.config.json`, JSON.stringify({ exclude: ['legacy.ts'] }));
-    runGit(['-c', `core.precomposeUnicode=${compose}`, 'add', '-A']);
+    writeSource(`${directory}/file.ts`, calc);
+    runGit(['-c', 'core.precomposeUnicode=false', 'add', '-A']);
     runGit(['commit', '-q', '-m', 'source']);
-    const stored = gitOutput(['ls-files', '-z'])
-      .split('\0')
-      .find((name) => name.endsWith('/generated.ts'));
-    writeSource('.gitattributes', `${stored} linguist-generated\n`);
     writeSource('.gitignore', '*.ts\n');
-    writeSource(file, legacy);
-    rmSync(path.join(repoDir, directory, 'legacy.ts'));
-    for (const target of [directory, file]) {
-      if (target === file) writeSource(`${directory}/code-gauge.config.json`, JSON.stringify({ exclude: ['*.ts'] }));
-      const result = runCli(['diff', '--base', 'HEAD', target, '--json']);
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        production: { before: { fileCount: 1 }, after: { fileCount: 1 }, delta: { functionCount: 1 } },
-      });
+    const args = ['diff', '--base', 'HEAD', '--json'];
+    if (process.platform !== 'darwin') {
+      expect(runCli([...args, directory]).status).toBe(0);
+      expect(runCli([...args, directory.normalize()]).status).not.toBe(0);
+      return;
     }
-    const excluded = runCli(['diff', '--base', 'HEAD', `${directory}/legacy.ts`, '--json']);
-    expect(JSON.parse(excluded.stdout)).toMatchObject({ production: { delta: { fileCount: -1 } } });
+    expect(runCli([...args, directory]).stderr).toContain('Git spelling');
+    expect(runCli([...args, directory.normalize()]).stderr).toContain('core.precomposeUnicode');
+    expect(runCli([...args, 'src']).status).toBe(0);
+    runGit(['-c', 'core.precomposeUnicode=false', 'rm', '-r', '--', directory]);
+    expect(runCli([...args, '.']).stderr).toContain('core.precomposeUnicode');
   });
 
   it('rejects an unsupported explicit file instead of reporting zero changes', () => {

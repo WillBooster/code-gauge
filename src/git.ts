@@ -127,7 +127,6 @@ function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile
 
 interface RepositoryFiles {
   files: Set<string>;
-  stored: Map<string, string>;
   links: Set<string>;
   warnings: string[];
   sparse: boolean;
@@ -136,49 +135,39 @@ interface RepositoryFiles {
 interface ComparisonFiles extends RepositoryFiles {
   tree: Map<string, string>;
   renames: Map<string, string>;
-  prefix: string;
   targetIsLink: boolean;
   gitPath: (file: string) => string;
 }
 
-export async function listComparisonFiles(
-  root: string,
-  requested: string,
-  mergeBase: string
-): Promise<ComparisonFiles> {
+export async function listComparisonFiles(root: string, prefix: string, mergeBase: string): Promise<ComparisonFiles> {
   // macOS Git can precompose arguments and directory entries, but not names already stored in trees.
   const compose = process.platform === 'darwin' && (await gitBoolean(root, 'core.precomposeUnicode', false));
   const gitPath = (file: string): string => (compose ? file.normalize('NFC') : file);
-  const prefix = gitPath(requested);
-  const select = (file: string): string | undefined => {
+  if (prefix !== gitPath(prefix))
+    throw new Error(`Use the Git spelling of the target: ${path.join(root, gitPath(prefix))}`);
+  const inScope = (file: string): boolean => {
     const key = gitPath(file);
-    return !prefix || key === prefix || key.startsWith(prefix + '/') ? key : undefined;
+    if (prefix && key !== prefix && !key.startsWith(prefix + '/')) return false;
+    if (file !== key) throw new Error(`Cannot compare ${file}: the stored path conflicts with core.precomposeUnicode.`);
+    return true;
   };
-  const [listed, base, renames, symlinks] = await Promise.all([
-    listRepositoryFiles(root, prefix, select),
-    listRegularBlobsAt(root, mergeBase, select),
-    listRenames(root, mergeBase, gitPath),
+  const [listed, tree, renames, symlinks] = await Promise.all([
+    listRepositoryFiles(root, prefix, inScope),
+    listRegularBlobsAt(root, mergeBase, inScope),
+    listRenames(root, mergeBase),
     gitBoolean(root, 'core.symlinks', true),
   ]);
-  const { files, links } = listed;
-  const target = files.has(prefix) ? await lstat(path.join(root, prefix)) : undefined;
-  if (!symlinks) {
-    // Git checks out links as ordinary files containing the destination on these filesystems.
-    for (const link of links) files.delete(link);
-  }
+  const target = listed.files.has(prefix) ? await lstat(path.join(root, prefix)) : undefined;
+  // Git checks out links as ordinary files containing the destination on these filesystems.
+  const files = symlinks ? listed.files : listed.files.difference(listed.links);
   const targetIsLink = !!target && (target.isSymbolicLink() || (target.isFile() && !files.has(prefix)));
-  const stored = new Map([...base.stored, ...listed.stored]);
-  return { ...listed, stored, tree: base.tree, renames, prefix, targetIsLink, gitPath };
+  return { ...listed, files, tree, renames, targetIsLink, gitPath };
 }
 
-async function listRenames(
-  root: string,
-  mergeBase: string,
-  gitPath: ComparisonFiles['gitPath']
-): Promise<Map<string, string>> {
+async function listRenames(root: string, mergeBase: string): Promise<Map<string, string>> {
   const renames = new Map<string, string>();
   for (const change of await listTrackedChanges(root, mergeBase)) {
-    if (change.status === 'renamed' && change.basePath) renames.set(gitPath(change.basePath), gitPath(change.headPath));
+    if (change.status === 'renamed' && change.basePath) renames.set(change.basePath, change.headPath);
   }
   return renames;
 }
@@ -186,22 +175,17 @@ async function listRenames(
 async function listRegularBlobsAt(
   root: string,
   commit: string,
-  select: (file: string) => string | undefined
-): Promise<{ tree: Map<string, string>; stored: Map<string, string> }> {
+  inScope: (file: string) => boolean
+): Promise<Map<string, string>> {
   const listing = await runGit(root, ['ls-tree', '-rz', commit]);
   const tree = new Map<string, string>();
-  const stored = new Map<string, string>();
   for (const entry of listing.split('\0')) {
     if (!entry.startsWith('100')) continue;
     const separator = entry.indexOf('\t');
-    const path = entry.slice(separator + 1);
-    const file = select(path);
-    if (!file) continue;
-    if (tree.has(file)) throw new Error(`Multiple Git paths resolve to ${file}.`);
-    stored.set(file, path);
-    tree.set(file, entry.slice('100644 blob '.length, separator));
+    const file = entry.slice(separator + 1);
+    if (inScope(file)) tree.set(file, entry.slice('100644 blob '.length, separator));
   }
-  return { tree, stored };
+  return tree;
 }
 
 export async function readBlob(root: string, id: string): Promise<string> {
@@ -217,7 +201,7 @@ export async function readBlob(root: string, id: string): Promise<string> {
 export async function listRepositoryFiles(
   repoRoot: string,
   prefix = '',
-  select: (file: string) => string | undefined = (file) => file
+  inScope: (file: string) => boolean = () => true
 ): Promise<RepositoryFiles> {
   const [{ stdout, stderr }, index, sparse] = await Promise.all([
     listWithDiagnostics(repoRoot, [
@@ -232,23 +216,17 @@ export async function listRepositoryFiles(
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     gitBoolean(repoRoot, 'core.sparseCheckout', false),
   ]);
-  const stored = new Map<string, string>();
-  for (const path of stdout.split('\0')) {
-    const file = select(path);
-    if (file) stored.set(file, path);
-  }
+  const files = new Set(stdout.split('\0').filter((name) => name && inScope(name)));
   const links = new Set<string>();
   const candidates = new Set<string>();
   for (const entry of index.split('\0')) {
-    const path = entry.slice(entry.indexOf('\t') + 1);
-    const file = select(path);
-    if (!file) continue;
-    stored.set(file, path);
+    const file = entry.slice(entry.indexOf('\t') + 1);
+    if (!file || !inScope(file)) continue;
+    files.add(file);
     if (entry.startsWith('120000 ', 2)) links.add(file);
     // -v marks deleted entries R, skip-worktree S and assume-unchanged in lowercase.
     if (/^[RSa-z] /u.test(entry)) candidates.add(file);
   }
-  const files = new Set(stored.keys());
   // Git lists as deleted a path it cannot reach, and a skip-worktree path may still be on disk (a
   // file marked to ignore local edits): only a path that does not exist leaves the working tree,
   // so an inaccessible one stays to be reported as unmeasured.
@@ -265,7 +243,7 @@ export async function listRepositoryFiles(
   // files are not git-visible, so the check passes the warning on instead of measuring them.
   // Verbatim as one block: a pathname git names in it may hold line breaks.
   const warnings = stderr === '' ? [] : [stderr.replace(/\n$/u, '')];
-  return { files, stored, links, warnings, sparse };
+  return { files, links, warnings, sparse };
 }
 
 function pathspec(prefix: string): string[] {

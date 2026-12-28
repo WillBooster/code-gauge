@@ -55,13 +55,13 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   const resolved = resolveTarget(target);
   const root = realpathSync(await resolveRepoRoot(process.cwd()));
   if (!isWithinDirectory(resolved, root)) throw new Error('Target outside the current checkout.');
-  const requested = resolved === root ? '' : formatPath(resolved, root);
-  const directory = diffConfigDirectory(root, requested);
+  const prefix = resolved === root ? '' : formatPath(resolved, root);
+  const directory = diffConfigDirectory(root, prefix);
   const options = resolveOptions(
     { ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true },
     await loadConfig(cli.config, directory)
   );
-  const { scope, before, after, prefix } = await snapshots(root, requested, cli.base, options);
+  const { scope, before, after } = await snapshots(root, prefix, cli.base, options);
   const report = {
     base: cli.base,
     mergeBase: scope.mergeBase,
@@ -93,14 +93,14 @@ function diffConfigDirectory(root: string, prefix: string): string {
 
 async function snapshots(
   root: string,
-  requested: string,
+  prefix: string,
   base: string,
   options: ResolvedOptions
-): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[]; prefix: string }> {
+): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[] }> {
   const mergeBase = await resolveMergeBase(root, base);
-  const { files, tree, prefix, targetIsLink, sparse, warnings, renames, gitPath, stored } = await listComparisonFiles(
+  const { files, tree, targetIsLink, sparse, warnings, renames, gitPath } = await listComparisonFiles(
     root,
-    requested,
+    prefix,
     mergeBase
   );
   if (sparse || warnings.length > 0) throw new Error(warnings.join('\n') || 'Cannot compare a sparse checkout.');
@@ -110,7 +110,7 @@ async function snapshots(
   const explicitFiles = new Set([target]);
   if (files.has(prefix) && !targetIsLink) explicitFiles.add(await realpath(target));
   const exclusion = keepPaths(
-    await loadRepositoryExclusion(root, stored.values(), options.exclude, gitPath),
+    await loadRepositoryExclusion(root, new Set([...tree.keys(), ...files]), options.exclude, gitPath),
     explicitFiles
   );
   const scope = { root, mergeBase, options, exclusion, renames };
@@ -135,7 +135,7 @@ async function snapshots(
   const before = await baseFiles(scope, prefix, tree, result.files, unchanged);
   if (prefix && before.length === 0 && result.files.length === 0)
     throw new Error(`${prefix}: no measurable source in either revision.`);
-  return { scope, before, after: result.files, prefix };
+  return { scope, before, after: result.files };
 }
 
 async function baseFiles(

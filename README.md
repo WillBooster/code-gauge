@@ -111,6 +111,10 @@ current directory or absolute. It selects that path and its descendants in each 
 Use the checkout's own path. When a directory is deleted, replaced by a file or turned into a link,
 name that directory directly. A target below it has no real parent in the checkout.
 An explicit path below the root must contain measurable source on at least one side.
+Use the exact Git spelling for targets and exclusion patterns. On macOS with
+`core.precomposeUnicode` enabled, `diff` requires precomposed (NFC) names. It stops if a
+selected path stored in the index or base tree has an incompatible spelling. Compare those
+paths in a checkout that preserves their spelling.
 Both sides use the working tree's configuration, Git attributes and exclusion rules.
 Production and tests are always measured separately, including their
 within-group duplication with unchanged files in the target. An incomplete scan fails the command.
