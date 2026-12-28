@@ -63,7 +63,7 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   if (!isWithinDirectory(resolved, root)) throw new Error('Target outside the current checkout.');
   const prefix = resolved === root ? '' : formatPath(resolved, root);
   const directory = diffConfigDirectory(root, prefix);
-  const config = await loadConfig(cli.config, directory);
+  const config = await loadConfig(cli.config, directory, 'strict');
   if (
     cli.config &&
     config.config.exclude?.length &&

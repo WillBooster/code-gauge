@@ -474,6 +474,16 @@ describe('code-gauge diff', () => {
     expect(result.stderr).toContain('notes.md: no measurable source');
   });
 
+  it.skipIf(runAsRoot)('refuses to credit excluded deletions when the nearest config is unreadable', () => {
+    writeSource('src/code-gauge.config.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    rmSync(path.join(repoDir, 'src/legacy.ts'));
+    chmodSync(path.join(repoDir, 'src/code-gauge.config.json'), 0o000);
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('Cannot read config file');
+  });
+
   it.skipIf(runAsRoot)('fails only when the unreadable directory is within the comparison', () => {
     writeSource('private/local.ts', calc);
     writeSource('private/branch/tracked.ts', legacy);

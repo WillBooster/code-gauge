@@ -78,12 +78,18 @@ export function resolveOptions(cli: CliOptions, { config, directory }: LoadedCon
   };
 }
 
+type ConfigDiscovery = 'best-effort' | 'strict';
+
 /**
  * Loads the configuration file. An explicit path must exist; otherwise the nearest
  * `code-gauge.config.json` is searched by walking up from the target directory.
  */
-export async function loadConfig(explicitPath: string | undefined, targetDirectory: string): Promise<LoadedConfig> {
-  const configFile = explicitPath ?? (await findNearestConfig(targetDirectory));
+export async function loadConfig(
+  explicitPath: string | undefined,
+  targetDirectory: string,
+  discovery: ConfigDiscovery = 'best-effort'
+): Promise<LoadedConfig> {
+  const configFile = explicitPath ?? (await findNearestConfig(targetDirectory, discovery));
   if (!configFile) {
     return { config: {}, directory: targetDirectory };
   }
@@ -92,7 +98,7 @@ export async function loadConfig(explicitPath: string | undefined, targetDirecto
   try {
     content = await readFile(configFile, 'utf8');
   } catch (error) {
-    if (explicitPath) {
+    if (explicitPath !== undefined || discovery === 'strict') {
       throw new Error(`Cannot read config file "${configFile}": ${getErrorMessage(error)}`);
     }
     return { config: {}, directory: targetDirectory };
@@ -108,12 +114,15 @@ export async function loadConfig(explicitPath: string | undefined, targetDirecto
   return { config: validateConfig(parsed, configFile), directory: path.dirname(path.resolve(configFile)) };
 }
 
-async function findNearestConfig(targetDirectory: string): Promise<string | undefined> {
+async function findNearestConfig(targetDirectory: string, discovery: ConfigDiscovery): Promise<string | undefined> {
   let currentDirectory = targetDirectory;
   while (true) {
     const configFile = path.join(currentDirectory, configFileName);
-    if (await fileExists(configFile)) {
-      return configFile;
+    try {
+      const entry = await stat(configFile);
+      if (entry.isFile()) return configFile;
+    } catch (error) {
+      if (discovery === 'strict' && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
 
     const parentDirectory = path.dirname(currentDirectory);
@@ -121,15 +130,6 @@ async function findNearestConfig(targetDirectory: string): Promise<string | unde
       return undefined;
     }
     currentDirectory = parentDirectory;
-  }
-}
-
-async function fileExists(file: string): Promise<boolean> {
-  try {
-    const fileStat = await stat(file);
-    return fileStat.isFile();
-  } catch {
-    return false;
   }
 }
 
