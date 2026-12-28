@@ -13,7 +13,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // These tests exercise `code-gauge check` (built by test/helpers/globalSetup.ts) as a real
 // subprocess against a real git repository.
@@ -337,6 +337,17 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('keeps bracketed paths visible in literal Git mode', () => {
+    writeSource('src/[slug]/page.ts', calc);
+    vi.stubEnv('GIT_LITERAL_PATHSPECS', '1');
+    try {
+      const result = runCli(['diff', '--base', 'HEAD', 'src/[slug]', '--json']);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 1 } } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('rejects an unsupported explicit file instead of reporting zero changes', () => {
     writeSource('notes.md', 'Hello');
     const result = runCli(['diff', '--base', 'HEAD', 'notes.md']);

@@ -133,10 +133,12 @@ export async function listRepositoryFiles(
   repoRoot: string,
   prefix = ''
 ): Promise<{ files: Set<string>; unchecked: Set<string>; warnings: string[]; sparse: boolean }> {
+  // GIT_LITERAL_PATHSPECS would make the :(literal) marker part of the filename.
+  const lsFiles = ['--no-literal-pathspecs', 'ls-files'];
   const paths = prefix ? ['--', `:(literal)${prefix}`] : [];
   const [{ stdout: listed, stderr }, deleted, sparseCheckout] = await Promise.all([
-    runGitWithStderr(repoRoot, ['ls-files', '-v', '--cached', '--others', '--exclude-standard', '-z', ...paths]),
-    runGit(repoRoot, ['ls-files', '--deleted', '-z', ...paths]),
+    runGitWithStderr(repoRoot, [...lsFiles, '-v', '--cached', '--others', '--exclude-standard', '-z', ...paths]),
+    runGit(repoRoot, [...lsFiles, '--deleted', '-z', ...paths]),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     isSparseCheckout(repoRoot),
   ]);
