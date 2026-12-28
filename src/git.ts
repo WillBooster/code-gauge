@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -187,8 +188,55 @@ async function listRegularBlobsAt(
   return tree;
 }
 
-export async function readBlob(root: string, id: string): Promise<string> {
-  return await runGit(root, ['cat-file', 'blob', id]);
+export type ReadBlob = (id: string) => Promise<string>;
+
+export async function withBlobReader<T>(root: string, measure: (read: ReadBlob) => Promise<T>): Promise<T> {
+  const git = spawn('git', ['cat-file', '--batch'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
+  const closed = once(git, 'close').catch(() => []);
+  git.stdin.on('error', () => git.kill());
+  const output = git.stdout[Symbol.asyncIterator]();
+  try {
+    // cat-file flushes each reply before waiting for the next ID. Keep only one request in flight.
+    const result = await measure(async (id) => {
+      git.stdin.write(id + '\n');
+      return await readBatchBlob(output, id);
+    });
+    git.stdin.end();
+    const { done } = await output.next();
+    const [status] = await closed;
+    if (!done || status !== 0) throw new Error('git cat-file --batch failed');
+    return result;
+  } finally {
+    git.kill();
+  }
+}
+
+async function readBatchBlob(output: AsyncIterator<Buffer>, id: string): Promise<string> {
+  const next = async (): Promise<Buffer> => {
+    const chunk = await output.next();
+    if (chunk.done) throw new Error(`git cat-file stopped while reading ${id}`);
+    return chunk.value;
+  };
+  let first = await next();
+  while (!first.includes(10)) {
+    if (first.length > 128) throw new Error(`Invalid Git blob header for ${id}`);
+    first = Buffer.concat([first, await next()]);
+  }
+  const offset = first.indexOf(10) + 1;
+  const [object, type, size] = first.toString('ascii', 0, offset - 1).split(' ');
+  const length = Number(size);
+  if (object !== id || type !== 'blob' || !Number.isSafeInteger(length) || length < 0 || length > maxOutputBytes)
+    throw new Error(`Cannot read Git blob ${id}`);
+  const chunks = [first.subarray(offset)];
+  let bytes = first.length - offset;
+  while (bytes <= length) {
+    const chunk = await next();
+    chunks.push(chunk);
+    bytes += chunk.length;
+  }
+  const payload = Buffer.concat(chunks);
+  if (bytes !== length + 1 || payload[length] !== 10) throw new Error(`Invalid Git blob boundary for ${id}`);
+  return payload.toString('utf8', 0, length);
 }
 
 /**

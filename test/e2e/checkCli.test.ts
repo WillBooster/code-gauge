@@ -503,6 +503,19 @@ describe('code-gauge diff', () => {
     expect(runCli([...args, 'current/../preset.json', '.']).stderr).toContain('direct Git path');
   });
 
+  it('reads deleted Git blobs by byte length across empty and multibyte sources', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    writeSource('deleted/empty.ts', '');
+    writeSource('deleted/large.ts', `// ${'山'.repeat(100_000)}\n${calc}`);
+    writeSource('deleted/last.ts', legacy);
+    runGit(['add', '-A']);
+    runGit(['commit', '-q', '-m', 'source']);
+    rmSync(path.join(repoDir, 'deleted'), { recursive: true });
+    const result = runCli(['diff', '--base', 'HEAD', 'deleted', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ production: { delta: { fileCount: -3, functionCount: -3 } } });
+  });
+
   it('reads the base independently when Git suppresses working-tree changes', () => {
     runGit(['update-index', '--skip-worktree', 'src/calc.ts']);
     runGit(['update-index', '--assume-unchanged', 'src/legacy.ts']);

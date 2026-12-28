@@ -3,7 +3,14 @@ import path from 'node:path';
 
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
 import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
-import { listComparisonFiles, matchesGitBlob, readBlob, resolveMergeBase, resolveRepoRoot } from './git.js';
+import {
+  listComparisonFiles,
+  matchesGitBlob,
+  type ReadBlob,
+  resolveMergeBase,
+  resolveRepoRoot,
+  withBlobReader,
+} from './git.js';
 import { functionMeasures } from './rankFunctions.js';
 import {
   addCrossFileDuplication,
@@ -147,25 +154,28 @@ async function baseFiles(
   unchanged: ReadonlySet<string>
 ): Promise<FileMetrics[]> {
   const byName = new Map(current.map((f) => [formatPath(f.file, scope.root), f]));
-  const before: FileMetrics[] = [];
-  for (const [name, id] of tree) {
-    const measured = unchanged.has(name) ? byName.get(name) : await measureOriginal(scope, prefix, name, id);
-    if (measured) before.push(measured);
-  }
-  return before;
+  return await withBlobReader(scope.root, async (read) => {
+    const before: FileMetrics[] = [];
+    for (const [name, id] of tree) {
+      const measured = unchanged.has(name) ? byName.get(name) : await measureOriginal(scope, prefix, name, id, read);
+      if (measured) before.push(measured);
+    }
+    return before;
+  });
 }
 
 async function measureOriginal(
   { root, options, exclusion }: Scope,
   prefix: string,
   name: string,
-  id: string
+  id: string,
+  read: ReadBlob
 ): Promise<FileMetrics | undefined> {
   const file = path.join(root, name);
   const relative = prefix && name !== prefix ? name.slice(prefix.length + 1) : name;
   const language = getLanguage(name, options, name === prefix);
   if (!language || !isScannedPath(relative, options, name === prefix) || exclusion.isExcludedPath(file)) return;
-  const code = await readBlob(root, id);
+  const code = await read(id);
   if (exclusion.isGeneratedCode(file, code)) return;
   const { metrics, crossFileData, crossFileError } = await measureWithCrossFileData(code, {
     language,
