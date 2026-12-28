@@ -56,11 +56,13 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   if (!isWithinDirectory(resolved, root)) throw new Error('Target outside the current checkout.');
   const prefix = resolved === root ? '' : formatPath(resolved, root);
   const directory = diffConfigDirectory(root, prefix);
-  const config = await loadConfig(cli.config && path.resolve(cli.config), directory);
+  const config = await loadConfig(cli.config, directory);
   if (
     cli.config &&
     config.config.exclude?.length &&
-    (!isWithinDirectory(config.directory, root) || !isWithinDirectory(directory, config.directory))
+    (!isWithinDirectory(config.directory, root) ||
+      !isWithinDirectory(directory, config.directory) ||
+      realpathSync.native(path.dirname(cli.config)) !== realpathSync.native(config.directory))
   ) {
     throw new Error(
       `For diff, put the exclusion config in ${directory} or an ancestor up to ${root}. Use its direct Git path and make patterns relative to that directory.`

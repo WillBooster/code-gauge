@@ -495,6 +495,12 @@ describe('code-gauge diff', () => {
     expect(runCli([...args, 'src/preset.json', '.']).stderr).toContain('direct Git path');
     writeSource('src/preset.json', '{}');
     expect(runCli([...args, 'src/preset.json', '.']).status).toBe(0);
+    mkdirSync(path.join(repoDir, 'src/active'));
+    symlinkSync('src/active', path.join(repoDir, 'current'));
+    const viaParent = runCli([...args, 'current/../preset.json', 'src']);
+    expect(JSON.parse(viaParent.stdout)).toMatchObject({ production: { delta: { fileCount: -1 } } });
+    writeSource('src/preset.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    expect(runCli([...args, 'current/../preset.json', '.']).stderr).toContain('direct Git path');
   });
 
   it('reads the base independently when Git suppresses working-tree changes', () => {
