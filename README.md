@@ -116,9 +116,11 @@ operators and exclude top-level code outside functions. Extracting a helper adds
 point by itself. Compare these totals with NCSS and the largest cognitive complexity to spot
 changes that only spread branching over more functions.
 
-`changes` lists additions, removals and changes in NCSS, decision points or cognitive complexity,
-ordered by absolute NCSS change. `--top` limits each section's list, leaving `totalChangedFunctions`
-and the totals intact. The list matches unique qualified names within a path, following Git's
+The `fileChanges` list reports each file's metric deltas, including changes in duplication
+in an untouched file. `changes` lists function additions, removals and changes in NCSS,
+decision points or cognitive complexity. Both lists are ordered by absolute NCSS change.
+`--top` limits each list, leaving `totalChangedFiles`, `totalChangedFunctions`
+and the totals intact. Function matching uses unique qualified names within a path, following Git's
 detected file renames. A renamed function appears as a removal and an addition. Anonymous and
 ambiguous names contribute to totals only. Nested bodies can contribute to their parent's NCSS,
 so summing individual changes can double-count statements.

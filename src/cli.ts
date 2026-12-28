@@ -85,7 +85,7 @@ async function main(): Promise<void> {
       .argument('[target]', 'repository file or directory', '.')
   )
     .requiredOption('--base <ref>', 'compare with the merge base of this ref and HEAD')
-    .option('--top <number>', 'maximum function changes per section (default: 10)', parsePositiveIntegerOption)
+    .option('--top <number>', 'maximum entries per file or function list (default: 10)', parsePositiveIntegerOption)
     .action(runDiffCommand);
 
   const check = addSharedOptions(

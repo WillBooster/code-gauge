@@ -349,6 +349,12 @@ describe('code-gauge diff', () => {
         before: { fileCount: 4, duplicatedLineCount: 24 },
         after: { fileCount: 4, duplicatedLineCount: 0 },
         delta: { decisionPoints: -1, duplicatedLineCount: -24, functionCount: 0 },
+        totalChangedFiles: 3,
+        fileChanges: [
+          { file: 'src/summary.ts', delta: { fileCount: -1, duplicatedLineCount: -12 } },
+          { file: 'src/added.ts', delta: { fileCount: 1 } },
+          { file: 'src/report.ts', delta: { fileCount: 0, duplicatedLineCount: -12 } },
+        ],
         totalChangedFunctions: 2,
         changes: [{ before: { name: 'summarize' } }, { after: { name: 'added' } }],
       },
@@ -364,6 +370,8 @@ describe('code-gauge diff', () => {
     const edited = runCli(['diff', '--base', 'HEAD', 'src/calc.ts', '--json']);
     expect(JSON.parse(edited.stdout)).toMatchObject({ production: { delta: { decisionPoints: 0, functionCount: 1 } } });
     expect(runCli(['diff', '--base', 'missing-ref']).status).not.toBe(0);
+    rmSync(path.join(repoDir, 'src'), { recursive: true });
+    expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).stdout).toEqual(deleted.stdout);
   });
 });
 

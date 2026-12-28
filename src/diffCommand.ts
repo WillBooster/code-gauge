@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -37,10 +38,16 @@ interface Change {
   after?: Entry;
   delta: Pick<Entry, 'ncss' | 'decisionPoints' | 'cognitiveComplexity'>;
 }
+interface FileChange {
+  file: string;
+  delta: Totals;
+}
 interface Comparison {
   before: Totals;
   after: Totals;
-  delta: Record<string, number>;
+  delta: Totals;
+  totalChangedFiles: number;
+  fileChanges: FileChange[];
   totalChangedFunctions: number;
   changes: Change[];
 }
@@ -54,11 +61,10 @@ interface Scope {
 
 export async function runDiffCommand(target: string, cli: CliOptions & { base: string }): Promise<void> {
   const resolved = resolveTarget(target);
-  const directory = await configSearchDirectory(resolved);
+  let directory = await configSearchDirectory(resolved);
+  while (!existsSync(directory) && directory !== path.dirname(directory)) directory = path.dirname(directory);
   const root = await realpath(await resolveRepoRoot(directory));
-  const absolute = await realpath(resolved).catch(async () =>
-    path.join(await realpath(directory), path.basename(resolved))
-  );
+  const absolute = path.join(await realpath(directory), path.relative(directory, resolved));
   if (!isWithinDirectory(absolute, root)) throw new Error('Target outside repository.');
   const prefix = absolute === root ? '' : formatPath(absolute, root);
   const options = resolveOptions({ ...cli, includeTests: true }, await loadConfig(cli.config, directory));
@@ -151,39 +157,86 @@ function compare(scope: Scope, original: FileMetrics[], current: FileMetrics[], 
   const select = (f: FileMetrics): boolean => isTestName(formatPath(f.file, scope.root)) === tests;
   const oldFiles = original.filter(select);
   const newFiles = current.filter(select);
-  const before = totals(scope, oldFiles);
-  const after = totals(scope, newFiles);
-  const delta = Object.fromEntries(
-    Object.entries(after).map(([key, value]) => [key, value - before[key as keyof typeof before]])
-  );
+  const before = measureGroup(scope, oldFiles, scope.renames);
+  const after = measureGroup(scope, newFiles);
+  const files = rankedChanges(before.byFile, after.byFile, (file, left, right) => ({
+    file,
+    delta: difference(left, right),
+  }));
   const changes = changedFunctions(scope, oldFiles, newFiles);
-  return { before, after, delta, totalChangedFunctions: changes.length, changes: changes.slice(0, scope.options.top) };
+  return {
+    before: before.totals,
+    after: after.totals,
+    delta: difference(before.totals, after.totals),
+    totalChangedFiles: files.length,
+    fileChanges: files.slice(0, scope.options.top),
+    totalChangedFunctions: changes.length,
+    changes: changes.slice(0, scope.options.top),
+  };
 }
 
-function totals({ root, options }: Scope, files: FileMetrics[]): Totals {
+function measureGroup(
+  { root, options }: Scope,
+  files: FileMetrics[],
+  renames?: Map<string, string>
+): { totals: Totals; byFile: Map<string, Totals> } {
   const scan: ScanResult = { files, displayRoot: root, errors: [], warnings: [], generatedFiles: [] };
   addCrossFileDuplication(scan, options);
-  let decisionPoints = 0;
-  let duplicatedLineCount = 0;
-  for (const { metrics, file } of files) {
-    for (const fn of metrics.functions) decisionPoints += fn.cyclomaticComplexity - 1;
-    duplicatedLineCount += collectDuplicatedLineNumbers(
-      metrics,
-      scan.crossFileDuplication,
-      formatPath(file, root)
-    ).size;
+  const byFile = new Map<string, Totals>();
+  const totals = { ...summarize(files), decisionPoints: 0, duplicatedLineCount: 0 };
+  for (const source of files) {
+    const file = formatPath(source.file, root);
+    const counts = {
+      ...summarize([source]),
+      decisionPoints: source.metrics.functions.reduce((sum, fn) => sum + fn.cyclomaticComplexity - 1, 0),
+      duplicatedLineCount: collectDuplicatedLineNumbers(source.metrics, scan.crossFileDuplication, file).size,
+    };
+    totals.decisionPoints += counts.decisionPoints;
+    totals.duplicatedLineCount += counts.duplicatedLineCount;
+    byFile.set(renames?.get(file) ?? file, counts);
   }
-  return { ...summarize(files), decisionPoints, duplicatedLineCount };
+  return { totals, byFile };
+}
+
+function rankedChanges<T, C extends Change | FileChange>(
+  before: Map<string, T>,
+  after: Map<string, T>,
+  compareEntry: (key: string, left?: T, right?: T) => C | undefined
+): C[] {
+  const changes: C[] = [];
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const left = before.get(key);
+    const right = after.get(key);
+    const change = compareEntry(key, left, right);
+    if (
+      change &&
+      (left === undefined || right === undefined || Object.values(change.delta).some((value) => value !== 0))
+    ) {
+      changes.push(change);
+    }
+  }
+  return changes.toSorted(byImpact);
+}
+
+const emptyTotals = { ...summarize([]), decisionPoints: 0, duplicatedLineCount: 0 };
+
+function difference(before = emptyTotals, after = emptyTotals): Totals {
+  return {
+    fileCount: after.fileCount - before.fileCount,
+    functionCount: after.functionCount - before.functionCount,
+    linesOfCode: after.linesOfCode - before.linesOfCode,
+    ncssCount: after.ncssCount - before.ncssCount,
+    maxCognitiveComplexity: after.maxCognitiveComplexity - before.maxCognitiveComplexity,
+    decisionPoints: after.decisionPoints - before.decisionPoints,
+    duplicatedLineCount: after.duplicatedLineCount - before.duplicatedLineCount,
+  };
 }
 
 function changedFunctions(scope: Scope, oldFiles: FileMetrics[], newFiles: FileMetrics[]): Change[] {
   const before = indexFunctions(oldFiles, scope.root, scope.renames);
   const after = indexFunctions(newFiles, scope.root);
-  const changes = [];
-  for (const key of new Set([...before.keys(), ...after.keys()])) {
-    const old = before.get(key) ?? [];
-    const current = after.get(key) ?? [];
-    if (old.length > 1 || current.length > 1) continue;
+  return rankedChanges(before, after, (_, old = [], current = []) => {
+    if (old.length > 1 || current.length > 1) return;
     const [left] = old;
     const [right] = current;
     const delta = {
@@ -191,14 +244,13 @@ function changedFunctions(scope: Scope, oldFiles: FileMetrics[], newFiles: FileM
       decisionPoints: (right?.decisionPoints ?? 0) - (left?.decisionPoints ?? 0),
       cognitiveComplexity: (right?.cognitiveComplexity ?? 0) - (left?.cognitiveComplexity ?? 0),
     };
-    if (Object.values(delta).some((d) => d !== 0) || !left || !right)
-      changes.push({ before: left, after: right, delta });
-  }
-  return changes.toSorted(
-    (a, b) =>
-      Math.abs(b.delta.ncss) - Math.abs(a.delta.ncss) ||
-      Math.abs(b.delta.decisionPoints) - Math.abs(a.delta.decisionPoints)
-  );
+    return { before: left, after: right, delta };
+  });
+}
+
+function byImpact(a: FileChange | Change, b: FileChange | Change): number {
+  const ncss = ({ delta }: FileChange | Change): number => Math.abs('ncss' in delta ? delta.ncss : delta.ncssCount);
+  return ncss(b) - ncss(a) || Math.abs(b.delta.decisionPoints) - Math.abs(a.delta.decisionPoints);
 }
 
 function indexFunctions(files: FileMetrics[], root: string, renames?: Map<string, string>): Map<string, Entry[]> {
@@ -214,6 +266,13 @@ function formatComparison(title: string, report: Comparison): string {
   for (const [metric, value] of Object.entries(report.before)) {
     const after = report.after[metric as keyof typeof report.after];
     lines.push(metric.padEnd(25) + [value, after, after - value].map((n) => String(n).padStart(10)).join(''));
+  }
+  if (report.fileChanges.length > 0)
+    lines.push(`Files (top ${report.fileChanges.length} of ${report.totalChangedFiles}):`);
+  for (const { file, delta } of report.fileChanges) {
+    lines.push(
+      `  ${file}: lines ${delta.linesOfCode}, NCSS ${delta.ncssCount}, decisions ${delta.decisionPoints}, duplicated lines ${delta.duplicatedLineCount}, peak cognitive ${delta.maxCognitiveComplexity}`
+    );
   }
   if (report.changes.length > 0)
     lines.push(`Unique named functions (top ${report.changes.length} of ${report.totalChangedFunctions}):`);
