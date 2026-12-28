@@ -137,6 +137,7 @@ interface ComparisonFiles extends RepositoryFiles {
   tree: Map<string, string>;
   renames: Map<string, string>;
   targetIsLink: boolean;
+  hasReplacements: boolean;
 }
 
 export async function listComparisonFiles(root: string, prefix: string, mergeBase: string): Promise<ComparisonFiles> {
@@ -151,17 +152,18 @@ export async function listComparisonFiles(root: string, prefix: string, mergeBas
     if (file !== key) throw new Error(`Cannot compare ${file}: the stored path conflicts with core.precomposeUnicode.`);
     return true;
   };
-  const [listed, tree, renames, symlinks] = await Promise.all([
+  const [listed, tree, renames, symlinks, replacements] = await Promise.all([
     listRepositoryFiles(root, prefix, inScope),
     listRegularBlobsAt(root, mergeBase, inScope),
     listRenames(root, mergeBase),
     gitBoolean(root, 'core.symlinks', true),
+    runGit(root, ['replace', '--list']),
   ]);
   const target = listed.files.has(prefix) ? await lstat(path.join(root, prefix)) : undefined;
   // Git checks out links as ordinary files containing the destination on these filesystems.
   const files = symlinks ? listed.files : listed.files.difference(listed.links);
   const targetIsLink = !!target && (target.isSymbolicLink() || (target.isFile() && !files.has(prefix)));
-  return { ...listed, files, tree, renames, targetIsLink };
+  return { ...listed, files, tree, renames, targetIsLink, hasReplacements: replacements !== '' };
 }
 
 async function listRenames(root: string, mergeBase: string): Promise<Map<string, string>> {

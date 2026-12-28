@@ -503,6 +503,21 @@ describe('code-gauge diff', () => {
     expect(runCli([...args, 'current/../preset.json', '.']).stderr).toContain('direct Git path');
   });
 
+  it('reads the same replacement blob for unchanged and edited working files', () => {
+    const original = gitOutput(['rev-parse', 'HEAD:src/calc.ts']).trim();
+    const replacement = gitOutput(['hash-object', '-w', '--stdin'], legacy).trim();
+    runGit(['replace', original, replacement]);
+    try {
+      for (const source of [calc, calc + '\n']) {
+        writeSource('src/calc.ts', source);
+        const result = runCli(['diff', '--base', 'HEAD', 'src/calc.ts', '--json']);
+        expect(JSON.parse(result.stdout)).toMatchObject({ production: { before: { maxCognitiveComplexity: 24 } } });
+      }
+    } finally {
+      runGit(['replace', '-d', original]);
+    }
+  });
+
   it('reads deleted Git blobs by byte length across empty and multibyte sources', () => {
     runGit(['checkout', '-q', '-b', 'feature']);
     writeSource('deleted/empty.ts', '');

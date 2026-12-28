@@ -112,7 +112,11 @@ async function snapshots(
   options: ResolvedOptions
 ): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[] }> {
   const mergeBase = await resolveMergeBase(root, base);
-  const { files, tree, targetIsLink, sparse, warnings, renames } = await listComparisonFiles(root, prefix, mergeBase);
+  const { files, tree, targetIsLink, sparse, warnings, renames, hasReplacements } = await listComparisonFiles(
+    root,
+    prefix,
+    mergeBase
+  );
   if (sparse || warnings.length > 0) throw new Error(warnings.join('\n') || 'Cannot compare a sparse checkout.');
   if (targetIsLink && tree.size === 0)
     throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
@@ -131,7 +135,7 @@ async function snapshots(
         onRead(file, code) {
           const name = formatPath(file, root);
           const id = tree.get(name);
-          if (id && matchesGitBlob(code, id)) unchanged.add(name);
+          if (!hasReplacements && id && matchesGitBlob(code, id)) unchanged.add(name);
         },
       },
     },
