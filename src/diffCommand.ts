@@ -149,9 +149,11 @@ async function validateTarget(
   if (!prefix) return;
   if (current.length === 0 && original.length === 0)
     throw new Error(`No Git-visible path at ${prefix} in either revision.`);
-  if (getLanguage(prefix, options, true)) return;
   const stat = current.includes(prefix) ? await lstat(path.join(root, prefix)) : undefined;
-  if (stat?.isFile() || original.includes(prefix)) throw new Error(`${prefix}: unsupported file type`);
+  if (stat?.isSymbolicLink() && original.length === 0)
+    throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
+  if ((stat?.isFile() || original.includes(prefix)) && !getLanguage(prefix, options, true))
+    throw new Error(`${prefix}: unsupported file type`);
 }
 
 async function baseFiles(

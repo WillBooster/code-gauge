@@ -109,6 +109,8 @@ unstaged and untracked Git-visible files. It reads Git objects without checking 
 Both sides use the working tree's configuration, Git attributes and exclusion rules. The target
 can be a file or directory. Production and tests are always measured separately, including their
 within-group duplication with unchanged files in the target. An incomplete scan fails the command.
+Inside a checkout, use the destination's Git path to compare the contents of a symbolic link.
+Replacing a tracked file or directory with a link counts as removing its original contents.
 
 The JSON sections `production` and `tests` give `before`, `after` and `delta` (after minus before).
 Decision points sum each function's cyclomatic complexity minus one. They include short-circuit

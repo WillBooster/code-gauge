@@ -337,6 +337,13 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('rejects a link with no base sources instead of reporting an empty comparison', () => {
+    symlinkSync('src', path.join(repoDir, 'alias'));
+    const result = runCli(['diff', '--base', 'HEAD', 'alias']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('symbolic link');
+  });
+
   it('keeps bracketed paths visible in literal Git mode', () => {
     writeSource('src/[slug]/page.ts', calc);
     vi.stubEnv('GIT_LITERAL_PATHSPECS', '1');
