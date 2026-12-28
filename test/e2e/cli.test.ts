@@ -368,11 +368,12 @@ describe('cli: cross-file duplication', () => {
       'a.ts':
         '// code-gauge-allow functionCognitiveComplexity -- one shared deadline\nfunction nested(a,b,c){if(a){if(b){if(c && a && b)return 1;}}}',
       'b.ts': 'function flat(a,b,c,d,e){return a && b && c && d && e;}\nfunction middle(a,b){if(a){if(b)return 1;}}',
+      'c.ts': 'function chain(a,b,c,d){return a && b && c && d;}',
     });
     try {
-      const result = runCli(['rank', dir, '--functions', '--top', '2', '--json']);
+      const result = runCli(['rank', dir, '--functions', '--top', '3', '--json']);
       expect(JSON.parse(result.stdout)).toMatchObject({
-        totalRankedFunctions: 3,
+        totalRankedFunctions: 4,
         truncated: true,
         functions: [
           {
@@ -382,6 +383,7 @@ describe('cli: cross-file duplication', () => {
             allowances: [{ reason: 'one shared deadline' }],
           },
           { name: 'flat', decisionPoints: 4 },
+          { name: 'middle', decisionPoints: 2 },
         ],
       });
       expect(runCli([dir, '--functions', '--duplicates']).status).not.toBe(0);
