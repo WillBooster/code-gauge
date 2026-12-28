@@ -166,7 +166,7 @@ export async function listComparisonFiles(
       if (entry.startsWith('120000 ')) listed.files.delete(entry.slice(entry.indexOf('\t') + 1));
     }
   }
-  const targetIsLink = !!target && (target.isSymbolicLink() || !listed.files.has(prefix));
+  const targetIsLink = !!target && (target.isSymbolicLink() || (target.isFile() && !listed.files.has(prefix)));
   return { ...listed, targetIsLink };
 }
 

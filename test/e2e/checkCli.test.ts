@@ -337,7 +337,7 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
-  it('excludes link placeholders checked out as plain files', () => {
+  it('excludes link placeholders but measures a directory replacing one before staging', () => {
     symlinkSync('calc.ts', path.join(repoDir, 'src/alias.ts'));
     runGit(['add', 'src/alias.ts']);
     runGit(['config', 'core.symlinks', 'false']);
@@ -347,6 +347,10 @@ describe('code-gauge diff', () => {
       expect(runCli(['diff', '--base', 'HEAD', 'src/alias.ts']).stderr).toContain('symbolic link');
       const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
       expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
+      rmSync(path.join(repoDir, 'src/alias.ts'));
+      writeSource('src/alias.ts/index.ts', calc);
+      const replacement = runCli(['diff', '--base', 'HEAD', 'src/alias.ts', '--json']);
+      expect(JSON.parse(replacement.stdout)).toMatchObject({ production: { delta: { fileCount: 1 } } });
     } finally {
       runGit(['config', 'core.symlinks', 'true']);
     }
