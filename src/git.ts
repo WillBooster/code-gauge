@@ -62,12 +62,11 @@ export async function listRegularFilesAt(root: string, commit: string): Promise<
  * rename detection, plus untracked (non-ignored) files as additions.
  */
 export async function listChangedFiles(repoRoot: string, mergeBase: string): Promise<ChangedFile[]> {
-  const [diffOutput, untrackedOutput] = await Promise.all([
-    runGit(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]),
+  const [files, untrackedOutput] = await Promise.all([
+    listTrackedChanges(repoRoot, mergeBase),
     runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z']),
   ]);
 
-  const files = parseNameStatusEntries(diffOutput);
   for (const path of untrackedOutput.split('\0')) {
     if (path !== '') {
       files.push({ status: 'added', headPath: path });
@@ -76,8 +75,8 @@ export async function listChangedFiles(repoRoot: string, mergeBase: string): Pro
   return files;
 }
 
-/** Parses `git diff --name-status -z` output: `<status>\0<path>\0`, with two paths for R/C. */
-function parseNameStatusEntries(output: string): ChangedFile[] {
+export async function listTrackedChanges(repoRoot: string, mergeBase: string): Promise<ChangedFile[]> {
+  const output = await runGit(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]);
   const files: ChangedFile[] = [];
   const parts = output.split('\0');
   let index = 0;

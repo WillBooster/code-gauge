@@ -4,9 +4,9 @@ import path from 'node:path';
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
 import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
 import {
-  listChangedFiles,
   listRegularFilesAt,
   listRepositoryFiles,
+  listTrackedChanges,
   readFileAt,
   resolveMergeBase,
   resolveRepoRoot,
@@ -101,7 +101,7 @@ async function snapshots(
     await loadRepositoryExclusion(root, new Set([...original, ...current]), options.exclude),
     explicitFiles
   );
-  const changes = await listChangedFiles(root, mergeBase);
+  const changes = await listTrackedChanges(root, mergeBase);
   const renames = new Map(
     changes.flatMap((c) => (c.status === 'renamed' && c.basePath ? [[c.basePath, c.headPath] as const] : []))
   );
