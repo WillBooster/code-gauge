@@ -338,6 +338,10 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('excludes link placeholders but measures a directory replacing one before staging', () => {
     symlinkSync('calc.ts', path.join(repoDir, 'src/alias.ts'));
     runGit(['add', 'src/alias.ts']);
@@ -359,14 +363,10 @@ describe('code-gauge diff', () => {
 
   it('keeps Git tracing separate from scan failures', () => {
     vi.stubEnv('GIT_TRACE', '1');
-    try {
-      const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stderr).toContain('ls-files');
-      expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 4 } } });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('ls-files');
+    expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 4 } } });
   });
 
   it('uses the targeted package configuration for both sides of a comparison', () => {
@@ -394,12 +394,8 @@ describe('code-gauge diff', () => {
   it('keeps bracketed paths visible in literal Git mode', () => {
     writeSource('src/[slug]/page.ts', calc);
     vi.stubEnv('GIT_LITERAL_PATHSPECS', '1');
-    try {
-      const result = runCli(['diff', '--base', 'HEAD', 'src/[slug]', '--json']);
-      expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 1 } } });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const result = runCli(['diff', '--base', 'HEAD', 'src/[slug]', '--json']);
+    expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 1 } } });
   });
 
   it.each(['true', 'false'])('applies nested exclusions to stored Git paths with precomposition=%s', (compose) => {
@@ -413,21 +409,15 @@ describe('code-gauge diff', () => {
     runGit(['commit', '-q', '-m', 'source']);
     expect(path.basename(realpathSync.native(path.join(repoDir, directory)))).toBe(diskName);
     expect(gitOutput(['ls-tree', '-rz', '--name-only', 'HEAD']).split('\0')).toContain(`${directory}/legacy.ts`);
-    vi.stubEnv('GIT_CONFIG_COUNT', '1');
-    vi.stubEnv('GIT_CONFIG_KEY_0', 'core.precomposeUnicode');
-    vi.stubEnv('GIT_CONFIG_VALUE_0', compose);
-    try {
-      for (const remove of [false, true]) {
-        if (remove) rmSync(path.join(repoDir, directory, 'legacy.ts'));
-        const config = remove ? ['--config', `${directory}/code-gauge.config.json`] : [];
-        const result = runCli(['diff', '--base', 'HEAD', directory, '--json', ...config]);
-        expect(result.status, result.stderr).toBe(0);
-        expect(JSON.parse(result.stdout)).toMatchObject({
-          production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },
-        });
-      }
-    } finally {
-      vi.unstubAllEnvs();
+    stubPrecomposition(compose);
+    for (const remove of [false, true]) {
+      if (remove) rmSync(path.join(repoDir, directory, 'legacy.ts'));
+      const config = remove ? ['--config', `${directory}/code-gauge.config.json`] : [];
+      const result = runCli(['diff', '--base', 'HEAD', directory, '--json', ...config]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },
+      });
     }
   });
 
@@ -438,6 +428,7 @@ describe('code-gauge diff', () => {
     runGit(['-c', 'core.precomposeUnicode=false', 'add', '-A']);
     runGit(['commit', '-q', '-m', 'source']);
     writeSource('.gitignore', '*.ts\n');
+    stubPrecomposition('true');
     const args = ['diff', '--base', 'HEAD', '--json'];
     if (process.platform !== 'darwin') {
       expect(runCli([...args, directory]).status).toBe(0);
@@ -575,6 +566,12 @@ describe('code-gauge diff', () => {
     expect(JSON.parse(removed.stdout)).toMatchObject({ production: { delta: { fileCount: -4 } } });
   });
 });
+
+function stubPrecomposition(compose: string): void {
+  vi.stubEnv('GIT_CONFIG_COUNT', '1');
+  vi.stubEnv('GIT_CONFIG_KEY_0', 'core.precomposeUnicode');
+  vi.stubEnv('GIT_CONFIG_VALUE_0', compose);
+}
 
 describe('code-gauge check', () => {
   it('reports every violation of the project, one line each, with one hint per violated metric', () => {
