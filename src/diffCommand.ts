@@ -85,12 +85,17 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
 
 function diffConfigDirectory(root: string, prefix: string): string {
   if (!prefix) return root;
-  const target = path.join(root, prefix);
-  const parent = path.dirname(target);
-  if (!lstatSync(parent, { throwIfNoEntry: false })?.isDirectory() || realpathSync(parent) !== parent) {
-    throw new Error(`${prefix}: specify the first removed, replaced or linked path within the checkout.`);
+  let directory = root;
+  for (const segment of prefix.split('/')) {
+    const entry = path.join(directory, segment);
+    if (!lstatSync(entry, { throwIfNoEntry: false })?.isDirectory()) {
+      const boundary = formatPath(entry, root);
+      if (boundary !== prefix) throw new Error(`${prefix}: target ${boundary} directly to compare its contents.`);
+      break;
+    }
+    directory = entry;
   }
-  return lstatSync(target, { throwIfNoEntry: false })?.isDirectory() ? target : parent;
+  return directory;
 }
 
 async function snapshots(
