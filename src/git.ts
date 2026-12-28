@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -79,10 +80,10 @@ export async function listChangedFiles(repoRoot: string, mergeBase: string): Pro
   return files;
 }
 
-async function listTrackedChanges(repoRoot: string, mergeBase: string): Promise<ChangedFile[]> {
-  const output = await runGit(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]);
+async function listTrackedChanges(repoRoot: string, mergeBase: string, prefix?: string): Promise<ChangedFile[]> {
+  const { stdout } = await runGitWithStderr(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]);
   const files: ChangedFile[] = [];
-  const parts = output.split('\0');
+  const parts = gitRecords(stdout, prefix);
   let index = 0;
   while (index < parts.length - 1) {
     const kind = (parts[index] as string).charAt(0);
@@ -99,16 +100,16 @@ async function listTrackedChanges(repoRoot: string, mergeBase: string): Promise<
 /** Undefined for unmerged (U) and unknown statuses, which have nothing to check. */
 function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile | undefined {
   const [first, second] = paths;
-  if (first === undefined) {
+  if (!first) {
     return undefined;
   }
   switch (kind) {
     case 'R': {
-      return second === undefined ? undefined : { status: 'renamed', basePath: first, headPath: second };
+      return !second ? undefined : { status: 'renamed', basePath: first, headPath: second };
     }
     // A copy is an addition: every line of the new path is new.
     case 'C': {
-      return second === undefined ? undefined : { status: 'added', headPath: second };
+      return !second ? undefined : { status: 'added', headPath: second };
     }
     case 'A': {
       return { status: 'added', headPath: first };
@@ -154,8 +155,8 @@ export async function listComparisonFiles(root: string, prefix: string, mergeBas
   };
   const [listed, tree, renames, symlinks, replacements] = await Promise.all([
     listRepositoryFiles(root, prefix, inScope),
-    listRegularBlobsAt(root, mergeBase, inScope),
-    listRenames(root, mergeBase),
+    listRegularBlobsAt(root, mergeBase, prefix, inScope),
+    listRenames(root, mergeBase, prefix),
     gitBoolean(root, 'core.symlinks', true),
     runGit(root, ['replace', '--list']),
   ]);
@@ -166,9 +167,9 @@ export async function listComparisonFiles(root: string, prefix: string, mergeBas
   return { ...listed, files, tree, renames, targetIsLink, hasReplacements: replacements !== '' };
 }
 
-async function listRenames(root: string, mergeBase: string): Promise<Map<string, string>> {
+async function listRenames(root: string, mergeBase: string, prefix: string): Promise<Map<string, string>> {
   const renames = new Map<string, string>();
-  for (const change of await listTrackedChanges(root, mergeBase)) {
+  for (const change of await listTrackedChanges(root, mergeBase, prefix)) {
     if (change.status === 'renamed' && change.basePath) renames.set(change.basePath, change.headPath);
   }
   return renames;
@@ -177,11 +178,12 @@ async function listRenames(root: string, mergeBase: string): Promise<Map<string,
 async function listRegularBlobsAt(
   root: string,
   commit: string,
+  prefix: string,
   inScope: (file: string) => boolean
 ): Promise<Map<string, string>> {
-  const listing = await runGit(root, ['ls-tree', '-rz', commit]);
+  const { stdout } = await runGitWithStderr(root, ['ls-tree', '-rz', commit]);
   const tree = new Map<string, string>();
-  for (const entry of listing.split('\0')) {
+  for (const entry of gitRecords(stdout, prefix, true)) {
     if (!entry.startsWith('100')) continue;
     const separator = entry.indexOf('\t');
     const file = entry.slice(separator + 1);
@@ -249,7 +251,7 @@ async function readBatchBlob(output: AsyncIterator<Buffer>, id: string): Promise
  */
 export async function listRepositoryFiles(
   repoRoot: string,
-  prefix = '',
+  prefix?: string,
   inScope: (file: string) => boolean = () => true
 ): Promise<RepositoryFiles> {
   const [{ stdout, stderr }, index, sparse] = await Promise.all([
@@ -259,16 +261,16 @@ export async function listRepositoryFiles(
       '--others',
       '--exclude-standard',
       '-z',
-      ...pathspec(prefix),
+      ...pathspec(prefix ?? ''),
     ]),
-    runGit(repoRoot, ['ls-files', '-v', '--stage', '--cached', '--deleted', '-z']),
+    runGitWithStderr(repoRoot, ['ls-files', '-v', '--stage', '--cached', '--deleted', '-z']),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     gitBoolean(repoRoot, 'core.sparseCheckout', false),
   ]);
-  const files = new Set(stdout.split('\0').filter((name) => name && inScope(name)));
+  const files = new Set(gitRecords(stdout, prefix).filter((name) => name && inScope(name)));
   const links = new Set<string>();
   const candidates = new Set<string>();
-  for (const entry of index.split('\0')) {
+  for (const entry of gitRecords(index.stdout, prefix, true)) {
     const file = entry.slice(entry.indexOf('\t') + 1);
     if (!file || !inScope(file)) continue;
     files.add(file);
@@ -295,11 +297,29 @@ export async function listRepositoryFiles(
   return { files, links, warnings, sparse };
 }
 
+function gitRecords(output: Buffer, prefix?: string, hasMetadata = false): string[] {
+  if (prefix === undefined || isUtf8(output)) return output.toString().split('\0');
+  // A lossy decode can merge distinct paths. Test the literal subtree before decoding and
+  // keep empty fields for unrepresentable rename partners so later records stay aligned.
+  const subtree = Buffer.from(`${prefix}/`);
+  return output
+    .toString('latin1')
+    .split('\0')
+    .map((record) => {
+      const bytes = Buffer.from(record, 'latin1');
+      if (isUtf8(bytes)) return bytes.toString();
+      const name = hasMetadata ? bytes.subarray(bytes.indexOf(9) + 1) : bytes;
+      if (prefix === '' || name.indexOf(subtree) === 0)
+        throw new Error('Cannot compare Git paths that are not valid UTF-8.');
+      return '';
+    });
+}
+
 function pathspec(prefix: string): string[] {
   return prefix ? ['--', `:(literal)${prefix}`] : [];
 }
 
-async function listWithDiagnostics(root: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+async function listWithDiagnostics(root: string, args: string[]): Promise<{ stdout: Buffer; stderr: string }> {
   const listing = await runGitWithStderr(root, args);
   if (!listing.stderr) return listing;
   // Traces from Git config and the environment share stderr with warnings about skipped paths.
@@ -452,20 +472,26 @@ async function runGitWithInput(cwd: string, args: string[], input: string): Prom
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await runGitWithStderr(cwd, args);
-  return stdout;
+  return stdout.toString();
 }
 
 async function runGitWithStderr(
   cwd: string,
   args: string[],
   env: NodeJS.ProcessEnv = process.env
-): Promise<{ stdout: string; stderr: string }> {
+): Promise<{ stdout: Buffer; stderr: string }> {
   try {
     // A literal target selects one spelling even when Git defaults to case-insensitive pathspecs.
     if (args[0] === '--no-literal-pathspecs') env = { ...env, GIT_ICASE_PATHSPECS: '0' };
-    return await execFileAsync('git', args, { cwd, env, maxBuffer: maxOutputBytes, encoding: 'utf8' });
+    const { stdout, stderr } = await execFileAsync('git', args, {
+      cwd,
+      env,
+      maxBuffer: maxOutputBytes,
+      encoding: 'buffer',
+    });
+    return { stdout, stderr: stderr.toString() };
   } catch (error) {
-    const stderr = (error as { stderr?: string }).stderr?.trim();
+    const stderr = (error as { stderr?: Buffer }).stderr?.toString().trim();
     throw new Error(`git ${describeCommand(args)} failed${stderr ? `: ${stderr}` : ''}`);
   }
 }

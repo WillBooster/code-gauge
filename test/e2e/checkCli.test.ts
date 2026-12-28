@@ -57,7 +57,7 @@ function runGit(args: string[]): void {
   }
 }
 
-function gitOutput(args: string[], input?: string): string {
+function gitOutput(args: string[], input?: string | Buffer): string {
   return spawnSync('git', args, { cwd: repoDir, encoding: 'utf8', input }).stdout;
 }
 
@@ -513,6 +513,23 @@ describe('code-gauge diff', () => {
     expect(JSON.parse(viaParent.stdout)).toMatchObject({ production: { delta: { fileCount: -1 } } });
     writeSource('src/preset.json', JSON.stringify({ exclude: ['legacy.ts'] }));
     expect(runCli([...args, 'current/../preset.json', '.']).stderr).toContain('direct Git path');
+  });
+
+  it('rejects undecodable Git paths only inside the selected scope', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    const blob = gitOutput(['hash-object', '-w', '--stdin'], calc).trim();
+    const records = [0xe8, 0xe9].map((byte) =>
+      Buffer.concat([Buffer.from(`100644 ${blob}\told/caf`), Buffer.from([byte]), Buffer.from('.ts\0')])
+    );
+    gitOutput(['update-index', '-z', '--index-info'], Buffer.concat(records));
+    runGit(['commit', '-q', '-m', 'legacy paths']);
+    runGit(['rm', '-r', '--cached', 'old']);
+    runGit(['commit', '-q', '-m', 'remove legacy paths']);
+    writeSource('src/caf\uFFFD.ts', calc);
+    const args = ['diff', '--base', 'HEAD^', '--json'];
+    expect(runCli([...args, 'old']).stderr).toContain('not valid UTF-8');
+    const valid = runCli([...args, 'src/caf\uFFFD.ts']);
+    expect(JSON.parse(valid.stdout)).toMatchObject({ production: { delta: { fileCount: 1 } } });
   });
 
   it('reads the same replacement blob for unchanged and edited working files', () => {
