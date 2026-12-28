@@ -18,7 +18,7 @@ export interface ScanOptions {
   duplication: Required<DuplicationOptions>;
   includeTests: boolean;
   collect?: 'metrics' | 'functions' | 'duplicates';
-  onRead?: (file: string, code: string) => void;
+  gitSnapshot?: { exclusion: Exclusion; onRead: (file: string, code: string) => void };
   /**
    * Whether a path (absolute) is in the measured scope; unset measures all. Only a file whose chosen
    * path is in scope is measured, and only paths in scope report failures. Choosing among every
@@ -235,17 +235,22 @@ export async function scanListedFiles(
 }
 
 async function measureCandidates(context: ScanContext): Promise<void> {
-  const exclusion = await context.options.loadExclusion?.(
-    context.candidates.flatMap(({ file, realFile }) => (realFile === undefined ? [file] : [file, realFile]))
-  );
+  const snapshot = context.options.gitSnapshot;
+  const exclusion =
+    snapshot?.exclusion ??
+    (await context.options.loadExclusion?.(
+      context.candidates.flatMap(({ file, realFile }) => (realFile === undefined ? [file] : [file, realFile]))
+    ));
   context.exclusion = exclusion;
   for (const [realFile, candidates] of await groupByRealFile(context, exclusion)) {
     if (context.fatalSeen) {
       return;
     }
-    const chosen = await chooseMeasuredPath(realFile, candidates, exclusion);
+    if (snapshot && candidates.length > 1) throw new Error(`Multiple Git paths resolve to ${realFile}.`);
+    const identity = snapshot ? candidates[0]!.file : realFile;
+    const chosen = await chooseMeasuredPath(identity, candidates, exclusion);
     if (chosen !== undefined && (context.options.measuresChosenPath?.(chosen.file) ?? true)) {
-      await measureFile(chosen.file, chosen.language, 'directory', context, realFile);
+      await measureFile(chosen.file, chosen.language, 'directory', context, identity);
     }
   }
 }
@@ -483,7 +488,7 @@ async function readAndMeasureFile(
 ): Promise<ScanOutcome> {
   try {
     const code = await readFile(file, 'utf8');
-    context.options.onRead?.(file, code);
+    context.options.gitSnapshot?.onRead(file, code);
     const measureOptions = { language, duplication: context.options.duplication };
     const exclusion = mode === 'directory' ? context.exclusion : undefined;
     if (exclusion && (exclusion.isGeneratedCode(file, code) || exclusion.isGeneratedCode(resolvedFile, code))) {

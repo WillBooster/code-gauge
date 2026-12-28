@@ -114,7 +114,8 @@ An explicit path below the root must contain measurable source on at least one s
 Use the exact Git spelling for targets and exclusion patterns. On macOS with
 `core.precomposeUnicode` enabled, `diff` requires precomposed (NFC) names. It stops if a
 selected path stored in the index or base tree has an incompatible spelling. Compare those
-paths in a checkout that preserves their spelling.
+paths in a checkout that preserves their spelling. The comparison also stops if multiple
+selected source paths resolve to one file.
 Both sides use the working tree's configuration, Git attributes and exclusion rules.
 Production and tests are always measured separately, including their
 within-group duplication with unchanged files in the target. An incomplete scan fails the command.

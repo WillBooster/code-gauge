@@ -28,21 +28,18 @@ const doNotEditPattern = /\bgenerated\b.*\bdo not (?:edit|modify)\b/iu;
 
 export function createExclusion(
   excludePatterns: ExcludePatterns,
-  attributesByPath: ReadonlyMap<string, LinguistAttributes> = new Map(),
-  gitPath: (file: string) => string = (file) => file
+  attributesByPath: ReadonlyMap<string, LinguistAttributes> = new Map()
 ): Exclusion {
-  const root = gitPath(excludePatterns.root);
   return {
-    isExcludedPath(file) {
-      const absolutePath = gitPath(file);
+    isExcludedPath(absolutePath) {
       const attributes = attributesByPath.get(absolutePath);
       if (attributes?.generated === true || attributes?.vendored === true) {
         return true;
       }
-      return matchesGlobs(root, absolutePath, excludePatterns.patterns);
+      return matchesGlobs(excludePatterns.root, absolutePath, excludePatterns.patterns);
     },
     isGeneratedCode(absolutePath, code) {
-      if (attributesByPath.get(gitPath(absolutePath))?.generated === false) {
+      if (attributesByPath.get(absolutePath)?.generated === false) {
         return false;
       }
       return code
@@ -104,13 +101,12 @@ export async function loadRepositoryExclusion(
   repoRoot: string,
   paths: Iterable<string>,
   excludePatterns: ExcludePatterns,
-  gitPath: (file: string) => string = (file) => file
+  identity: 'filesystem' | 'git' = 'filesystem'
 ): Promise<Exclusion> {
   const attributes = await readLinguistAttributes(repoRoot, paths);
   return createExclusion(
-    await canonicalizeRoot(excludePatterns),
-    new Map([...attributes].map(([relativePath, value]) => [gitPath(path.join(repoRoot, relativePath)), value])),
-    gitPath
+    identity === 'git' ? excludePatterns : await canonicalizeRoot(excludePatterns),
+    new Map([...attributes].map(([relativePath, value]) => [path.join(repoRoot, relativePath), value]))
   );
 }
 

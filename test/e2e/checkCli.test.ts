@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -401,20 +402,32 @@ describe('code-gauge diff', () => {
     }
   });
 
-  it('applies nested exclusions to the Git spelling even after an excluded file is removed', () => {
+  it.each(['true', 'false'])('applies nested exclusions to stored Git paths with precomposition=%s', (compose) => {
     runGit(['checkout', '-q', '-b', 'feature']);
     const directory = 'café';
-    writeSource(`${directory}/file.ts`, calc);
+    const diskName = process.platform === 'darwin' ? directory.normalize('NFD') : directory;
+    writeSource(`${diskName}/file.ts`, calc);
     writeSource(`${directory}/legacy.ts`, legacy);
     writeSource(`${directory}/code-gauge.config.json`, JSON.stringify({ exclude: ['legacy.ts'] }));
-    runGit(['add', '-A']);
+    runGit(['-c', 'core.precomposeUnicode=true', 'add', '-A']);
     runGit(['commit', '-q', '-m', 'source']);
-    rmSync(path.join(repoDir, directory, 'legacy.ts'));
-    const result = runCli(['diff', '--base', 'HEAD', directory, '--json']);
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },
-    });
+    expect(path.basename(realpathSync.native(path.join(repoDir, directory)))).toBe(diskName);
+    expect(gitOutput(['ls-tree', '-rz', '--name-only', 'HEAD']).split('\0')).toContain(`${directory}/legacy.ts`);
+    vi.stubEnv('GIT_CONFIG_COUNT', '1');
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'core.precomposeUnicode');
+    vi.stubEnv('GIT_CONFIG_VALUE_0', compose);
+    try {
+      for (const remove of [false, true]) {
+        if (remove) rmSync(path.join(repoDir, directory, 'legacy.ts'));
+        const result = runCli(['diff', '--base', 'HEAD', directory, '--json']);
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },
+        });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('rejects incompatible Git names only where precomposition applies', () => {

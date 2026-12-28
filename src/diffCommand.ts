@@ -1,5 +1,4 @@
 import { lstatSync, realpathSync } from 'node:fs';
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
@@ -98,19 +97,13 @@ async function snapshots(
   options: ResolvedOptions
 ): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[] }> {
   const mergeBase = await resolveMergeBase(root, base);
-  const { files, tree, targetIsLink, sparse, warnings, renames, gitPath } = await listComparisonFiles(
-    root,
-    prefix,
-    mergeBase
-  );
+  const { files, tree, targetIsLink, sparse, warnings, renames } = await listComparisonFiles(root, prefix, mergeBase);
   if (sparse || warnings.length > 0) throw new Error(warnings.join('\n') || 'Cannot compare a sparse checkout.');
   if (targetIsLink && tree.size === 0)
     throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
-  const target = path.join(root, prefix);
-  const explicitFiles = new Set([target]);
-  if (files.has(prefix) && !targetIsLink) explicitFiles.add(await realpath(target));
+  const explicitFiles = new Set([path.join(root, prefix)]);
   const exclusion = keepPaths(
-    await loadRepositoryExclusion(root, new Set([...tree.keys(), ...files]), options.exclude, gitPath),
+    await loadRepositoryExclusion(root, new Set([...tree.keys(), ...files]), options.exclude, 'git'),
     explicitFiles
   );
   const scope = { root, mergeBase, options, exclusion, renames };
@@ -120,11 +113,13 @@ async function snapshots(
     files,
     {
       ...options,
-      loadExclusion: async () => exclusion,
-      onRead(file, code) {
-        const name = formatPath(file, root);
-        const id = tree.get(name);
-        if (id && matchesGitBlob(code, id)) unchanged.add(name);
+      gitSnapshot: {
+        exclusion,
+        onRead(file, code) {
+          const name = formatPath(file, root);
+          const id = tree.get(name);
+          if (id && matchesGitBlob(code, id)) unchanged.add(name);
+        },
       },
     },
     explicitFiles,
