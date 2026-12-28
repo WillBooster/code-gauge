@@ -107,7 +107,10 @@ code-gauge diff --base HEAD --json --top 20 src
 `diff` compares the merge base of the given ref and HEAD with the working tree, including staged,
 unstaged and untracked Git-visible files. It reads Git objects without checking out another revision.
 Run it inside the checkout to compare. The target is a path within that checkout, relative to the
-current directory or absolute. Use the checkout's own path, including when entering through a link.
+current directory or absolute. It selects that path and its descendants in each revision.
+Use the checkout's own path. When a directory is deleted, replaced by a file or turned into a link,
+name that directory directly. A target below it has no real parent in the checkout.
+An explicit path below the root must contain measurable source on at least one side.
 Both sides use the working tree's configuration, Git attributes and exclusion rules.
 Production and tests are always measured separately, including their
 within-group duplication with unchanged files in the target. An incomplete scan fails the command.
@@ -471,7 +474,7 @@ touches.
 ## Configuration
 
 `code-gauge` looks for `code-gauge.config.json` by walking up from the target directory.
-For `diff`, the search skips missing directories and paths through symbolic links.
+For `diff`, the search starts at the target if it is a real directory and at its parent otherwise.
 Use `--config` to select a specific configuration.
 The following config reproduces every built-in default:
 

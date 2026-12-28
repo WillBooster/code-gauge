@@ -89,7 +89,15 @@ export async function listChangedFiles(repoRoot: string, mergeBase: string): Pro
   return files;
 }
 
-export async function listTrackedChanges(repoRoot: string, mergeBase: string): Promise<ChangedFile[]> {
+export async function listRenames(repoRoot: string, mergeBase: string): Promise<Map<string, string>> {
+  const renames = new Map<string, string>();
+  for (const change of await listTrackedChanges(repoRoot, mergeBase)) {
+    if (change.status === 'renamed' && change.basePath) renames.set(change.basePath, change.headPath);
+  }
+  return renames;
+}
+
+async function listTrackedChanges(repoRoot: string, mergeBase: string): Promise<ChangedFile[]> {
   const output = await runGit(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]);
   const files: ChangedFile[] = [];
   const parts = output.split('\0');
@@ -172,9 +180,8 @@ export async function listRepositoryFiles(repoRoot: string, prefix = ''): Promis
   // GIT_LITERAL_PATHSPECS would make the :(literal) marker part of the filename.
   const lsFiles = ['--no-literal-pathspecs', 'ls-files'];
   const paths = pathspec(prefix);
-  const untracked = prefix && (await isAbsent(path.join(repoRoot, prefix))) ? [] : ['--others', '--exclude-standard'];
   const [{ stdout: listed, stderr }, deleted, sparseCheckout] = await Promise.all([
-    listWithDiagnostics(repoRoot, [...lsFiles, '-v', '--cached', ...untracked, '-z', ...paths]),
+    listWithDiagnostics(repoRoot, [...lsFiles, '-v', '--cached', '--others', '--exclude-standard', '-z', ...paths]),
     runGit(repoRoot, [...lsFiles, '--deleted', '-z', ...paths]),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     gitBoolean(repoRoot, 'core.sparseCheckout', false),

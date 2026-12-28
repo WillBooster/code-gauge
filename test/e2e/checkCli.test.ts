@@ -379,17 +379,6 @@ describe('code-gauge diff', () => {
     expect(result.stderr).toContain('outside the current checkout');
   });
 
-  it('compares a deleted child below a missing intermediate directory', () => {
-    runGit(['checkout', '-q', '-b', 'feature']);
-    writeSource('src/nested/calc.ts', calc);
-    runGit(['add', 'src/nested']);
-    runGit(['commit', '-q', '-m', 'nested']);
-    rmSync(path.join(repoDir, 'src/nested'), { recursive: true });
-    const result = runCli(['diff', '--base', 'HEAD', 'src/nested/calc.ts', '--json']);
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ production: { delta: { fileCount: -1 } } });
-  });
-
   it('rejects a link with no base sources instead of reporting an empty comparison', () => {
     symlinkSync('src', path.join(repoDir, 'alias'));
     const result = runCli(['diff', '--base', 'HEAD', 'alias']);
@@ -412,7 +401,7 @@ describe('code-gauge diff', () => {
     writeSource('notes.md', 'Hello');
     const result = runCli(['diff', '--base', 'HEAD', 'notes.md']);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('notes.md: unsupported file type');
+    expect(result.stderr).toContain('notes.md: no measurable source');
   });
 
   it.skipIf(runAsRoot)('fails only when the unreadable directory is within the comparison', () => {
@@ -431,17 +420,13 @@ describe('code-gauge diff', () => {
     renameSync(path.join(repoDir, 'src'), path.join(repoDir, 'shared'));
     symlinkSync(destination, path.join(repoDir, 'src'));
     runGit(['add', '-A']);
-    for (const [target, count] of [
-      ['src', 4],
-      ['src/calc.ts', 1],
-    ] as const) {
-      const result = runCli(['diff', '--base', 'HEAD', target, '--json']);
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        target,
-        production: { before: { fileCount: count }, after: { fileCount: 0 } },
-      });
-    }
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      target: 'src',
+      production: { before: { fileCount: 4 }, after: { fileCount: 0 } },
+    });
+    expect(runCli(['diff', '--base', 'HEAD', 'src/calc.ts']).status).not.toBe(0);
   });
 
   it('reads the base independently when Git suppresses working-tree changes', () => {
@@ -499,10 +484,10 @@ describe('code-gauge diff', () => {
     expect(JSON.parse(edited.stdout)).toMatchObject({ production: { delta: { decisionPoints: 0, functionCount: 1 } } });
     expect(runCli(['diff', '--base', 'missing-ref']).status).not.toBe(0);
     rmSync(path.join(repoDir, 'src'), { recursive: true });
-    expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).stdout).toEqual(deleted.stdout);
-    writeSource('src', 'replacement');
-    expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).stdout).toEqual(deleted.stdout);
+    expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).status).not.toBe(0);
     writeConfig(baseConfig);
+    expect(runCli(['diff', '--base', 'HEAD', 'src']).stdout).toContain('removed src/legacy.ts:1 decide');
+    writeSource('src', 'replacement');
     const removed = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
     expect(JSON.parse(removed.stdout)).toMatchObject({ production: { delta: { fileCount: -4 } } });
   });

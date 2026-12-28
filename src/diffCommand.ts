@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises';
+import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
@@ -6,7 +6,7 @@ import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.
 import {
   listComparisonFiles,
   listRegularBlobsAt,
-  listTrackedChanges,
+  listRenames,
   matchesGitBlob,
   readFileAt,
   resolveMergeBase,
@@ -16,7 +16,6 @@ import { functionMeasures } from './rankFunctions.js';
 import {
   addCrossFileDuplication,
   collectDuplicatedLineNumbers,
-  configSearchDirectory,
   type FileMetrics,
   formatPath,
   getLanguage,
@@ -61,13 +60,10 @@ interface Scope {
 
 export async function runDiffCommand(target: string, cli: CliOptions & { base: string }): Promise<void> {
   const resolved = resolveTarget(target);
-  const root = await realpath(await resolveRepoRoot(process.cwd()));
+  const root = realpathSync(await resolveRepoRoot(process.cwd()));
   if (!isWithinDirectory(resolved, root)) throw new Error('Target outside the current checkout.');
   const prefix = resolved === root ? '' : formatPath(resolved, root);
-  let directory = await configSearchDirectory(path.join(root, prefix));
-  while (directory !== root && (await realpath(directory).catch(() => {})) !== directory) {
-    directory = path.dirname(directory);
-  }
+  const directory = diffConfigDirectory(root, prefix);
   const options = resolveOptions(
     { ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true },
     await loadConfig(cli.config, directory)
@@ -87,6 +83,16 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   );
 }
 
+function diffConfigDirectory(root: string, prefix: string): string {
+  if (!prefix) return root;
+  const target = path.join(root, prefix);
+  const parent = path.dirname(target);
+  if (!lstatSync(parent, { throwIfNoEntry: false })?.isDirectory() || realpathSync(parent) !== parent) {
+    throw new Error(`${prefix}: specify the first removed, replaced or linked path within the checkout.`);
+  }
+  return lstatSync(target, { throwIfNoEntry: false })?.isDirectory() ? target : parent;
+}
+
 async function snapshots(
   root: string,
   prefix: string,
@@ -101,16 +107,14 @@ async function snapshots(
   const tree = await listRegularBlobsAt(root, mergeBase);
   const original = [...tree.keys()].filter(inScope);
   const current = [...listed.files].filter(inScope);
-  validateTarget(prefix, options, original, current, listed.targetIsLink);
+  if (listed.targetIsLink && original.length === 0)
+    throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
   const explicitFiles = new Set([path.join(root, prefix)]);
   const exclusion = keepPaths(
     await loadRepositoryExclusion(root, new Set([...original, ...current]), options.exclude),
     explicitFiles
   );
-  const changes = await listTrackedChanges(root, mergeBase);
-  const renames = new Map(
-    changes.flatMap((c) => (c.status === 'renamed' && c.basePath ? [[c.basePath, c.headPath] as const] : []))
-  );
+  const renames = await listRenames(root, mergeBase);
   const scope = { root, mergeBase, options, exclusion, renames };
   const unchanged = new Set<string>();
   const result = await scanListedFiles(
@@ -131,22 +135,9 @@ async function snapshots(
   const errors = [...result.errors, ...result.warnings];
   if (errors.length > 0 || result.fatalError) throw new Error(result.fatalError ?? errors.join('\n'));
   const before = await baseFiles(scope, prefix, original, result.files, unchanged);
+  if (prefix && before.length === 0 && result.files.length === 0)
+    throw new Error(`${prefix}: no measurable source in either revision.`);
   return { scope, before, after: result.files };
-}
-
-function validateTarget(
-  prefix: string,
-  options: ResolvedOptions,
-  original: string[],
-  current: string[],
-  targetIsLink: boolean
-): void {
-  if (!prefix || original.some((file) => file !== prefix) || current.some((file) => file !== prefix)) return;
-  if (targetIsLink && original.length === 0)
-    throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
-  if (current.length === 0 && original.length === 0)
-    throw new Error(`No Git-visible path at ${prefix} in either revision.`);
-  if (!getLanguage(prefix, options, true)) throw new Error(`${prefix}: unsupported file type`);
 }
 
 async function baseFiles(
