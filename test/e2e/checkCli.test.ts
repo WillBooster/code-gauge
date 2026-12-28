@@ -427,6 +427,9 @@ describe('code-gauge diff', () => {
           production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },
         });
       }
+      writeSource('.gitignore', `${diskName}/\n`);
+      const nested = runCli(['diff', '--base', 'HEAD', '--json', '--config', `${directory}/code-gauge.config.json`]);
+      expect(JSON.parse(nested.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
     } finally {
       vi.unstubAllEnvs();
     }

@@ -136,7 +136,6 @@ interface ComparisonFiles extends RepositoryFiles {
   tree: Map<string, string>;
   renames: Map<string, string>;
   targetIsLink: boolean;
-  gitPath: (file: string) => string;
 }
 
 export async function listComparisonFiles(root: string, prefix: string, mergeBase: string): Promise<ComparisonFiles> {
@@ -161,7 +160,7 @@ export async function listComparisonFiles(root: string, prefix: string, mergeBas
   // Git checks out links as ordinary files containing the destination on these filesystems.
   const files = symlinks ? listed.files : listed.files.difference(listed.links);
   const targetIsLink = !!target && (target.isSymbolicLink() || (target.isFile() && !files.has(prefix)));
-  return { ...listed, files, tree, renames, targetIsLink, gitPath };
+  return { ...listed, files, tree, renames, targetIsLink };
 }
 
 async function listRenames(root: string, mergeBase: string): Promise<Map<string, string>> {
