@@ -4,14 +4,7 @@ import path from 'node:path';
 
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
 import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
-import {
-  listComparisonFiles,
-  listRenames,
-  matchesGitBlob,
-  readFileAt,
-  resolveMergeBase,
-  resolveRepoRoot,
-} from './git.js';
+import { listComparisonFiles, matchesGitBlob, readBlob, resolveMergeBase, resolveRepoRoot } from './git.js';
 import { functionMeasures } from './rankFunctions.js';
 import {
   addCrossFileDuplication,
@@ -105,19 +98,21 @@ async function snapshots(
   options: ResolvedOptions
 ): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[]; prefix: string }> {
   const mergeBase = await resolveMergeBase(root, base);
-  const { files, tree, prefix, targetIsLink, sparse, warnings } = await listComparisonFiles(root, requested, mergeBase);
+  const { files, tree, prefix, targetIsLink, sparse, warnings, renames, gitPath } = await listComparisonFiles(
+    root,
+    requested,
+    mergeBase
+  );
   if (sparse || warnings.length > 0) throw new Error(warnings.join('\n') || 'Cannot compare a sparse checkout.');
-  const original = [...tree.keys()];
-  if (targetIsLink && original.length === 0)
+  if (targetIsLink && tree.size === 0)
     throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
   const target = path.join(root, prefix);
   const explicitFiles = new Set([target]);
   if (files.has(prefix) && !targetIsLink) explicitFiles.add(await realpath(target));
   const exclusion = keepPaths(
-    await loadRepositoryExclusion(root, new Set([...original, ...files]), options.exclude),
+    await loadRepositoryExclusion(root, new Set([...tree.keys(), ...files]), options.exclude, gitPath),
     explicitFiles
   );
-  const renames = await listRenames(root, mergeBase);
   const scope = { root, mergeBase, options, exclusion, renames };
   const unchanged = new Set<string>();
   const result = await scanListedFiles(
@@ -137,7 +132,7 @@ async function snapshots(
   );
   const errors = [...result.errors, ...result.warnings];
   if (errors.length > 0 || result.fatalError) throw new Error(result.fatalError ?? errors.join('\n'));
-  const before = await baseFiles(scope, prefix, original, result.files, unchanged);
+  const before = await baseFiles(scope, prefix, tree, result.files, unchanged);
   if (prefix && before.length === 0 && result.files.length === 0)
     throw new Error(`${prefix}: no measurable source in either revision.`);
   return { scope, before, after: result.files, prefix };
@@ -146,29 +141,30 @@ async function snapshots(
 async function baseFiles(
   scope: Scope,
   prefix: string,
-  original: string[],
+  tree: ReadonlyMap<string, string>,
   current: FileMetrics[],
   unchanged: ReadonlySet<string>
 ): Promise<FileMetrics[]> {
   const byName = new Map(current.map((f) => [formatPath(f.file, scope.root), f]));
   const before: FileMetrics[] = [];
-  for (const name of original) {
-    const measured = unchanged.has(name) ? byName.get(name) : await measureOriginal(scope, prefix, name);
+  for (const [name, id] of tree) {
+    const measured = unchanged.has(name) ? byName.get(name) : await measureOriginal(scope, prefix, name, id);
     if (measured) before.push(measured);
   }
   return before;
 }
 
 async function measureOriginal(
-  { root, mergeBase, options, exclusion }: Scope,
+  { root, options, exclusion }: Scope,
   prefix: string,
-  name: string
+  name: string,
+  id: string
 ): Promise<FileMetrics | undefined> {
   const file = path.join(root, name);
   const relative = prefix && name !== prefix ? name.slice(prefix.length + 1) : name;
   const language = getLanguage(name, options, name === prefix);
   if (!language || !isScannedPath(relative, options, name === prefix) || exclusion.isExcludedPath(file)) return;
-  const code = await readFileAt(root, mergeBase, name);
+  const code = await readBlob(root, id);
   if (exclusion.isGeneratedCode(file, code)) return;
   const { metrics, crossFileData, crossFileError } = await measureWithCrossFileData(code, {
     language,

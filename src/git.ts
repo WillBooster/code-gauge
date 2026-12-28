@@ -78,14 +78,6 @@ export async function listChangedFiles(repoRoot: string, mergeBase: string): Pro
   return files;
 }
 
-export async function listRenames(repoRoot: string, mergeBase: string): Promise<Map<string, string>> {
-  const renames = new Map<string, string>();
-  for (const change of await listTrackedChanges(repoRoot, mergeBase)) {
-    if (change.status === 'renamed' && change.basePath) renames.set(change.basePath, change.headPath);
-  }
-  return renames;
-}
-
 async function listTrackedChanges(repoRoot: string, mergeBase: string): Promise<ChangedFile[]> {
   const output = await runGit(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]);
   const files: ChangedFile[] = [];
@@ -139,40 +131,75 @@ interface RepositoryFiles {
   sparse: boolean;
 }
 
+interface ComparisonFiles extends RepositoryFiles {
+  tree: Map<string, string>;
+  renames: Map<string, string>;
+  prefix: string;
+  targetIsLink: boolean;
+  gitPath: (file: string) => string;
+}
+
 export async function listComparisonFiles(
   root: string,
   requested: string,
   mergeBase: string
-): Promise<RepositoryFiles & { tree: Map<string, string>; prefix: string; targetIsLink: boolean }> {
-  const [listed, tree, symlinks] = await Promise.all([
-    listRepositoryFiles(root, requested),
-    listRegularBlobsAt(root, mergeBase, requested),
+): Promise<ComparisonFiles> {
+  // macOS Git can precompose arguments and directory entries, but not names already stored in trees.
+  const compose = process.platform === 'darwin' && (await gitBoolean(root, 'core.precomposeUnicode', false));
+  const gitPath = (file: string): string => (compose ? file.normalize('NFC') : file);
+  const prefix = gitPath(requested);
+  const [listed, tree, renames, symlinks] = await Promise.all([
+    listRepositoryFiles(root, prefix),
+    listRegularBlobsAt(root, mergeBase, prefix, gitPath),
+    listRenames(root, mergeBase, gitPath),
     gitBoolean(root, 'core.symlinks', true),
   ]);
-  // Git can precompose Unicode in path arguments on macOS. Use the spelling it matched.
-  const match = listed.files.values().next().value ?? tree.keys().next().value ?? requested;
-  const prefix = requested && match.split('/', requested.split('/').length).join('/');
-  const target = listed.files.has(prefix) ? await lstat(path.join(root, prefix)) : undefined;
+  const files = new Set([...listed.files].map(gitPath));
+  const target = files.has(prefix) ? await lstat(path.join(root, prefix)) : undefined;
   if (!symlinks) {
     // Git checks out links as ordinary files containing the destination on these filesystems.
     const index = await runGit(root, ['--no-literal-pathspecs', 'ls-files', '--stage', '-z', ...pathspec(prefix)]);
     for (const entry of index.split('\0')) {
-      if (entry.startsWith('120000 ')) listed.files.delete(entry.slice(entry.indexOf('\t') + 1));
+      if (entry.startsWith('120000 ')) files.delete(gitPath(entry.slice(entry.indexOf('\t') + 1)));
     }
   }
-  const targetIsLink = !!target && (target.isSymbolicLink() || (target.isFile() && !listed.files.has(prefix)));
-  return { ...listed, tree, prefix, targetIsLink };
+  const targetIsLink = !!target && (target.isSymbolicLink() || (target.isFile() && !files.has(prefix)));
+  return { ...listed, files, tree, renames, prefix, targetIsLink, gitPath };
 }
 
-async function listRegularBlobsAt(root: string, commit: string, prefix: string): Promise<Map<string, string>> {
-  const tree = await runGit(root, ['--no-literal-pathspecs', 'ls-tree', '-rz', commit, ...pathspec(prefix)]);
+async function listRenames(
+  root: string,
+  mergeBase: string,
+  gitPath: ComparisonFiles['gitPath']
+): Promise<Map<string, string>> {
+  const renames = new Map<string, string>();
+  for (const change of await listTrackedChanges(root, mergeBase)) {
+    if (change.status === 'renamed' && change.basePath) renames.set(gitPath(change.basePath), gitPath(change.headPath));
+  }
+  return renames;
+}
+
+async function listRegularBlobsAt(
+  root: string,
+  commit: string,
+  prefix: string,
+  gitPath: ComparisonFiles['gitPath']
+): Promise<Map<string, string>> {
+  const tree = await runGit(root, ['ls-tree', '-rz', commit]);
   const blobs = new Map<string, string>();
   for (const entry of tree.split('\0')) {
     if (!entry.startsWith('100')) continue;
     const separator = entry.indexOf('\t');
-    blobs.set(entry.slice(separator + 1), entry.slice('100644 blob '.length, separator));
+    const file = gitPath(entry.slice(separator + 1));
+    if (prefix && file !== prefix && !file.startsWith(prefix + '/')) continue;
+    if (blobs.has(file)) throw new Error(`Multiple Git paths resolve to ${file}.`);
+    blobs.set(file, entry.slice('100644 blob '.length, separator));
   }
   return blobs;
+}
+
+export async function readBlob(root: string, id: string): Promise<string> {
+  return await runGit(root, ['cat-file', 'blob', id]);
 }
 
 /**
@@ -384,7 +411,7 @@ async function runGitWithStderr(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<{ stdout: string; stderr: string }> {
   try {
-    // A literal target selects one spelling. ls-tree also rejects the icase pathspec flag.
+    // A literal target selects one spelling even when Git defaults to case-insensitive pathspecs.
     if (args[0] === '--no-literal-pathspecs') env = { ...env, GIT_ICASE_PATHSPECS: '0' };
     return await execFileAsync('git', args, { cwd, env, maxBuffer: maxOutputBytes, encoding: 'utf8' });
   } catch (error) {

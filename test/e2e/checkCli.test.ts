@@ -401,22 +401,27 @@ describe('code-gauge diff', () => {
     }
   });
 
-  it('uses the path spelling Git matched for both directories and explicit files', () => {
+  it.each(['true', 'false'])('compares Unicode paths committed with core.precomposeUnicode=%s', (compose) => {
     runGit(['checkout', '-q', '-b', 'feature']);
     const directory = 'cafe\u0301';
     const file = `${directory}/re\u0301sume\u0301.ts`;
     writeSource(file, calc);
-    runGit(['add', file]);
+    writeSource(`${directory}/legacy.ts`, legacy);
+    writeSource(`${directory}/code-gauge.config.json`, JSON.stringify({ exclude: ['legacy.ts'] }));
+    runGit(['-c', `core.precomposeUnicode=${compose}`, 'add', '-A']);
     runGit(['commit', '-q', '-m', 'source']);
     writeSource(file, legacy);
+    rmSync(path.join(repoDir, directory, 'legacy.ts'));
     for (const target of [directory, file]) {
-      if (target === file) writeConfig({ ...baseConfig, exclude: ['**/*.ts'] });
+      if (target === file) writeSource(`${directory}/code-gauge.config.json`, JSON.stringify({ exclude: ['*.ts'] }));
       const result = runCli(['diff', '--base', 'HEAD', target, '--json']);
       expect(result.status, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({
         production: { before: { fileCount: 1 }, after: { fileCount: 1 }, delta: { functionCount: 1 } },
       });
     }
+    const excluded = runCli(['diff', '--base', 'HEAD', `${directory}/legacy.ts`, '--json']);
+    expect(JSON.parse(excluded.stdout)).toMatchObject({ production: { delta: { fileCount: -1 } } });
   });
 
   it('rejects an unsupported explicit file instead of reporting zero changes', () => {
