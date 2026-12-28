@@ -118,7 +118,8 @@ async function snapshots(
   );
   const errors = [...result.errors, ...result.warnings];
   if (errors.length > 0 || result.fatalError) throw new Error(result.fatalError ?? errors.join('\n'));
-  const before = await baseFiles(scope, prefix, original, result.files, new Set(changes.map((c) => c.basePath)));
+  const changed = new Set([...listed.unchecked, ...changes.map((c) => c.basePath)]);
+  const before = await baseFiles(scope, prefix, original, result.files, changed);
   return { scope, before, after: result.files };
 }
 

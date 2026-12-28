@@ -337,6 +337,25 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('reads the base independently when Git suppresses working-tree changes', () => {
+    runGit(['update-index', '--skip-worktree', 'src/calc.ts']);
+    runGit(['update-index', '--assume-unchanged', 'src/legacy.ts']);
+    try {
+      rmSync(path.join(repoDir, 'src/calc.ts'));
+      writeSource('src/legacy.ts', 'export const value = 1;');
+      const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        production: {
+          before: { fileCount: 4, maxCognitiveComplexity: 24 },
+          after: { fileCount: 3, maxCognitiveComplexity: 1 },
+        },
+      });
+    } finally {
+      runGit(['update-index', '--no-skip-worktree', 'src/calc.ts']);
+      runGit(['update-index', '--no-assume-unchanged', 'src/legacy.ts']);
+    }
+  });
+
   it('counts a lost clone in its unchanged partner, separates untracked tests and pairs a renamed function', () => {
     runGit(['mv', 'src/calc.ts', 'src/moved.ts']);
     runGit(['rm', '-q', 'src/summary.ts']);

@@ -131,10 +131,9 @@ function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile
  */
 export async function listRepositoryFiles(
   repoRoot: string
-): Promise<{ files: Set<string>; warnings: string[]; sparse: boolean }> {
+): Promise<{ files: Set<string>; unchecked: Set<string>; warnings: string[]; sparse: boolean }> {
   const [{ stdout: listed, stderr }, deleted, sparseCheckout] = await Promise.all([
-    // -t tags each path; `S` marks a skip-worktree path, which a sparse checkout leaves off disk.
-    runGitWithStderr(repoRoot, ['ls-files', '-t', '--cached', '--others', '--exclude-standard', '-z']),
+    runGitWithStderr(repoRoot, ['ls-files', '-v', '--cached', '--others', '--exclude-standard', '-z']),
     runGit(repoRoot, ['ls-files', '--deleted', '-z']),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     isSparseCheckout(repoRoot),
@@ -144,8 +143,9 @@ export async function listRepositoryFiles(
   // Git lists as deleted a path it cannot reach, and a skip-worktree path may still be on disk (a
   // file marked to ignore local edits): only a path that does not exist leaves the working tree,
   // so an inaccessible one stays to be reported as unmeasured.
-  const skipWorktree = new Set(entries.filter((entry) => entry.startsWith('S ')).map((entry) => entry.slice(2)));
-  const candidates = [...deleted.split('\0').filter((entry) => entry !== ''), ...skipWorktree];
+  // ls-files -v marks skip-worktree with S and assume-unchanged with lowercase. Git diff can omit edits to either.
+  const unchecked = new Set(entries.filter((entry) => /^[Sa-z] /u.test(entry)).map((entry) => entry.slice(2)));
+  const candidates = [...deleted.split('\0').filter((entry) => entry !== ''), ...unchecked];
   for (const relativePath of await listAbsentPaths(repoRoot, candidates)) {
     files.delete(relativePath);
   }
@@ -162,7 +162,7 @@ export async function listRepositoryFiles(
   // files are not git-visible, so the check passes the warning on instead of measuring them.
   // Verbatim as one block: a pathname git names in it may hold line breaks.
   const warnings = stderr === '' ? [] : [stderr.replace(/\n$/u, '')];
-  return { files, warnings, sparse: sparseCheckout };
+  return { files, unchecked, warnings, sparse: sparseCheckout };
 }
 
 /**
