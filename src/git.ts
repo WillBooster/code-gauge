@@ -322,8 +322,12 @@ function gitRecords(output: Buffer, inScope?: PathFilter, hasMetadata = false): 
     });
 }
 
-async function listWithDiagnostics(root: string, args: string[]): Promise<{ stdout: Buffer; stderr: string }> {
-  const listing = await runGitWithStderr(root, args);
+async function listWithDiagnostics(
+  root: string,
+  args: string[],
+  input?: string
+): Promise<{ stdout: Buffer; stderr: string }> {
+  const listing = await runGitWithStderr(root, args, input);
   if (!listing.stderr) return listing;
   // Traces from Git config and the environment share stderr with warnings about skipped paths.
   // Use a trace-free listing for both the paths and the diagnostics, without parsing either trace format.
@@ -331,7 +335,7 @@ async function listWithDiagnostics(root: string, args: string[]): Promise<{ stdo
   for (const key of Object.keys(process.env)) {
     if (key.startsWith('GIT_TRACE')) env[key] = '0';
   }
-  const quiet = await runGitWithStderr(root, args, env);
+  const quiet = await runGitWithStderr(root, args, input, env);
   if (listing.stderr !== quiet.stderr) {
     const diagnostics = new Set(quiet.stderr.split('\n'));
     for (const line of listing.stderr.split('\n')) {
@@ -409,19 +413,22 @@ export interface LinguistAttributes {
  */
 export async function readLinguistAttributes(
   repoRoot: string,
-  paths: Iterable<string>
+  paths: Iterable<string>,
+  strict = false
 ): Promise<Map<string, LinguistAttributes>> {
   const input = [...paths].join('\0');
   if (input === '') {
     return new Map();
   }
-  const output = await runGitWithInput(
+  const query = strict ? listWithDiagnostics : runGitWithStderr;
+  const { stdout, stderr } = await query(
     repoRoot,
     ['check-attr', '--stdin', '-z', 'linguist-generated', 'linguist-vendored'],
     input
   );
+  if (strict && stderr) throw new Error(stderr.trim());
   const attributesByPath = new Map<string, LinguistAttributes>();
-  const fields = output.split('\0');
+  const fields = stdout.toString().split('\0');
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const [file, attribute, value] = fields.slice(index, index + 3) as [string, string, string];
     const enabled = toAttributeFlag(value);
@@ -450,29 +457,6 @@ function toAttributeFlag(value: string): boolean | undefined {
   return undefined;
 }
 
-async function runGitWithInput(cwd: string, args: string[], input: string): Promise<string> {
-  return await new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd });
-    // git exiting before it reads all input (e.g. on a usage error) makes the write fail with
-    // EPIPE; its exit code and stderr, reported on close, already describe the failure.
-    child.stdin.on('error', () => {});
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) {
-        resolve(Buffer.concat(stdout).toString('utf8'));
-        return;
-      }
-      const message = Buffer.concat(stderr).toString('utf8').trim();
-      reject(new Error(`git ${describeCommand(args)} failed${message ? `: ${message}` : ''}`));
-    });
-    child.stdin.end(input);
-  });
-}
-
 async function runGit(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await runGitWithStderr(cwd, args);
   return stdout.toString();
@@ -481,17 +465,23 @@ async function runGit(cwd: string, args: string[]): Promise<string> {
 async function runGitWithStderr(
   cwd: string,
   args: string[],
+  input?: string,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<{ stdout: Buffer; stderr: string }> {
   try {
     // A literal target selects one spelling even when Git defaults to case-insensitive pathspecs.
     if (args[0] === '--no-literal-pathspecs') env = { ...env, GIT_ICASE_PATHSPECS: '0' };
-    const { stdout, stderr } = await execFileAsync('git', args, {
+    const result = execFileAsync('git', args, {
       cwd,
       env,
-      maxBuffer: maxOutputBytes,
+      maxBuffer: input === undefined ? maxOutputBytes : Infinity,
       encoding: 'buffer',
     });
+    if (input !== undefined) {
+      // Git can close the pipe early on failure. Report its exit diagnostic instead of EPIPE.
+      result.child.stdin?.on('error', () => {}).end(input);
+    }
+    const { stdout, stderr } = await result;
     return { stdout, stderr: stderr.toString() };
   } catch (error) {
     const stderr = (error as { stderr?: Buffer }).stderr?.toString().trim();

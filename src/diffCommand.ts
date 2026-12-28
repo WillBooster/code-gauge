@@ -2,7 +2,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
-import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
+import { createExclusion, type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
 import {
   listComparisonFiles,
   matchesGitBlob,
@@ -121,7 +121,11 @@ async function snapshots(
   if (targetIsLink && tree.size === 0)
     throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
   const explicitFiles = new Set([path.join(root, prefix)]);
-  const paths = new Set([...tree.keys(), ...files]);
+  const patterns = createExclusion(options.exclude);
+  const paths = [...new Set([...tree.keys(), ...files])].filter(
+    (name) =>
+      name !== prefix && isComparisonSource(name, prefix, options) && !patterns.isExcludedPath(path.join(root, name))
+  );
   const exclusion = keepPaths(await loadRepositoryExclusion(root, paths, options.exclude, 'git'), explicitFiles);
   const scope = { root, mergeBase, options, exclusion, renames };
   const unchanged = new Set<string>();
@@ -150,6 +154,11 @@ async function snapshots(
   return { scope, before, after: result.files };
 }
 
+function isComparisonSource(name: string, prefix: string, options: ResolvedOptions): boolean {
+  const relative = prefix && name !== prefix ? name.slice(prefix.length + 1) : name;
+  return isScannedPath(relative, options, name === prefix);
+}
+
 async function baseFiles(
   scope: Scope,
   prefix: string,
@@ -176,9 +185,8 @@ async function measureOriginal(
   read: ReadBlob
 ): Promise<FileMetrics | undefined> {
   const file = path.join(root, name);
-  const relative = prefix && name !== prefix ? name.slice(prefix.length + 1) : name;
   const language = getLanguage(name, options, name === prefix);
-  if (!language || !isScannedPath(relative, options, name === prefix) || exclusion.isExcludedPath(file)) return;
+  if (!language || !isComparisonSource(name, prefix, options) || exclusion.isExcludedPath(file)) return;
   const code = await read(id);
   if (exclusion.isGeneratedCode(file, code)) return;
   const { metrics, crossFileData, crossFileError } = await measureWithCrossFileData(code, {
