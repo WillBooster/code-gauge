@@ -413,27 +413,19 @@ describe('code-gauge diff', () => {
     runGit(['commit', '-q', '-m', 'source']);
     expect(path.basename(realpathSync.native(path.join(repoDir, directory)))).toBe(diskName);
     expect(gitOutput(['ls-tree', '-rz', '--name-only', 'HEAD']).split('\0')).toContain(`${directory}/legacy.ts`);
-    symlinkSync(diskName, path.join(repoDir, 'config-link'));
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
     vi.stubEnv('GIT_CONFIG_KEY_0', 'core.precomposeUnicode');
     vi.stubEnv('GIT_CONFIG_VALUE_0', compose);
     try {
       for (const remove of [false, true]) {
         if (remove) rmSync(path.join(repoDir, directory, 'legacy.ts'));
-        const config = remove ? ['--config', 'config-link/code-gauge.config.json'] : [];
+        const config = remove ? ['--config', `${directory}/code-gauge.config.json`] : [];
         const result = runCli(['diff', '--base', 'HEAD', directory, '--json', ...config]);
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toMatchObject({
           production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },
         });
       }
-      writeSource('.gitignore', `${diskName}/\n`);
-      const nested = runCli(['diff', '--base', 'HEAD', '--json', '--config', `${directory}/code-gauge.config.json`]);
-      expect(JSON.parse(nested.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
-      const sibling = `${directory}/config/config.json`;
-      writeSource(sibling, JSON.stringify({ exclude: ['../legacy.ts'] }));
-      const explicit = runCli(['diff', '--base', 'HEAD', '--json', '--config', sibling, directory]);
-      expect(JSON.parse(explicit.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
     } finally {
       vi.unstubAllEnvs();
     }
@@ -476,8 +468,8 @@ describe('code-gauge diff', () => {
       expect(runCli(['diff', '--base', 'HEAD', 'src']).status).toBe(0);
       expect(runCli(['diff', '--base', 'HEAD']).status).not.toBe(0);
       writeSource('.gitignore', '/private/\n');
-      writeSource('src/config/config.json', JSON.stringify({ exclude: ['../../private/**'] }));
-      const result = runCli(['diff', '--base', 'HEAD', '--config', 'src/config/config.json', '--json']);
+      writeSource('preset.json', JSON.stringify({ exclude: ['private/**'] }));
+      const result = runCli(['diff', '--base', 'HEAD', '--config', 'preset.json', '--json']);
       expect(result.status, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
     } finally {
@@ -498,21 +490,20 @@ describe('code-gauge diff', () => {
     expect(runCli(['diff', '--base', 'HEAD', 'src/calc.ts']).status).not.toBe(0);
   });
 
-  it('keeps exclusions in the live directory when another directory becomes a link to it', () => {
-    runGit(['checkout', '-q', '-b', 'feature']);
-    writeSource('old/legacy.ts', legacy);
-    writeSource('src/config.json', JSON.stringify({ exclude: ['legacy.ts'] }));
-    runGit(['add', '-A']);
-    runGit(['commit', '-q', '-m', 'source']);
-    rmSync(path.join(repoDir, 'old'), { recursive: true });
-    symlinkSync('src', path.join(repoDir, 'old'));
-    for (const target of ['.', 'old']) {
-      const result = runCli(['diff', '--base', 'HEAD', '--json', '--config', 'src/config.json', target]);
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        production: { delta: { fileCount: -1 }, fileChanges: [{ file: 'old/legacy.ts' }] },
-      });
+  it('anchors explicit exclusions to the checkout directories searched from the target', () => {
+    writeSource('preset.json', JSON.stringify({ exclude: ['src/legacy.ts'] }));
+    writeSource('src/preset.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    symlinkSync('src', path.join(repoDir, 'alias'));
+    rmSync(path.join(repoDir, 'src/legacy.ts'));
+    const args = ['diff', '--base', 'HEAD', '--json', '--config'];
+    for (const preset of ['preset.json', 'src/preset.json']) {
+      const result = runCli([...args, preset, 'src']);
+      expect(JSON.parse(result.stdout)).toMatchObject({ production: { totalChangedFiles: 0 } });
     }
+    expect(runCli([...args, 'alias/preset.json', 'src']).stderr).toContain('direct Git path');
+    expect(runCli([...args, 'src/preset.json', '.']).stderr).toContain('direct Git path');
+    writeSource('src/preset.json', '{}');
+    expect(runCli([...args, 'src/preset.json', '.']).status).toBe(0);
   });
 
   it('reads the base independently when Git suppresses working-tree changes', () => {
