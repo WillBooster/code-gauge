@@ -440,6 +440,8 @@ describe('code-gauge diff', () => {
     expect(runCli(['diff', '--base', 'missing-ref']).status).not.toBe(0);
     rmSync(path.join(repoDir, 'src'), { recursive: true });
     expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).stdout).toEqual(deleted.stdout);
+    writeSource('src', 'replacement');
+    expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).stdout).toEqual(deleted.stdout);
   });
 });
 

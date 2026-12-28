@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -16,7 +16,6 @@ import { functionMeasures } from './rankFunctions.js';
 import {
   addCrossFileDuplication,
   collectDuplicatedLineNumbers,
-  configSearchDirectory,
   type FileMetrics,
   formatPath,
   getLanguage,
@@ -61,7 +60,7 @@ interface Scope {
 
 export async function runDiffCommand(target: string, cli: CliOptions & { base: string }): Promise<void> {
   const resolved = resolveTarget(target);
-  const directory = await comparisonDirectory(resolved);
+  const directory = comparisonDirectory(resolved);
   const root = await realpath(await resolveRepoRoot(directory));
   const canonical = await realpath(directory);
   const absolute = path.join(canonical, path.relative(directory, resolved));
@@ -86,22 +85,19 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   );
 }
 
-async function comparisonDirectory(target: string): Promise<string> {
-  let directory = await configSearchDirectory(target);
-  while (!existsSync(directory) && directory !== path.dirname(directory)) directory = path.dirname(directory);
+function comparisonDirectory(target: string): string {
   // A link below a checkout may itself point at another checkout. Git owns the path up to the link.
   const ancestors = [];
-  for (let dir = directory; dir !== path.dirname(dir); dir = path.dirname(dir)) ancestors.push(dir);
+  for (let dir = target; dir !== path.dirname(dir); dir = path.dirname(dir)) ancestors.push(dir);
   let inCheckout = false;
   for (const dir of ancestors.toReversed()) {
     if (inCheckout) {
-      const stat = await lstat(dir);
-      if (stat.isSymbolicLink()) return path.dirname(dir);
+      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return path.dirname(dir);
     } else {
       inCheckout = existsSync(path.join(dir, '.git'));
     }
   }
-  return directory;
+  return target;
 }
 
 async function snapshots(
