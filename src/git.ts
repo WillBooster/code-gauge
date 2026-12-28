@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
@@ -138,7 +137,7 @@ export async function listRepositoryFiles(
   const paths = prefix ? ['--', `:(literal)${prefix}`] : [];
   const untracked = prefix && (await isAbsent(path.join(repoRoot, prefix))) ? [] : ['--others', '--exclude-standard'];
   const [{ stdout: listed, stderr }, deleted, sparseCheckout] = await Promise.all([
-    runGitWithStderr(repoRoot, [...lsFiles, '-v', '--cached', ...untracked, '-z', ...paths]),
+    listWithDiagnostics(repoRoot, [...lsFiles, '-v', '--cached', ...untracked, '-z', ...paths]),
     runGit(repoRoot, [...lsFiles, '--deleted', '-z', ...paths]),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     isSparseCheckout(repoRoot),
@@ -168,6 +167,20 @@ export async function listRepositoryFiles(
   // Verbatim as one block: a pathname git names in it may hold line breaks.
   const warnings = stderr === '' ? [] : [stderr.replace(/\n$/u, '')];
   return { files, unchecked, warnings, sparse: sparseCheckout };
+}
+
+async function listWithDiagnostics(root: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+  const listing = await runGitWithStderr(root, args);
+  if (!listing.stderr) return listing;
+  // Traces from Git config and the environment share stderr with warnings about skipped paths.
+  // Use a trace-free listing for both the paths and the diagnostics, without parsing either trace format.
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TRACE2: '0', GIT_TRACE2_PERF: '0', GIT_TRACE2_EVENT: '0' };
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith('GIT_TRACE')) env[key] = '0';
+  }
+  const quiet = await runGitWithStderr(root, args, env);
+  if (listing.stderr !== quiet.stderr) process.stderr.write(listing.stderr);
+  return quiet;
 }
 
 /**
@@ -244,7 +257,7 @@ export async function readLinguistAttributes(
   if (input === '') {
     return new Map();
   }
-  const { stdout: output } = await runGitWithStderr(
+  const output = await runGitWithInput(
     repoRoot,
     ['check-attr', '--stdin', '-z', 'linguist-generated', 'linguist-vendored'],
     input
@@ -279,24 +292,9 @@ function toAttributeFlag(value: string): boolean | undefined {
   return undefined;
 }
 
-async function runGitWithStderr(
-  cwd: string,
-  args: string[],
-  input?: string
-): Promise<{ stdout: string; stderr: string }> {
-  const env = { ...process.env };
-  // Git accepts an open descriptor as a trace destination. Keep traces on our stderr
-  // without mixing them with diagnostics from an incomplete listing.
-  for (const [key, value] of Object.entries(env)) {
-    if (
-      /^GIT_TRACE(?:2(?:_PERF|_EVENT)?|_SETUP|_PERFORMANCE|_PACK_ACCESS|_FSMONITOR|_PACKET)?$/u.test(key) &&
-      /^(?:1|2|true)$/iu.test(value ?? '')
-    )
-      env[key] = '3';
-  }
+async function runGitWithInput(cwd: string, args: string[], input: string): Promise<string> {
   return await new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe', 2] });
-    assert.ok(child.stdin && child.stdout && child.stderr);
+    const child = spawn('git', args, { cwd });
     // git exiting before it reads all input (e.g. on a usage error) makes the write fail with
     // EPIPE; its exit code and stderr, reported on close, already describe the failure.
     child.stdin.on('error', () => {});
@@ -307,7 +305,7 @@ async function runGitWithStderr(
     child.on('error', reject);
     child.on('close', (code) => {
       if (code === 0) {
-        resolve({ stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') });
+        resolve(Buffer.concat(stdout).toString('utf8'));
         return;
       }
       const message = Buffer.concat(stderr).toString('utf8').trim();
@@ -318,9 +316,17 @@ async function runGitWithStderr(
 }
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await runGitWithStderr(cwd, args);
+  return stdout;
+}
+
+async function runGitWithStderr(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv
+): Promise<{ stdout: string; stderr: string }> {
   try {
-    const { stdout } = await execFileAsync('git', args, { cwd, maxBuffer: maxOutputBytes, encoding: 'utf8' });
-    return stdout;
+    return await execFileAsync('git', args, { cwd, env, maxBuffer: maxOutputBytes, encoding: 'utf8' });
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim();
     throw new Error(`git ${describeCommand(args)} failed${stderr ? `: ${stderr}` : ''}`);
