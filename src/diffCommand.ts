@@ -5,8 +5,9 @@ import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions,
 import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
 import {
   listComparisonFiles,
-  listRegularFilesAt,
+  listRegularBlobsAt,
   listTrackedChanges,
+  matchesGitBlob,
   readFileAt,
   resolveMergeBase,
   resolveRepoRoot,
@@ -97,8 +98,8 @@ async function snapshots(
   if (listed.sparse || listed.warnings.length > 0)
     throw new Error(listed.warnings.join('\n') || 'Cannot compare a sparse checkout.');
   const inScope = (file: string): boolean => !prefix || file === prefix || file.startsWith(prefix + '/');
-  const tree = await listRegularFilesAt(root, mergeBase);
-  const original = tree.filter(inScope);
+  const tree = await listRegularBlobsAt(root, mergeBase);
+  const original = [...tree.keys()].filter(inScope);
   const current = [...listed.files].filter(inScope);
   validateTarget(prefix, options, original, current, listed.targetIsLink);
   const explicitFiles = new Set([path.join(root, prefix)]);
@@ -111,17 +112,25 @@ async function snapshots(
     changes.flatMap((c) => (c.status === 'renamed' && c.basePath ? [[c.basePath, c.headPath] as const] : []))
   );
   const scope = { root, mergeBase, options, exclusion, renames };
+  const unchanged = new Set<string>();
   const result = await scanListedFiles(
     root,
     current,
-    { ...options, loadExclusion: async () => exclusion },
+    {
+      ...options,
+      loadExclusion: async () => exclusion,
+      onRead(file, code) {
+        const name = formatPath(file, root);
+        const id = tree.get(name);
+        if (id && matchesGitBlob(code, id)) unchanged.add(name);
+      },
+    },
     explicitFiles,
     prefix
   );
   const errors = [...result.errors, ...result.warnings];
   if (errors.length > 0 || result.fatalError) throw new Error(result.fatalError ?? errors.join('\n'));
-  const changed = new Set([...listed.unchecked, ...changes.map((c) => c.basePath)]);
-  const before = await baseFiles(scope, prefix, original, result.files, changed);
+  const before = await baseFiles(scope, prefix, original, result.files, unchanged);
   return { scope, before, after: result.files };
 }
 
@@ -145,12 +154,12 @@ async function baseFiles(
   prefix: string,
   original: string[],
   current: FileMetrics[],
-  changed: ReadonlySet<string | undefined>
+  unchanged: ReadonlySet<string>
 ): Promise<FileMetrics[]> {
-  const unchanged = new Map(current.map((f) => [formatPath(f.file, scope.root), f]));
+  const byName = new Map(current.map((f) => [formatPath(f.file, scope.root), f]));
   const before: FileMetrics[] = [];
   for (const name of original) {
-    const measured = changed.has(name) ? await measureOriginal(scope, prefix, name) : unchanged.get(name);
+    const measured = unchanged.has(name) ? byName.get(name) : await measureOriginal(scope, prefix, name);
     if (measured) before.push(measured);
   }
   return before;

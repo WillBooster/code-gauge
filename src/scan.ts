@@ -18,6 +18,7 @@ export interface ScanOptions {
   duplication: Required<DuplicationOptions>;
   includeTests: boolean;
   collect?: 'metrics' | 'functions' | 'duplicates';
+  onRead?: (file: string, code: string) => void;
   /**
    * Whether a path (absolute) is in the measured scope; unset measures all. Only a file whose chosen
    * path is in scope is measured, and only paths in scope report failures. Choosing among every
@@ -482,6 +483,7 @@ async function readAndMeasureFile(
 ): Promise<ScanOutcome> {
   try {
     const code = await readFile(file, 'utf8');
+    context.options.onRead?.(file, code);
     const measureOptions = { language, duplication: context.options.duplication };
     const exclusion = mode === 'directory' ? context.exclusion : undefined;
     if (exclusion && (exclusion.isGeneratedCode(file, code) || exclusion.isGeneratedCode(resolvedFile, code))) {

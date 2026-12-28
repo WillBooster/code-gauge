@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -49,12 +50,25 @@ export async function resolveMergeBase(repoRoot: string, baseRef: string): Promi
   return output.trim();
 }
 
-export async function listRegularFilesAt(root: string, commit: string): Promise<string[]> {
+export async function listRegularBlobsAt(root: string, commit: string): Promise<Map<string, string>> {
   const tree = await runGit(root, ['ls-tree', '-rz', commit]);
-  return tree
-    .split('\0')
-    .filter((entry) => entry.startsWith('100'))
-    .map((entry) => entry.slice(entry.indexOf('\t') + 1));
+  const blobs = new Map<string, string>();
+  for (const entry of tree.split('\0')) {
+    if (!entry.startsWith('100')) continue;
+    const separator = entry.indexOf('\t');
+    blobs.set(entry.slice(separator + 1), entry.slice('100644 blob '.length, separator));
+  }
+  return blobs;
+}
+
+export function matchesGitBlob(code: string, id: string): boolean {
+  const header = `blob ${Buffer.byteLength(code)}\0`;
+  return (
+    createHash(id.length === 64 ? 'sha256' : 'sha1')
+      .update(header)
+      .update(code)
+      .digest('hex') === id
+  );
 }
 
 /**
@@ -124,7 +138,6 @@ function toChangedFile(kind: string, paths: (string | undefined)[]): ChangedFile
 
 interface RepositoryFiles {
   files: Set<string>;
-  unchecked: Set<string>;
   warnings: string[];
   sparse: boolean;
 }
@@ -190,7 +203,7 @@ export async function listRepositoryFiles(repoRoot: string, prefix = ''): Promis
   // files are not git-visible, so the check passes the warning on instead of measuring them.
   // Verbatim as one block: a pathname git names in it may hold line breaks.
   const warnings = stderr === '' ? [] : [stderr.replace(/\n$/u, '')];
-  return { files, unchecked, warnings, sparse: sparseCheckout };
+  return { files, warnings, sparse: sparseCheckout };
 }
 
 function pathspec(prefix: string): string[] {
