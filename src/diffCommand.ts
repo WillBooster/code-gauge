@@ -89,8 +89,8 @@ function diffConfigDirectory(root: string, prefix: string): string {
   for (const segment of prefix.split('/')) {
     const entry = path.join(directory, segment);
     if (!lstatSync(entry, { throwIfNoEntry: false })?.isDirectory()) {
-      const boundary = formatPath(entry, root);
-      if (boundary !== prefix) throw new Error(`${prefix}: target ${boundary} directly to compare its contents.`);
+      if (entry !== path.join(root, prefix))
+        throw new Error(`${prefix}: target ${entry} directly to compare its contents.`);
       break;
     }
     directory = entry;

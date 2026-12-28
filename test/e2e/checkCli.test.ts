@@ -484,9 +484,14 @@ describe('code-gauge diff', () => {
     expect(JSON.parse(edited.stdout)).toMatchObject({ production: { delta: { decisionPoints: 0, functionCount: 1 } } });
     expect(runCli(['diff', '--base', 'missing-ref']).status).not.toBe(0);
     rmSync(path.join(repoDir, 'src'), { recursive: true });
-    expect(runCli(['diff', '--base', 'HEAD', 'src/legacy.ts']).status).not.toBe(0);
+    const cwd = path.join(repoDir, 'pkg');
+    mkdirSync(cwd);
+    const blocked = runCli(['diff', '--base', 'HEAD', '../src/legacy.ts'], cwd);
+    expect(blocked.status).not.toBe(0);
+    const target = path.join(gitOutput(['rev-parse', '--show-toplevel']).trim(), 'src');
+    expect(blocked.stderr).toContain(`target ${target} directly`);
     writeConfig(baseConfig);
-    expect(runCli(['diff', '--base', 'HEAD', 'src']).stdout).toContain('removed src/legacy.ts:1 decide');
+    expect(runCli(['diff', '--base', 'HEAD', target], cwd).stdout).toContain('removed src/legacy.ts:1 decide');
     writeSource('src', 'replacement');
     const removed = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
     expect(JSON.parse(removed.stdout)).toMatchObject({ production: { delta: { fileCount: -4 } } });
