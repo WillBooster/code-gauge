@@ -82,10 +82,19 @@ export async function listChangedFiles(repoRoot: string, mergeBase: string): Pro
 
 type PathFilter = (file: string) => boolean;
 
-async function listTrackedChanges(repoRoot: string, mergeBase: string, inScope?: PathFilter): Promise<ChangedFile[]> {
-  const { stdout } = await runGitWithStderr(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]);
+interface GitScope {
+  pathspec: string[];
+  inScope: PathFilter;
+}
+
+async function listTrackedChanges(repoRoot: string, mergeBase: string, scope?: GitScope): Promise<ChangedFile[]> {
+  const args = ['diff', '--name-status', '--find-renames', '-z', mergeBase];
+  const { stdout } = await runGitWithStderr(
+    repoRoot,
+    scope ? ['--no-literal-pathspecs', ...args, ...scope.pathspec] : args
+  );
   const files: ChangedFile[] = [];
-  const parts = gitRecords(stdout, inScope);
+  const parts = gitRecords(stdout, scope?.inScope);
   let index = 0;
   while (index < parts.length - 1) {
     const kind = (parts[index] as string).charAt(0);
@@ -155,10 +164,11 @@ export async function listComparisonFiles(root: string, prefix: string, mergeBas
     if (file !== key) throw new Error(`Cannot compare ${file}: the stored path conflicts with core.precomposeUnicode.`);
     return true;
   };
+  const scope = { pathspec: prefix ? ['--', `:(literal)${prefix}`] : [], inScope };
   const [listed, tree, renames, symlinks, replacements] = await Promise.all([
-    listRepositoryFiles(root, prefix, inScope),
+    listRepositoryFiles(root, scope),
     listRegularBlobsAt(root, mergeBase, inScope),
-    listRenames(root, mergeBase, inScope),
+    listRenames(root, mergeBase, scope),
     gitBoolean(root, 'core.symlinks', true),
     runGit(root, ['replace', '--list']),
   ]);
@@ -169,9 +179,9 @@ export async function listComparisonFiles(root: string, prefix: string, mergeBas
   return { ...listed, files, tree, renames, targetIsLink, hasReplacements: replacements !== '' };
 }
 
-async function listRenames(root: string, mergeBase: string, inScope: PathFilter): Promise<Map<string, string>> {
+async function listRenames(root: string, mergeBase: string, scope: GitScope): Promise<Map<string, string>> {
   const renames = new Map<string, string>();
-  for (const change of await listTrackedChanges(root, mergeBase, inScope)) {
+  for (const change of await listTrackedChanges(root, mergeBase, scope)) {
     if (change.status === 'renamed' && change.basePath) renames.set(change.basePath, change.headPath);
   }
   return renames;
@@ -246,11 +256,8 @@ async function readBatchBlob(output: AsyncIterator<Buffer>, id: string): Promise
  * exactly these, so local ignored artifacts (build output, generated copies) are neither measured
  * nor allowed to skew duplication detection.
  */
-export async function listRepositoryFiles(
-  repoRoot: string,
-  prefix = '',
-  inScope?: PathFilter
-): Promise<RepositoryFiles> {
+export async function listRepositoryFiles(repoRoot: string, scope?: GitScope): Promise<RepositoryFiles> {
+  const { pathspec = [], inScope } = scope ?? {};
   const [{ stdout, stderr }, index, sparse] = await Promise.all([
     listWithDiagnostics(repoRoot, [
       '--no-literal-pathspecs',
@@ -258,7 +265,7 @@ export async function listRepositoryFiles(
       '--others',
       '--exclude-standard',
       '-z',
-      ...pathspec(prefix),
+      ...pathspec,
     ]),
     runGitWithStderr(repoRoot, ['ls-files', '-v', '--stage', '--cached', '--deleted', '-z']),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
@@ -313,10 +320,6 @@ function gitRecords(output: Buffer, inScope?: PathFilter, hasMetadata = false): 
       if (inScope(ancestors.join('/'))) throw new Error('Cannot compare Git paths that are not valid UTF-8.');
       return '';
     });
-}
-
-function pathspec(prefix: string): string[] {
-  return prefix ? ['--', `:(literal)${prefix}`] : [];
 }
 
 async function listWithDiagnostics(root: string, args: string[]): Promise<{ stdout: Buffer; stderr: string }> {

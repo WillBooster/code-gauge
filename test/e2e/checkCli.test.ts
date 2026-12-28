@@ -403,11 +403,24 @@ describe('code-gauge diff', () => {
     expect(result.stderr).toContain('symbolic link');
   });
 
-  it('keeps bracketed paths visible in literal Git mode', () => {
+  it('pairs bracketed renames in literal mode without reading other packages through clean filters', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
     writeSource('src/[slug]/page.ts', calc);
+    writeSource('.gitattributes', 'src/other.ts filter=broken');
+    runGit(['add', '-A']);
+    runGit(['commit', '-q', '-m', 'source']);
+    runGit(['mv', 'src/[slug]/page.ts', 'src/[slug]/moved.ts']);
+    runGit(['mv', 'src/legacy.ts', 'src/other.ts']);
+    writeSource('src/other.ts', calc);
+    vi.stubEnv('GIT_CONFIG_COUNT', '2');
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'filter.broken.clean');
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'false');
+    vi.stubEnv('GIT_CONFIG_KEY_1', 'filter.broken.required');
+    vi.stubEnv('GIT_CONFIG_VALUE_1', 'true');
     vi.stubEnv('GIT_LITERAL_PATHSPECS', '1');
     const result = runCli(['diff', '--base', 'HEAD', 'src/[slug]', '--json']);
-    expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 1 } } });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ production: { after: { fileCount: 1 }, totalChangedFiles: 0 } });
   });
 
   it.each(['true', 'false'])('applies nested exclusions to stored Git paths with precomposition=%s', (compose) => {
