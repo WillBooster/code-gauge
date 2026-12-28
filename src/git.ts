@@ -198,7 +198,12 @@ async function listWithDiagnostics(root: string, args: string[]): Promise<{ stdo
     if (key.startsWith('GIT_TRACE')) env[key] = '0';
   }
   const quiet = await runGitWithStderr(root, args, env);
-  if (listing.stderr !== quiet.stderr) process.stderr.write(listing.stderr);
+  if (listing.stderr !== quiet.stderr) {
+    const diagnostics = new Set(quiet.stderr.split('\n'));
+    for (const line of listing.stderr.split('\n')) {
+      if (!diagnostics.has(line)) process.stderr.write(line + '\n');
+    }
+  }
   return quiet;
 }
 
