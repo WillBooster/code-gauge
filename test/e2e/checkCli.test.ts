@@ -337,6 +337,13 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('rejects an unsupported explicit file instead of reporting zero changes', () => {
+    writeSource('notes.md', 'Hello');
+    const result = runCli(['diff', '--base', 'HEAD', 'notes.md']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('notes.md: unsupported file type');
+  });
+
   it.skipIf(runAsRoot)('fails only when the unreadable directory is within the comparison', () => {
     writeSource('private/local.ts', calc);
     const directory = path.join(repoDir, 'private');

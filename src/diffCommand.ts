@@ -106,8 +106,7 @@ async function snapshots(
   const tree = await listRegularFilesAt(root, mergeBase);
   const original = tree.filter(inScope);
   const current = [...listed.files].filter(inScope);
-  if (prefix && current.length === 0 && original.length === 0)
-    throw new Error(`No Git-visible path at ${prefix} in either revision.`);
+  await validateTarget(root, prefix, options, original, current);
   const explicitFiles = new Set([path.join(root, prefix)]);
   const exclusion = keepPaths(
     await loadRepositoryExclusion(root, new Set([...original, ...current]), options.exclude),
@@ -130,6 +129,21 @@ async function snapshots(
   const changed = new Set([...listed.unchecked, ...changes.map((c) => c.basePath)]);
   const before = await baseFiles(scope, prefix, original, result.files, changed);
   return { scope, before, after: result.files };
+}
+
+async function validateTarget(
+  root: string,
+  prefix: string,
+  options: ResolvedOptions,
+  original: string[],
+  current: string[]
+): Promise<void> {
+  if (!prefix) return;
+  if (current.length === 0 && original.length === 0)
+    throw new Error(`No Git-visible path at ${prefix} in either revision.`);
+  if (getLanguage(prefix, options, true)) return;
+  const stat = current.includes(prefix) ? await lstat(path.join(root, prefix)) : undefined;
+  if (stat?.isFile() || original.includes(prefix)) throw new Error(`${prefix}: unsupported file type`);
 }
 
 async function baseFiles(
