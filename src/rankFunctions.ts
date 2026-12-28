@@ -1,6 +1,6 @@
 import type { AllowDirective } from './allowDirectives.js';
 import { type FileMetrics, formatPath, type ScanResult } from './scan.js';
-import { qualifyFunctionName } from './thresholdCheck.js';
+import { coversFunction, qualifyFunctionName } from './thresholdCheck.js';
 import type { FunctionMetrics } from './types.js';
 
 interface Candidate {
@@ -42,7 +42,7 @@ export function rankFunctions(result: ScanResult, top: number): { ranked: Ranked
       ...functionMeasures(fn),
       largestBlocks: fn.cognitiveBlocks,
       allowances: (source.allowances ?? [])
-        .filter(({ target, metric }) => target === fn || (!target && metric.startsWith('function')))
+        .filter((d) => d.target === fn || (d.metric.startsWith('function') && coversFunction(d, fn)))
         .map(({ line, metric, reason }) => ({ line, metric, reason })),
     }));
   return { ranked, total: candidates.length };

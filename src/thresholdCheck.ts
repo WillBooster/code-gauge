@@ -279,7 +279,7 @@ function checkFile(
     .map((fn) => ({ fn, exceeded: collectExceeded(functionThresholds, fn, limits) }))
     .filter(({ exceeded }) => exceeded.length > 0);
   for (const { fn, exceeded } of exceedingFunctions) {
-    const covers = ({ target }: AllowDirective): boolean => !target || target === fn || encloses(target, fn);
+    const covers = (directive: AllowDirective): boolean => coversFunction(directive, fn);
     const enclosingReported = exceeded.filter((limit) => isReportedByEnclosingFunction(limit, fn, exceedingFunctions));
     // A directive on `fn` still covers the limits its enclosing function reports.
     allow(enclosingReported, covers, false);
@@ -358,6 +358,10 @@ function isReportedByEnclosingFunction(
   return exceedingFunctions.some(
     (outer) => outer.fn !== fn && encloses(outer.fn, fn) && outer.exceeded.some(({ metric }) => metric === limit.metric)
   );
+}
+
+export function coversFunction({ target }: AllowDirective, fn: FunctionMetrics): boolean {
+  return !target || target === fn || encloses(target, fn);
 }
 
 function encloses(outer: FunctionMetrics, inner: FunctionMetrics): boolean {
