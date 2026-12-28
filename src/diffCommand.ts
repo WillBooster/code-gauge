@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
-import { type CliOptions, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
+import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
 import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
 import {
   listChangedFiles,
@@ -67,7 +67,10 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   const absolute = path.join(await realpath(directory), path.relative(directory, resolved));
   if (!isWithinDirectory(absolute, root)) throw new Error('Target outside repository.');
   const prefix = absolute === root ? '' : formatPath(absolute, root);
-  const options = resolveOptions({ ...cli, includeTests: true }, await loadConfig(cli.config, directory));
+  const options = resolveOptions(
+    { ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true },
+    await loadConfig(cli.config, directory)
+  );
   const { scope, before, after } = await snapshots(root, prefix, cli.base, options);
   const report = {
     base: cli.base,

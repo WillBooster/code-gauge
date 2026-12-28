@@ -357,6 +357,7 @@ describe('code-gauge diff', () => {
   });
 
   it('counts a lost clone in its unchanged partner, separates untracked tests and pairs a renamed function', () => {
+    writeConfig({ ...baseConfig, rank: { top: 1 } });
     runGit(['mv', 'src/calc.ts', 'src/moved.ts']);
     runGit(['mv', 'src/summary.ts', 'src/summary.test.ts']);
     writeSource('src/added.ts', 'export function added() { return 1; }');
