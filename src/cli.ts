@@ -169,13 +169,13 @@ async function runRankCommand(
   const options = resolveOptions(cliOptions, config);
   const result = await scanTarget(resolvedTarget, {
     ...options,
-    metricsOnly: cliOptions.functions,
+    collect: cliOptions.functions ? 'functions' : 'duplicates',
     loadExclusion: (absolutePaths) => loadExclusion(searchDirectory, options.exclude, absolutePaths),
   });
   if (!cliOptions.functions) addCrossFileDuplication(result, options);
   if (cliOptions.functions) {
     printRanking(resolvedTarget, result, options, {
-      ...(await rankFunctions(result, options.top)),
+      ...rankFunctions(result, options.top),
       format: formatRankedFunction,
       kind: 'Functions',
     });

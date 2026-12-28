@@ -1,6 +1,4 @@
-import { readFile } from 'node:fs/promises';
-
-import { type AllowDirective, parseAllowDirectives } from './allowDirectives.js';
+import type { AllowDirective } from './allowDirectives.js';
 import { type FileMetrics, formatPath, type ScanResult } from './scan.js';
 import { qualifyFunctionName } from './thresholdCheck.js';
 import type { FunctionMetrics } from './types.js';
@@ -35,28 +33,19 @@ export function functionSummary(fn: FunctionMetrics): Omit<Measures, 'decisionPo
   };
 }
 
-export async function rankFunctions(
-  result: ScanResult,
-  top: number
-): Promise<{ ranked: RankedFunction[]; total: number }> {
+export function rankFunctions(result: ScanResult, top: number): { ranked: RankedFunction[]; total: number } {
   const candidates = result.files.flatMap((source) => source.metrics.functions.map((fn) => ({ source, fn })));
-  const ranked = interleave(candidates);
-  const directives = new Map<FileMetrics, AllowDirective[]>();
-  const functions = [];
-  for (const { source, fn } of ranked.slice(0, top)) {
-    const allowed =
-      directives.get(source) ?? parseAllowDirectives(await readFile(source.file, 'utf8'), source.metrics).directives;
-    directives.set(source, allowed);
-    functions.push({
+  const ranked = interleave(candidates)
+    .slice(0, top)
+    .map(({ source, fn }) => ({
       file: formatPath(source.file, result.displayRoot),
       ...functionMeasures(fn),
       largestBlocks: fn.cognitiveBlocks,
-      allowances: allowed
+      allowances: (source.allowances ?? [])
         .filter(({ target, metric }) => target === fn || (!target && metric.startsWith('function')))
         .map(({ line, metric, reason }) => ({ line, metric, reason })),
-    });
-  }
-  return { ranked: functions, total: ranked.length };
+    }));
+  return { ranked, total: candidates.length };
 }
 
 function interleave(candidates: Candidate[]): Candidate[] {

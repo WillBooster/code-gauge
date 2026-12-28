@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { getErrorMessage } from '@willbooster/shared-lib';
 
+import { type AllowDirective, parseAllowDirectives } from './allowDirectives.js';
 import { type CrossFileDuplicationMetrics, measureCrossFileDuplication } from './crossFileDuplication.js';
 import type { CrossFileDuplicationFileData } from './duplication.js';
 import type { Exclusion } from './exclusion.js';
@@ -16,8 +17,7 @@ import type { CodeMetrics, DuplicationOptions, LanguageName, MeasureOptions } fr
 export interface ScanOptions {
   duplication: Required<DuplicationOptions>;
   includeTests: boolean;
-  /** Set when only each file's metrics are used: no cross-file duplication data is collected. */
-  metricsOnly?: boolean;
+  collect?: 'metrics' | 'functions' | 'duplicates';
   /**
    * Whether a path (absolute) is in the measured scope; unset measures all. Only a file whose chosen
    * path is in scope is measured, and only paths in scope report failures. Choosing among every
@@ -34,6 +34,7 @@ export interface ScanOptions {
 export interface FileMetrics {
   file: string;
   metrics: CodeMetrics;
+  allowances?: AllowDirective[];
   /** Cross-file duplicate candidates and token/statement data, collected only for directory scans. */
   duplicationCandidates?: CrossFileDuplicationFileData;
 }
@@ -482,17 +483,16 @@ async function readAndMeasureFile(
   try {
     const code = await readFile(file, 'utf8');
     const measureOptions = { language, duplication: context.options.duplication };
-    // Only directory scans compare files against each other; a single-file target has no peers.
-    if (mode === 'single-file') {
-      return { file: { file, metrics: measureCode(code, measureOptions) } };
-    }
-    // Like path exclusion, either the scanned path or the real one can judge the code generated.
-    const exclusion = context.exclusion;
+    const exclusion = mode === 'directory' ? context.exclusion : undefined;
     if (exclusion && (exclusion.isGeneratedCode(file, code) || exclusion.isGeneratedCode(resolvedFile, code))) {
       return { generatedFile: file };
     }
-    if (context.options.metricsOnly) {
-      return { file: { file, metrics: await measureCodeAsync(code, measureOptions) } };
+    const collect = context.options.collect ?? 'duplicates';
+    if (mode === 'single-file' || collect !== 'duplicates') {
+      const metrics =
+        mode === 'single-file' ? measureCode(code, measureOptions) : await measureCodeAsync(code, measureOptions);
+      const allowances = collect === 'functions' ? parseAllowDirectives(code, metrics).directives : undefined;
+      return { file: { file, metrics, allowances } };
     }
     const { metrics, crossFileData, crossFileError } = await measureWithCrossFileData(code, measureOptions);
     return {
