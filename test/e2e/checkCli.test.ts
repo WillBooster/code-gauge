@@ -521,13 +521,16 @@ describe('code-gauge diff', () => {
     const records = [0xe8, 0xe9].map((byte) =>
       Buffer.concat([Buffer.from(`100644 ${blob}\told/caf`), Buffer.from([byte]), Buffer.from('.ts\0')])
     );
+    records.push(Buffer.concat([Buffer.from(`100644 ${blob}\tcafe\u0301/caf`), Buffer.from([0xe9, 0])]));
     gitOutput(['update-index', '-z', '--index-info'], Buffer.concat(records));
     runGit(['commit', '-q', '-m', 'legacy paths']);
-    runGit(['rm', '-r', '--cached', 'old']);
+    runGit(['-c', 'core.precomposeUnicode=false', 'rm', '-r', '--cached', 'old', 'cafe\u0301']);
     runGit(['commit', '-q', '-m', 'remove legacy paths']);
     writeSource('src/caf\uFFFD.ts', calc);
     const args = ['diff', '--base', 'HEAD^', '--json'];
+    stubPrecomposition('true');
     expect(runCli([...args, 'old']).stderr).toContain('not valid UTF-8');
+    if (process.platform === 'darwin') expect(runCli([...args, 'café']).stderr).toContain('core.precomposeUnicode');
     const valid = runCli([...args, 'src/caf\uFFFD.ts']);
     expect(JSON.parse(valid.stdout)).toMatchObject({ production: { delta: { fileCount: 1 } } });
   });

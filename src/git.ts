@@ -80,10 +80,12 @@ export async function listChangedFiles(repoRoot: string, mergeBase: string): Pro
   return files;
 }
 
-async function listTrackedChanges(repoRoot: string, mergeBase: string, prefix?: string): Promise<ChangedFile[]> {
+type PathFilter = (file: string) => boolean;
+
+async function listTrackedChanges(repoRoot: string, mergeBase: string, inScope?: PathFilter): Promise<ChangedFile[]> {
   const { stdout } = await runGitWithStderr(repoRoot, ['diff', '--name-status', '--find-renames', '-z', mergeBase]);
   const files: ChangedFile[] = [];
-  const parts = gitRecords(stdout, prefix);
+  const parts = gitRecords(stdout, inScope);
   let index = 0;
   while (index < parts.length - 1) {
     const kind = (parts[index] as string).charAt(0);
@@ -155,8 +157,8 @@ export async function listComparisonFiles(root: string, prefix: string, mergeBas
   };
   const [listed, tree, renames, symlinks, replacements] = await Promise.all([
     listRepositoryFiles(root, prefix, inScope),
-    listRegularBlobsAt(root, mergeBase, prefix, inScope),
-    listRenames(root, mergeBase, prefix),
+    listRegularBlobsAt(root, mergeBase, inScope),
+    listRenames(root, mergeBase, inScope),
     gitBoolean(root, 'core.symlinks', true),
     runGit(root, ['replace', '--list']),
   ]);
@@ -167,23 +169,18 @@ export async function listComparisonFiles(root: string, prefix: string, mergeBas
   return { ...listed, files, tree, renames, targetIsLink, hasReplacements: replacements !== '' };
 }
 
-async function listRenames(root: string, mergeBase: string, prefix: string): Promise<Map<string, string>> {
+async function listRenames(root: string, mergeBase: string, inScope: PathFilter): Promise<Map<string, string>> {
   const renames = new Map<string, string>();
-  for (const change of await listTrackedChanges(root, mergeBase, prefix)) {
+  for (const change of await listTrackedChanges(root, mergeBase, inScope)) {
     if (change.status === 'renamed' && change.basePath) renames.set(change.basePath, change.headPath);
   }
   return renames;
 }
 
-async function listRegularBlobsAt(
-  root: string,
-  commit: string,
-  prefix: string,
-  inScope: (file: string) => boolean
-): Promise<Map<string, string>> {
+async function listRegularBlobsAt(root: string, commit: string, inScope: PathFilter): Promise<Map<string, string>> {
   const { stdout } = await runGitWithStderr(root, ['ls-tree', '-rz', commit]);
   const tree = new Map<string, string>();
-  for (const entry of gitRecords(stdout, prefix, true)) {
+  for (const entry of gitRecords(stdout, inScope, true)) {
     if (!entry.startsWith('100')) continue;
     const separator = entry.indexOf('\t');
     const file = entry.slice(separator + 1);
@@ -251,8 +248,8 @@ async function readBatchBlob(output: AsyncIterator<Buffer>, id: string): Promise
  */
 export async function listRepositoryFiles(
   repoRoot: string,
-  prefix?: string,
-  inScope: (file: string) => boolean = () => true
+  prefix = '',
+  inScope?: PathFilter
 ): Promise<RepositoryFiles> {
   const [{ stdout, stderr }, index, sparse] = await Promise.all([
     listWithDiagnostics(repoRoot, [
@@ -261,18 +258,18 @@ export async function listRepositoryFiles(
       '--others',
       '--exclude-standard',
       '-z',
-      ...pathspec(prefix ?? ''),
+      ...pathspec(prefix),
     ]),
     runGitWithStderr(repoRoot, ['ls-files', '-v', '--stage', '--cached', '--deleted', '-z']),
     // Whatever the working tree holds, a sparse checkout may leave part of the project out.
     gitBoolean(repoRoot, 'core.sparseCheckout', false),
   ]);
-  const files = new Set(gitRecords(stdout, prefix).filter((name) => name && inScope(name)));
+  const files = new Set(gitRecords(stdout, inScope).filter((name) => name && inScope?.(name) !== false));
   const links = new Set<string>();
   const candidates = new Set<string>();
-  for (const entry of gitRecords(index.stdout, prefix, true)) {
+  for (const entry of gitRecords(index.stdout, inScope, true)) {
     const file = entry.slice(entry.indexOf('\t') + 1);
-    if (!file || !inScope(file)) continue;
+    if (!file || inScope?.(file) === false) continue;
     files.add(file);
     if (entry.startsWith('120000 ', 2)) links.add(file);
     // -v marks deleted entries R, skip-worktree S and assume-unchanged in lowercase.
@@ -297,20 +294,23 @@ export async function listRepositoryFiles(
   return { files, links, warnings, sparse };
 }
 
-function gitRecords(output: Buffer, prefix?: string, hasMetadata = false): string[] {
-  if (prefix === undefined || isUtf8(output)) return output.toString().split('\0');
-  // A lossy decode can merge distinct paths. Test the literal subtree before decoding and
-  // keep empty fields for unrepresentable rename partners so later records stay aligned.
-  const subtree = Buffer.from(`${prefix}/`);
+function gitRecords(output: Buffer, inScope?: PathFilter, hasMetadata = false): string[] {
+  if (!inScope || isUtf8(output)) return output.toString().split('\0');
+  // Empty fields for unrepresentable rename partners keep later records aligned.
   return output
     .toString('latin1')
     .split('\0')
     .map((record) => {
       const bytes = Buffer.from(record, 'latin1');
       if (isUtf8(bytes)) return bytes.toString();
-      const name = hasMetadata ? bytes.subarray(bytes.indexOf(9) + 1) : bytes;
-      if (prefix === '' || name.indexOf(subtree) === 0)
-        throw new Error('Cannot compare Git paths that are not valid UTF-8.');
+      const name = hasMetadata ? record.slice(record.indexOf('\t') + 1) : record;
+      const ancestors = [];
+      for (const part of name.split('/')) {
+        const segment = Buffer.from(part, 'latin1');
+        if (!isUtf8(segment)) break;
+        ancestors.push(segment.toString());
+      }
+      if (inScope(ancestors.join('/'))) throw new Error('Cannot compare Git paths that are not valid UTF-8.');
       return '';
     });
 }
