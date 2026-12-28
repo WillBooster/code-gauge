@@ -413,13 +413,15 @@ describe('code-gauge diff', () => {
     runGit(['commit', '-q', '-m', 'source']);
     expect(path.basename(realpathSync.native(path.join(repoDir, directory)))).toBe(diskName);
     expect(gitOutput(['ls-tree', '-rz', '--name-only', 'HEAD']).split('\0')).toContain(`${directory}/legacy.ts`);
+    symlinkSync(diskName, path.join(repoDir, 'config-link'));
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
     vi.stubEnv('GIT_CONFIG_KEY_0', 'core.precomposeUnicode');
     vi.stubEnv('GIT_CONFIG_VALUE_0', compose);
     try {
       for (const remove of [false, true]) {
         if (remove) rmSync(path.join(repoDir, directory, 'legacy.ts'));
-        const result = runCli(['diff', '--base', 'HEAD', directory, '--json']);
+        const config = remove ? ['--config', 'config-link/code-gauge.config.json'] : [];
+        const result = runCli(['diff', '--base', 'HEAD', directory, '--json', ...config]);
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toMatchObject({
           production: { before: { fileCount: 1 }, after: { fileCount: 1 }, totalChangedFiles: 0 },

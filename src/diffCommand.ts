@@ -56,10 +56,12 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   if (!isWithinDirectory(resolved, root)) throw new Error('Target outside the current checkout.');
   const prefix = resolved === root ? '' : formatPath(resolved, root);
   const directory = diffConfigDirectory(root, prefix);
-  const options = resolveOptions(
-    { ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true },
-    await loadConfig(cli.config, directory)
-  );
+  const config = await loadConfig(cli.config, directory);
+  if (cli.config) {
+    const relative = path.relative(realpathSync.native(directory), realpathSync.native(config.directory));
+    config.directory = path.resolve(directory, relative);
+  }
+  const options = resolveOptions({ ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true }, config);
   const { scope, before, after } = await snapshots(root, prefix, cli.base, options);
   const report = {
     base: cli.base,
@@ -97,13 +99,22 @@ async function snapshots(
   options: ResolvedOptions
 ): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[] }> {
   const mergeBase = await resolveMergeBase(root, base);
-  const { files, tree, targetIsLink, sparse, warnings, renames } = await listComparisonFiles(root, prefix, mergeBase);
+  const { files, tree, targetIsLink, sparse, warnings, renames, gitPath } = await listComparisonFiles(
+    root,
+    prefix,
+    mergeBase
+  );
   if (sparse || warnings.length > 0) throw new Error(warnings.join('\n') || 'Cannot compare a sparse checkout.');
   if (targetIsLink && tree.size === 0)
     throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
   const explicitFiles = new Set([path.join(root, prefix)]);
   const exclusion = keepPaths(
-    await loadRepositoryExclusion(root, new Set([...tree.keys(), ...files]), options.exclude, 'git'),
+    await loadRepositoryExclusion(
+      root,
+      new Set([...tree.keys(), ...files]),
+      { ...options.exclude, root: gitPath(options.exclude.root) },
+      'git'
+    ),
     explicitFiles
   );
   const scope = { root, mergeBase, options, exclusion, renames };
