@@ -50,17 +50,6 @@ export async function resolveMergeBase(repoRoot: string, baseRef: string): Promi
   return output.trim();
 }
 
-export async function listRegularBlobsAt(root: string, commit: string): Promise<Map<string, string>> {
-  const tree = await runGit(root, ['ls-tree', '-rz', commit]);
-  const blobs = new Map<string, string>();
-  for (const entry of tree.split('\0')) {
-    if (!entry.startsWith('100')) continue;
-    const separator = entry.indexOf('\t');
-    blobs.set(entry.slice(separator + 1), entry.slice('100644 blob '.length, separator));
-  }
-  return blobs;
-}
-
 export function matchesGitBlob(code: string, id: string): boolean {
   const header = `blob ${Buffer.byteLength(code)}\0`;
   return (
@@ -152,12 +141,17 @@ interface RepositoryFiles {
 
 export async function listComparisonFiles(
   root: string,
-  prefix: string
-): Promise<RepositoryFiles & { targetIsLink: boolean }> {
-  const [listed, symlinks] = await Promise.all([
-    listRepositoryFiles(root, prefix),
+  requested: string,
+  mergeBase: string
+): Promise<RepositoryFiles & { tree: Map<string, string>; prefix: string; targetIsLink: boolean }> {
+  const [listed, tree, symlinks] = await Promise.all([
+    listRepositoryFiles(root, requested),
+    listRegularBlobsAt(root, mergeBase, requested),
     gitBoolean(root, 'core.symlinks', true),
   ]);
+  // Git can precompose Unicode in path arguments on macOS. Use the spelling it matched.
+  const match = listed.files.values().next().value ?? tree.keys().next().value ?? requested;
+  const prefix = requested && match.split('/', requested.split('/').length).join('/');
   const target = listed.files.has(prefix) ? await lstat(path.join(root, prefix)) : undefined;
   if (!symlinks) {
     // Git checks out links as ordinary files containing the destination on these filesystems.
@@ -167,7 +161,18 @@ export async function listComparisonFiles(
     }
   }
   const targetIsLink = !!target && (target.isSymbolicLink() || (target.isFile() && !listed.files.has(prefix)));
-  return { ...listed, targetIsLink };
+  return { ...listed, tree, prefix, targetIsLink };
+}
+
+async function listRegularBlobsAt(root: string, commit: string, prefix: string): Promise<Map<string, string>> {
+  const tree = await runGit(root, ['--no-literal-pathspecs', 'ls-tree', '-rz', commit, ...pathspec(prefix)]);
+  const blobs = new Map<string, string>();
+  for (const entry of tree.split('\0')) {
+    if (!entry.startsWith('100')) continue;
+    const separator = entry.indexOf('\t');
+    blobs.set(entry.slice(separator + 1), entry.slice('100644 blob '.length, separator));
+  }
+  return blobs;
 }
 
 /**
@@ -376,9 +381,11 @@ async function runGit(cwd: string, args: string[]): Promise<string> {
 async function runGitWithStderr(
   cwd: string,
   args: string[],
-  env?: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<{ stdout: string; stderr: string }> {
   try {
+    // A literal target selects one spelling. ls-tree also rejects the icase pathspec flag.
+    if (args[0] === '--no-literal-pathspecs') env = { ...env, GIT_ICASE_PATHSPECS: '0' };
     return await execFileAsync('git', args, { cwd, env, maxBuffer: maxOutputBytes, encoding: 'utf8' });
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim();

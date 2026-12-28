@@ -401,6 +401,24 @@ describe('code-gauge diff', () => {
     }
   });
 
+  it('uses the path spelling Git matched for both directories and explicit files', () => {
+    runGit(['checkout', '-q', '-b', 'feature']);
+    const directory = 'cafe\u0301';
+    const file = `${directory}/re\u0301sume\u0301.ts`;
+    writeSource(file, calc);
+    runGit(['add', file]);
+    runGit(['commit', '-q', '-m', 'source']);
+    writeSource(file, legacy);
+    for (const target of [directory, file]) {
+      if (target === file) writeConfig({ ...baseConfig, exclude: ['**/*.ts'] });
+      const result = runCli(['diff', '--base', 'HEAD', target, '--json']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        production: { before: { fileCount: 1 }, after: { fileCount: 1 }, delta: { functionCount: 1 } },
+      });
+    }
+  });
+
   it('rejects an unsupported explicit file instead of reporting zero changes', () => {
     writeSource('notes.md', 'Hello');
     const result = runCli(['diff', '--base', 'HEAD', 'notes.md']);

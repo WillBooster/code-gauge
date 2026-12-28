@@ -1,11 +1,11 @@
 import { lstatSync, realpathSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { type CliOptions, defaultTopFileCount, loadConfig, type ResolvedOptions, resolveOptions } from './cliConfig.js';
 import { type Exclusion, keepPaths, loadRepositoryExclusion } from './exclusion.js';
 import {
   listComparisonFiles,
-  listRegularBlobsAt,
   listRenames,
   matchesGitBlob,
   readFileAt,
@@ -62,13 +62,13 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   const resolved = resolveTarget(target);
   const root = realpathSync(await resolveRepoRoot(process.cwd()));
   if (!isWithinDirectory(resolved, root)) throw new Error('Target outside the current checkout.');
-  const prefix = resolved === root ? '' : formatPath(resolved, root);
-  const directory = diffConfigDirectory(root, prefix);
+  const requested = resolved === root ? '' : formatPath(resolved, root);
+  const directory = diffConfigDirectory(root, requested);
   const options = resolveOptions(
     { ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true },
     await loadConfig(cli.config, directory)
   );
-  const { scope, before, after } = await snapshots(root, prefix, cli.base, options);
+  const { scope, before, after, prefix } = await snapshots(root, requested, cli.base, options);
   const report = {
     base: cli.base,
     mergeBase: scope.mergeBase,
@@ -100,23 +100,21 @@ function diffConfigDirectory(root: string, prefix: string): string {
 
 async function snapshots(
   root: string,
-  prefix: string,
+  requested: string,
   base: string,
   options: ResolvedOptions
-): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[] }> {
+): Promise<{ scope: Scope; before: FileMetrics[]; after: FileMetrics[]; prefix: string }> {
   const mergeBase = await resolveMergeBase(root, base);
-  const listed = await listComparisonFiles(root, prefix);
-  if (listed.sparse || listed.warnings.length > 0)
-    throw new Error(listed.warnings.join('\n') || 'Cannot compare a sparse checkout.');
-  const inScope = (file: string): boolean => !prefix || file === prefix || file.startsWith(prefix + '/');
-  const tree = await listRegularBlobsAt(root, mergeBase);
-  const original = [...tree.keys()].filter(inScope);
-  const current = [...listed.files].filter(inScope);
-  if (listed.targetIsLink && original.length === 0)
+  const { files, tree, prefix, targetIsLink, sparse, warnings } = await listComparisonFiles(root, requested, mergeBase);
+  if (sparse || warnings.length > 0) throw new Error(warnings.join('\n') || 'Cannot compare a sparse checkout.');
+  const original = [...tree.keys()];
+  if (targetIsLink && original.length === 0)
     throw new Error(`${prefix}: symbolic link, specify the Git path of its destination.`);
-  const explicitFiles = new Set([path.join(root, prefix)]);
+  const target = path.join(root, prefix);
+  const explicitFiles = new Set([target]);
+  if (files.has(prefix) && !targetIsLink) explicitFiles.add(await realpath(target));
   const exclusion = keepPaths(
-    await loadRepositoryExclusion(root, new Set([...original, ...current]), options.exclude),
+    await loadRepositoryExclusion(root, new Set([...original, ...files]), options.exclude),
     explicitFiles
   );
   const renames = await listRenames(root, mergeBase);
@@ -124,7 +122,7 @@ async function snapshots(
   const unchanged = new Set<string>();
   const result = await scanListedFiles(
     root,
-    current,
+    files,
     {
       ...options,
       loadExclusion: async () => exclusion,
@@ -142,7 +140,7 @@ async function snapshots(
   const before = await baseFiles(scope, prefix, original, result.files, unchanged);
   if (prefix && before.length === 0 && result.files.length === 0)
     throw new Error(`${prefix}: no measurable source in either revision.`);
-  return { scope, before, after: result.files };
+  return { scope, before, after: result.files, prefix };
 }
 
 async function baseFiles(
