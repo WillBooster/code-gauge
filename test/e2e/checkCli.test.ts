@@ -337,6 +337,15 @@ afterAll(() => {
 });
 
 describe('code-gauge diff', () => {
+  it('uses the targeted package configuration for both sides of a comparison', () => {
+    writeSource('src/code-gauge.config.json', JSON.stringify({ exclude: ['legacy.ts'] }));
+    writeSource('src/legacy.ts', calc);
+    const result = runCli(['diff', '--base', 'HEAD', 'src', '--json']);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      production: { before: { fileCount: 3 }, after: { fileCount: 3 }, totalChangedFiles: 0 },
+    });
+  });
+
   it('uses the current checkout even when the target points to another one', () => {
     const result = runCli(['diff', '--base', 'HEAD', import.meta.dirname]);
     expect(result.status).not.toBe(0);

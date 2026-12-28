@@ -471,8 +471,8 @@ touches.
 ## Configuration
 
 `code-gauge` looks for `code-gauge.config.json` by walking up from the target directory.
-For `diff`, the search starts at the current checkout's root so replacing a directory with a
-link cannot redirect the search. Use `--config` to select a specific configuration.
+For `diff`, the search skips missing directories and paths through symbolic links.
+Use `--config` to select a specific configuration.
 The following config reproduces every built-in default:
 
 ```json

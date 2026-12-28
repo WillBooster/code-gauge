@@ -15,6 +15,7 @@ import { functionMeasures } from './rankFunctions.js';
 import {
   addCrossFileDuplication,
   collectDuplicatedLineNumbers,
+  configSearchDirectory,
   type FileMetrics,
   formatPath,
   getLanguage,
@@ -62,9 +63,13 @@ export async function runDiffCommand(target: string, cli: CliOptions & { base: s
   const root = await realpath(await resolveRepoRoot(process.cwd()));
   if (!isWithinDirectory(resolved, root)) throw new Error('Target outside the current checkout.');
   const prefix = resolved === root ? '' : formatPath(resolved, root);
+  let directory = await configSearchDirectory(path.join(root, prefix));
+  while (directory !== root && (await realpath(directory).catch(() => {})) !== directory) {
+    directory = path.dirname(directory);
+  }
   const options = resolveOptions(
     { ...cli, top: cli.top ?? defaultTopFileCount, includeTests: true },
-    await loadConfig(cli.config, root)
+    await loadConfig(cli.config, directory)
   );
   const { scope, before, after } = await snapshots(root, prefix, cli.base, options);
   const report = {
