@@ -62,13 +62,16 @@ export async function rankFunctions(
 function interleave(candidates: Candidate[]): Candidate[] {
   const by = (key: 'cognitiveComplexity' | 'cyclomaticComplexity'): Candidate[] =>
     candidates.toSorted((a, b) => b.fn[key] - a.fn[key] || b.fn.ncss - a.fn.ncss);
-  const cognitive = by('cognitiveComplexity');
-  const decisions = by('cyclomaticComplexity');
+  const rankings = [by('cognitiveComplexity').values(), by('cyclomaticComplexity').values()];
   const ranked = new Set<Candidate>();
-  for (const [i, candidate] of cognitive.entries()) {
-    ranked.add(candidate);
-    const other = decisions[i];
-    if (other) ranked.add(other);
+  while (ranked.size < candidates.length) {
+    for (const ranking of rankings) {
+      for (const candidate of ranking) {
+        if (ranked.has(candidate)) continue;
+        ranked.add(candidate);
+        break;
+      }
+    }
   }
   return [...ranked];
 }
