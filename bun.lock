@@ -5,7 +5,7 @@
     "": {
       "name": "code-gauge",
       "dependencies": {
-        "@willbooster/args": "1.1.0",
+        "@willbooster/args": "1.1.1",
         "@willbooster/shared-lib": "10.18.0",
       },
       "devDependencies": {
@@ -481,7 +481,7 @@
 
     "@vitest/spy": ["@vitest/spy@5.1.2", "", {}, "sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA=="],
 
-    "@willbooster/args": ["@willbooster/args@1.1.0", "", {}, "sha512-Iar+DlpdBs8dvQvZRHfqpDFQI17FEXrhASuzSsOFLkcH84siE14KhHtWnqYOG3txQGzTkMyyHgJa1o7t2m3xig=="],
+    "@willbooster/args": ["@willbooster/args@1.1.1", "", {}, "sha512-13O0nZnFLlyRZdxDxfq6MwjB9Uds50yBGX5qeTy3VCTN8/FPimWqXoGkbsVeFZ2jW2r0K/wuSQNN6XB58FCIZg=="],
 
     "@willbooster/jsonc": ["@willbooster/jsonc@1.1.1", "", {}, "sha512-zKhJFHrlRX8+CuNuCtB0FXCQlzdF/4MbA/HUhgcaBjEsKHxR4QaiSSgBvS3M0Biw1PdJdrUQ+tG5/uyIh3jNtw=="],
 

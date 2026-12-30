@@ -69,7 +69,7 @@
     "verify-full": "bun wb verify --full"
   },
   "dependencies": {
-    "@willbooster/args": "1.1.0",
+    "@willbooster/args": "1.1.1",
     "@willbooster/shared-lib": "10.18.0"
   },
   "devDependencies": {
