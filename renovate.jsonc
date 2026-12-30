@@ -19,5 +19,12 @@
       "groupSlug": "napi-crates",
       "automerge": false,
     },
+    {
+      "description": "Release code-gauge when zod changes, because the published CLI contains it although it is a development dependency",
+      "matchPackageNames": ["zod"],
+      "semanticCommitType": "fix",
+      "groupName": "zod",
+      "groupSlug": "zod",
+    },
   ],
 }
