@@ -69,7 +69,6 @@
     "verify-full": "bun wb verify --full"
   },
   "dependencies": {
-    "@willbooster/args": "1.1.1",
     "@willbooster/shared-lib": "10.18.0"
   },
   "devDependencies": {
@@ -83,6 +82,7 @@
     "@tsconfig/node-ts": "23.6.4",
     "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
+    "@willbooster/args": "1.1.2",
     "@willbooster/oxlint-config": "1.4.9",
     "@willbooster/wb": "25.2.0",
     "build-ts": "21.0.50",

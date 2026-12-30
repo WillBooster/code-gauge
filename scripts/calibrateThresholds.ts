@@ -2,12 +2,12 @@
 // Prints, per language, the distribution of every function and file metric `check` limits over the
 // given projects and the number of duplicated blocks `check` reports at several limits, as the
 // Markdown tables docs/threshold-calibration.md quotes. Run `bun run build-native` first.
-// Usage: bun scripts/calibrateThresholds.ts [--rows <file>] <project directory>...
-// `--rows` also writes one JSON line per measured function and file, and per duplicated block
-// reported at each limit. Exits 2 without tables when a file of a project cannot be measured.
+// Exits 2 without tables when a file of a project cannot be measured.
 
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+
+import { parseOrExit } from '@willbooster/args';
 
 import { scanCheckScope } from '../src/checkCommand.js';
 import { loadConfig, resolveOptions } from '../src/cliConfig.js';
@@ -38,7 +38,25 @@ const quantiles = [0.5, 0.75, 0.9, 0.95, 0.97, 0.98, 0.99, 0.995, 0.999];
 const duplicateLineLimits = [5, 10, 15, 20, 30, 50];
 const noLimits = Object.fromEntries(thresholds.map(({ metric }) => [metric, Infinity]));
 
-const { rowsFile, projectDirectories } = parseArguments(process.argv.slice(2));
+const { rows: rowsFile, projectDirectories } = parseOrExit({
+  name: 'bun scripts/calibrateThresholds.ts',
+  description:
+    'Print, per language, the distribution of every function and file metric `check` limits and the number of duplicated blocks at several limits as Markdown tables.',
+  options: {
+    rows: {
+      type: 'string',
+      placeholder: 'file',
+      description:
+        'Also write one JSON line per measured function and file, and per duplicated block reported at each limit, to this file',
+    },
+  },
+  positionals: {
+    projectDirectories: { type: 'string', required: true, variadic: true, description: 'Projects to measure' },
+  },
+  onUsageError: (error) => {
+    error.exitCode = 2;
+  },
+});
 const rows: Row[] = [];
 let failed = false;
 for (const projectDirectory of projectDirectories) {
@@ -56,17 +74,6 @@ if (rowsFile) {
 printTables(rows, projectDirectories.length);
 // The native worker pool keeps the event loop alive.
 process.exit(0);
-
-function parseArguments(args: string[]): { rowsFile?: string; projectDirectories: string[] } {
-  const rowsIndex = args.indexOf('--rows');
-  const rowsFile = rowsIndex === -1 ? undefined : args[rowsIndex + 1];
-  const projectDirectories = rowsIndex === -1 ? args : args.toSpliced(rowsIndex, 2);
-  if (projectDirectories.length === 0 || (rowsIndex !== -1 && rowsFile === undefined)) {
-    console.error('Usage: bun scripts/calibrateThresholds.ts [--rows <file>] <project directory>...');
-    process.exit(2);
-  }
-  return { rowsFile, projectDirectories };
-}
 
 /** Measures the files `code-gauge check` checks in the project, with its config and exclusions. */
 async function measureProject(projectDirectory: string): Promise<Row[] | undefined> {

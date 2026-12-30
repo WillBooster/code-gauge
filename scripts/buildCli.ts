@@ -9,8 +9,8 @@ const distDirPath = path.join(packageRoot, 'dist');
 const outDirPath = path.join(packageRoot, '.tmp', 'cli');
 const sourceMapPrefix = '//# sourceMappingURL=data:application/json;charset=utf-8;base64,';
 
-// The CLI is one file, unlike the library: a library build would put zod into a `node_modules` directory below dist,
-// whose files have no package.json telling Node.js that they are ES modules.
+// The CLI is one file, unlike the library: a library build would put the bundled packages into a `node_modules`
+// directory below dist, whose files have no package.json telling Node.js that they are ES modules.
 execFileSync('bun', ['build-ts', 'app', '-i', 'src/cli.ts', '-o', outDirPath], { cwd: packageRoot, stdio: 'inherit' });
 
 const bundle = await readFile(path.join(outDirPath, 'cli.js'), 'utf8');
