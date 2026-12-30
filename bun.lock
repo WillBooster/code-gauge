@@ -5,7 +5,6 @@
     "": {
       "name": "code-gauge",
       "dependencies": {
-        "@willbooster/args": "1.1.1",
         "@willbooster/shared-lib": "10.18.0",
       },
       "devDependencies": {
@@ -19,6 +18,7 @@
         "@tsconfig/node-ts": "23.6.4",
         "@types/bun": "1.5.0",
         "@types/node": "26.6.12",
+        "@willbooster/args": "1.1.2",
         "@willbooster/oxlint-config": "1.4.9",
         "@willbooster/wb": "25.2.0",
         "build-ts": "21.0.50",
@@ -481,7 +481,7 @@
 
     "@vitest/spy": ["@vitest/spy@5.1.2", "", {}, "sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA=="],
 
-    "@willbooster/args": ["@willbooster/args@1.1.1", "", {}, "sha512-13O0nZnFLlyRZdxDxfq6MwjB9Uds50yBGX5qeTy3VCTN8/FPimWqXoGkbsVeFZ2jW2r0K/wuSQNN6XB58FCIZg=="],
+    "@willbooster/args": ["@willbooster/args@1.1.2", "", {}, "sha512-OKi/xtV4ECCtnC660PSlAf5VouK+FraOMtwkPUcBW6sxvXE2ytDwFtPQUdcE+zl3qYCJhiSv35kTwD/Hd5OKyA=="],
 
     "@willbooster/jsonc": ["@willbooster/jsonc@1.1.1", "", {}, "sha512-zKhJFHrlRX8+CuNuCtB0FXCQlzdF/4MbA/HUhgcaBjEsKHxR4QaiSSgBvS3M0Biw1PdJdrUQ+tG5/uyIh3jNtw=="],
 

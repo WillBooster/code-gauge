@@ -20,11 +20,11 @@
       "automerge": false,
     },
     {
-      "description": "Release code-gauge when zod changes, because the published CLI contains it although it is a development dependency",
-      "matchPackageNames": ["zod"],
+      "description": "Release code-gauge when a package changes that scripts/buildCli.ts bundles into the published CLI, although it is a development dependency",
+      "matchPackageNames": ["@willbooster/args", "zod"],
       "semanticCommitType": "fix",
-      "groupName": "zod",
-      "groupSlug": "zod",
+      "groupName": "bundled packages",
+      "groupSlug": "bundled-packages",
     },
   ],
 }
