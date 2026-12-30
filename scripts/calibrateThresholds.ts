@@ -46,7 +46,8 @@ const { rows: rowsFile, projectDirectories } = parseOrExit({
     rows: {
       type: 'string',
       placeholder: 'file',
-      description: 'Also write one JSON line per measured function and file, and per duplicated block, to this file',
+      description:
+        'Also write one JSON line per measured function and file, and per duplicated block reported at each limit, to this file',
     },
   },
   positionals: {
