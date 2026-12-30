@@ -39,8 +39,9 @@ const duplicateLineLimits = [5, 10, 15, 20, 30, 50];
 const noLimits = Object.fromEntries(thresholds.map(({ metric }) => [metric, Infinity]));
 
 const { rows: rowsFile, projectDirectories } = parseOrExit({
-  name: 'calibrateThresholds',
-  description: 'Print the distribution of every metric `check` limits over the given projects as Markdown tables.',
+  name: 'bun scripts/calibrateThresholds.ts',
+  description:
+    'Print, per language, the distribution of every function and file metric `check` limits and the number of duplicated blocks at several limits as Markdown tables.',
   options: {
     rows: {
       type: 'string',
