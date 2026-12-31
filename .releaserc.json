@@ -39,7 +39,7 @@
         "prepareCmd": "node scripts/prepareNativePackages.mjs prepare ${nextRelease.version}"
       }
     ],
-    "@semantic-release/npm",
+    "@willbooster/wb",
     [
       "@semantic-release/github",
       {
