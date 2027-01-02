@@ -5,7 +5,7 @@
     "": {
       "name": "code-gauge",
       "dependencies": {
-        "@willbooster/shared-lib": "10.18.0",
+        "@willbooster/shared-lib": "10.24.0",
       },
       "devDependencies": {
         "@semantic-release/commit-analyzer": "13.0.1",
@@ -446,7 +446,7 @@
 
     "@willbooster/oxlint-config": ["@willbooster/oxlint-config@1.4.9", "", { "peerDependencies": { "oxlint": ">=1.60.0", "oxlint-tsgolint": ">=0.18.1" } }, "sha512-xqWuKdEzT4LqYc+WiK7g6sLGjvRj1iAb6CtYW1AA2qa6U1Sfa0rRFoSCJ7bBbrMxG+wS8IgKTJkz/FY/RrW1Iw=="],
 
-    "@willbooster/shared-lib": ["@willbooster/shared-lib@10.18.0", "", {}, "sha512-R3wgsiueBaFvWU/uj8JXCvq3nkRQPfsb7j2ShZlkgAHYodiOBQt13kXuj/kDiEI9YJTdn9b0UvchuV3JBootOw=="],
+    "@willbooster/shared-lib": ["@willbooster/shared-lib@10.24.0", "", {}, "sha512-QUF0J8cUJmPM4iBy64r7t4/0YjD1Y8TnaAnMQ7hpJlIuvVC6jJse33dP4IrqOPMIbeRG74Ys3ttyGADjg0ODZg=="],
 
     "@willbooster/shared-lib-node": ["@willbooster/shared-lib-node@14.0.3", "", { "dependencies": { "fast-glob": "3.3.3" } }, "sha512-EgWEVlzPH4OoQEhrvVUDITdsc+HOayP7gcZWa4I3aCpK0PRTeaUtDDBKhLwRL4hms7xbWNHIkA3/qHq1b1v7aw=="],
 
@@ -1065,6 +1065,8 @@
     "cli-table3/string-width": ["string-width@4.2.3", "", { "dependencies": { "emoji-regex": "^8.0.0", "is-fullwidth-code-point": "^3.0.0", "strip-ansi": "^6.0.1" } }, "sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g=="],
 
     "cliui/string-width": ["string-width@7.2.0", "", { "dependencies": { "emoji-regex": "^10.3.0", "get-east-asian-width": "^1.0.0", "strip-ansi": "^7.1.0" } }, "sha512-tsaTIkKW9b4N+AEj+SVA+WhJzV7/zMhcSu78mLKWSk7cXMOSHsBKFWUs0fWwq8QyK3MgJBQRX6Gbi4kYbdvGkQ=="],
+
+    "code-gauge/@willbooster/shared-lib": ["@willbooster/shared-lib@10.18.0", "", {}, "sha512-R3wgsiueBaFvWU/uj8JXCvq3nkRQPfsb7j2ShZlkgAHYodiOBQt13kXuj/kDiEI9YJTdn9b0UvchuV3JBootOw=="],
 
     "cosmiconfig/parse-json": ["parse-json@5.2.0", "", { "dependencies": { "@babel/code-frame": "^7.0.0", "error-ex": "^1.3.1", "json-parse-even-better-errors": "^2.3.0", "lines-and-columns": "^1.1.6" } }, "sha512-ayCKvm/phCGxOkYRSCM82iDwct8/EonSEgCSxWxD7ve6jHggsFl4fZVQBPRNgQoKiuV/odhFrGzQXZwbifC8Rg=="],
 
