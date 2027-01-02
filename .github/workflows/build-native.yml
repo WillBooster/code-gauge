@@ -88,7 +88,7 @@ jobs:
           curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${{ matrix.nodeArch }}.tar.gz" | tar -xz
           cp "native/target/release/${{ matrix.library }}" native/code-gauge.node
           "./node-v${NODE_VERSION}-linux-${{ matrix.nodeArch }}/bin/node" scripts/smokeNative.mjs
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: code-gauge-${{ matrix.target }}
           path: native/target/release/${{ matrix.library }}
@@ -102,7 +102,7 @@ jobs:
         with:
           persist-credentials: false
       - run: node scripts/buildWasm.mjs
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: code-gauge-wasm32-wasip1
           path: native/code-gauge.wasm
@@ -116,7 +116,7 @@ jobs:
         with:
           persist-credentials: false
       - run: node scripts/generateThirdPartyNotices.mjs
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: third-party-notices
           path: .tmp/THIRD-PARTY-NOTICES.txt
@@ -148,7 +148,7 @@ jobs:
             cp native/target/release/libcode_gauge_native.so native/code-gauge.node
             node scripts/smokeNative.mjs
           '
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: code-gauge-${{ matrix.target }}
           path: native/target/release/libcode_gauge_native.so
